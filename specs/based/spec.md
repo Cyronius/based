@@ -2303,11 +2303,11 @@ says how many statements did not run and which statement stopped them.
 → tabs "1 · 1 row", "Statement 2 failed" (selected), "1 skipped"; the header reads "Stopped at
 statement 2 of 3"; the squiggle is under `bogus`; Output stays closed.
 
-### BASED-QUERY-ERROR-LINE: DuckDB and Snowflake errors carry a text line
+### BASED-QUERY-ERROR-LINE: Query errors carry a text line
 **Applies to:** based (core)
 **Test category:** unit (`unit.queryErrorLine.test.ts`)
 
-`duckErrorPosition(message)` (`core/src/db/errorLine.ts`) reads DuckDB's `LINE n:` suffix and the `^` caret under it; n counts lines of the whole submitted script. The column is the caret's place in that line, or null when DuckDB cut the line short (`...`). Parser errors (raised while the script is split) carry the true column. Errors raised when one statement runs (binder, catalog) carry a caret shifted right by the statement's offset in the script, so the bridge subtracts `statementStarts(script)[i].offset` (the character just after the `;` that ended the statement before); a result below 1 sends no column. When an error has no `LINE n:`, the bridge uses the failed statement's first line from `statementStarts`, but only when that count matches DuckDB's statement count. Otherwise it sends no `textLine`; the error still shows, with no mark. Snowflake runs the editor text as one statement, so its error `line` is already the text line.
+`duckErrorPosition(message)` (`core/src/db/errorLine.ts`) reads DuckDB's `LINE n:` suffix and the `^` caret under it; n counts lines of the whole submitted script. The column is the caret's place in that line, or null when DuckDB cut the line short (`...`). Parser errors (raised while the script is split) carry the true column. Errors raised when one statement runs (binder, catalog) carry a caret shifted right by the statement's offset in the script, so the bridge subtracts `statementStarts(script)[i].offset` (the character just after the `;` that ended the statement before); a result below 1 sends no column. When an error has no `LINE n:`, the bridge uses the failed statement's first line from `statementStarts`, but only when that count matches DuckDB's statement count. Otherwise it sends no `textLine`; the error still shows, with no mark. Snowflake runs the editor text as one statement, so its error `line` is already the text line. SQL Server counts lines from the start of its batch, so the `SET` options that based adds stay on the first line of the batch.
 
 **Acceptance criteria:**
 - `…Parser Error: syntax error at or near "selec"\n\nLINE 4: selec 3 fom t;` → 4
@@ -2316,6 +2316,7 @@ statement 2 of 3"; the squiggle is under `bogus`; Output stays closed.
 - A `;` inside a string or a comment does not split; empty statements are dropped
 - A parser caret under `selec` in `LINE 2:     selec 3 fom t;` → line 2, column 5
 - A cut line (`LINE 1: ...,x,x, from;`) → its line, no column
+- SQL Server: an error on line 4, in the second `GO` batch → 4, also with plan or statistics capture on (`integration.mssql.test.ts`)
 
 ### BASED-UI-TABLE-TAB-ERROR: An unreadable table tab says so
 **Applies to:** based (ui)
