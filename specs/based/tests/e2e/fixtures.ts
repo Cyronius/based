@@ -280,9 +280,19 @@ export class App {
   }
 
   async editCell(column: number, row: number, value: string): Promise<void> {
+    // The grid drops a key that comes only milliseconds after the last action.
+    const selected = (c: number, r: number) => expect(this.cell(c, r)).toHaveAttribute("aria-selected", "true");
+    await expect(this.cell(column, row)).toBeAttached();
     await this.clickRow(0, 80);
-    for (let i = 0; i < column; i++) await this.page.keyboard.press("ArrowRight");
-    for (let i = 0; i < row; i++) await this.page.keyboard.press("ArrowDown");
+    await selected(0, 0);
+    for (let c = 1; c <= column; c++) {
+      await this.page.keyboard.press("ArrowRight");
+      await selected(c, 0);
+    }
+    for (let r = 1; r <= row; r++) {
+      await this.page.keyboard.press("ArrowDown");
+      await selected(column, r);
+    }
     await this.page.keyboard.press("Enter");
     const input = this.page.locator("#portal textarea, #portal input").first();
     await input.fill(value);
