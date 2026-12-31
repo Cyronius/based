@@ -16,6 +16,7 @@ export { openDb, dataDir, appDataRoot } from "./storage/db";
 export { ConnectionStore } from "./storage/connections";
 export { TabStore, type TabRecord, type TabKind } from "./storage/tabs";
 export { WindowStateStore, type WindowStateRecord } from "./storage/windowState";
+export { designSql } from "./db/tableDesign";
 export { HistoryStore, type HistoryEntry } from "./storage/history";
 export { SettingsStore, DEFAULT_SETTINGS, type AppSettings } from "./storage/settings";
 export {
@@ -115,6 +116,7 @@ export { migrateConnection, settingBool, settingStr } from "./db/connectionSetti
 export {
   DUCKDB_DIALECT,
   SNOWFLAKE_DIALECT,
+  SQLITE_DIALECT,
   TSQL_DIALECT,
   type SqlDialect,
 } from "./db/dialect";

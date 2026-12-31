@@ -9,6 +9,8 @@ import type { ScriptAction, ScriptInput } from "./scripter";
 import { executeOnce } from "./serverSession";
 import type { QueryResult } from "./sqliteChild";
 import { SqliteProcess, SqliteSession, type SqliteTarget } from "./sqliteSession";
+import { readPlainIndex } from "./createTable";
+import { sqliteDesign } from "./tableDesign";
 import type {
   CommandResult,
   ConnectionConfig,
@@ -16,6 +18,7 @@ import type {
   DatabaseAdapter,
   DbCommand,
   DbObject,
+  TableDesign,
   EngineCapabilities,
   ExecuteOptions,
   QueryChunk,
@@ -86,6 +89,7 @@ export class SqliteAdapter implements DatabaseAdapter {
     takeByKey: false,
     transactions: true,
     indexIntrospect: true,
+    tableDesign: true,
   };
   readonly dialect: SqlDialect = SQLITE_DIALECT;
   readonly database: string;
@@ -318,6 +322,24 @@ export class SqliteAdapter implements DatabaseAdapter {
       idx.keyColumns.push({ name: r.col == null ? "(expression)" : String(r.col), descending: !!Number(r.descending) });
     }
     return [...byName.values()];
+  }
+
+  // Traces: BASED-TABLE-DESIGN
+  async getTableDesign(_schema: string, name: string): Promise<TableDesign> {
+    const rows = await this.query(`SELECT type, name, sql FROM sqlite_master WHERE tbl_name = ? COLLATE NOCASE AND sql IS NOT NULL ORDER BY type`, [name]);
+    const table = rows.find((r) => r.type === "table");
+    if (!table) throw new Error(`No such table: ${name}`);
+    const others = rows.filter((r) => r !== table).map((r) => ({ type: String(r.type), name: String(r.name), sql: String(r.sql) }));
+    return sqliteDesign(
+      String(table.name),
+      { table: String(table.sql), others: others.map(({ name: n, sql }) => ({ name: n, sql })), foreignKeys: this.target.foreignKeys },
+      others
+        .filter((o) => o.type === "index")
+        .map((o) => {
+          const plain = readPlainIndex(o.sql, "sqlite");
+          return { id: `i:${o.name}`, was: o.name, name: o.name, columns: (plain ?? []).map((c) => ({ column: `c:${c.name}`, descending: c.descending })), unique: /^\s*create\s+unique/i.test(o.sql), locked: plain ? null : o.sql };
+        }),
+    );
   }
 
   async getObjectDefinition(_schema: string, name: string): Promise<string | null> {

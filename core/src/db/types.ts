@@ -490,6 +490,68 @@ export interface VectorSampleResult {
  *  these rather than assuming every engine supports SQL or writes. `execute`/`runCommands` still
  *  exist on every adapter, but on an engine that lacks a capability they return a graceful error
  *  (an error QueryChunk / a CommandResult with `error`) rather than doing work. */
+// Traces: BASED-TABLE-DESIGN
+export interface DesignColumn {
+  /** Stays the same when the name changes; indexes and keys point to it. */
+  id: string;
+  /** The name in the database, or null for a new column. */
+  was: string | null;
+  name: string;
+  /** As the engine writes it, such as "varchar(50)". */
+  type: string;
+  nullable: boolean;
+  /** An SQL expression, or "" for none. */
+  default: string;
+  identity: boolean;
+  /** The expression of a computed column. The form can only rename or remove it. */
+  computed: string | null;
+  /** Engine text that a changed definition must not lose, such as ON UPDATE or a comment. */
+  keep?: string;
+  /** The same for text types only: character set and collation. */
+  textKeep?: string;
+  defaultName?: string;
+}
+
+export interface DesignIndex {
+  id: string;
+  was: string | null;
+  name: string;
+  columns: Array<{ column: string; descending: boolean }>;
+  unique: boolean;
+  /** Set when the index has more than the form can show. It can stay or go. */
+  locked: string | null;
+  constraint?: boolean;
+  keep?: string;
+}
+
+export interface DesignForeignKey {
+  id: string;
+  was: string | null;
+  name: string;
+  columns: string[];
+  refSchema: string;
+  refTable: string;
+  refColumns: string[];
+  onDelete: string;
+  onUpdate: string;
+  keep?: string;
+}
+
+export interface TableDesign {
+  schema: string;
+  name: string;
+  columns: DesignColumn[];
+  primaryKey: string[];
+  primaryKeyName: string | null;
+  primaryKeyKeep?: string;
+  indexes: DesignIndex[];
+  foreignKeys: DesignForeignKey[];
+  /** SQLite: the text of the table, its indexes, and its triggers, for a rebuild. */
+  source?: { table: string; others: Array<{ name: string; sql: string }>; foreignKeys: boolean };
+  /** Rules that stay as they are. */
+  notes?: string[];
+}
+
 export interface EngineCapabilities {
   /** Arbitrary SQL via execute() and the raw-SQL editor. */
   sql: boolean;
@@ -534,6 +596,8 @@ export interface EngineCapabilities {
   transactions: boolean;
   /** getIndexes() is implemented — what makes "IVF or HNSW?" a lookup instead of a guess. */
   indexIntrospect: boolean;
+  /** getTableDesign() is implemented, and designSql() knows the dialect. */
+  tableDesign?: boolean;
 }
 
 export interface DatabaseAdapter {
@@ -583,6 +647,8 @@ export interface DatabaseAdapter {
    *  rebuild it from catalog rows, and this keeps scripter.ts from growing a dialect per engine.
    *  Traces: BASED-SNOWFLAKE-SCRIPT. */
   scriptObject?(input: ScriptInput, action: ScriptAction): Promise<string>;
+  /** Traces: BASED-TABLE-DESIGN. Present when `capabilities.tableDesign` is true. */
+  getTableDesign?(schema: string, name: string): Promise<TableDesign>;
   /** Bulk tables + FK edges for the ER diagram (BASED-RELATIONS). Present when
    *  capabilities.relations is true. */
   getRelations?(schemaFilter?: string): Promise<RelationsGraph>;

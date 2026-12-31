@@ -219,6 +219,19 @@ d("mssql adapter against dev DB", () => {
 
   // A trivial constant SELECT (e.g. "SELECT 1 AS a") short-circuits below SQL Server's normal plan-
   // generation path and never emits a STATISTICS XML resultset — these tests need a real table access.
+  test("BASED-QUERY-ERROR-LINE: the error line is the line in the text", async () => {
+    const adapter = new MssqlAdapter(cfg, devSecret);
+    const sql = "SELECT 1 AS a\nGO\nSELECT 2 AS b;\nSELECT nope FROM sys.objects";
+    try {
+      for (const opts of [{}, { capturePlan: true }, { captureStats: true }]) {
+        const { chunks } = await collect(adapter, sql, opts);
+        expect(chunks.flatMap((c) => (c.type === "error" ? [c.textLine] : []))).toEqual([4]);
+      }
+    } finally {
+      await adapter.disconnect();
+    }
+  }, 60_000);
+
   test("BASED-EXEC-PLAN: capturePlan captures actual plan XML with no spurious resultset", async () => {
     const adapter = new MssqlAdapter(cfg, devSecret);
     try {

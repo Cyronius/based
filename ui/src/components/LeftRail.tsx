@@ -21,7 +21,7 @@ function ConnectionContextMenu({ connId, x, y, onClose }: { connId: string; x: n
   const status = useStore((s) => s.status);
   const capabilities = useStore((s) => s.capabilities);
   const setDialog = useStore((s) => s.setDialog);
-  const setNewTableOpen = useStore((s) => s.setNewTableOpen);
+  const newTable = useStore((s) => s.newTable);
   const connections = useStore((s) => s.connections);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -40,7 +40,7 @@ function ConnectionContextMenu({ connId, x, y, onClose }: { connId: string; x: n
     };
   }, [onClose]);
 
-  const canCreateTable = connId === activeConnectionId && status === "connected" && !!capabilities?.createTable;
+  const canCreateTable = connId === activeConnectionId && status === "connected" && (!!capabilities?.createTable || !!capabilities?.tableDesign);
   const full = connections.find((c) => c.id === connId);
   const item = (label: string, onClick: () => void) => (
     <button
@@ -61,7 +61,7 @@ function ConnectionContextMenu({ connId, x, y, onClose }: { connId: string; x: n
       className="fixed z-50 w-48 rounded border border-line bg-ink-850 shadow-xl shadow-black/40 fade-up py-1"
       style={{ top: Math.min(y, window.innerHeight - 90), left: Math.min(x, window.innerWidth - 200) }}
     >
-      {canCreateTable && item("New table…", () => setNewTableOpen(true))}
+      {canCreateTable && item("New table…", newTable)}
       {full && item("Edit connection…", () => setDialog({ mode: "edit", connection: full }))}
     </div>
   );

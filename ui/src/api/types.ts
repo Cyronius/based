@@ -187,7 +187,7 @@ export interface TestResult {
   hostKey?: HostKeyInfo;
 }
 
-export type TabKind = "query" | "table" | "routine" | "diagram" | "docs";
+export type TabKind = "query" | "table" | "routine" | "diagram" | "docs" | "design";
 
 export interface TabRecord {
   id: string;
@@ -237,6 +237,69 @@ export interface EngineCapabilities {
   takeByKey: boolean;
   transactions: boolean;
   indexIntrospect: boolean;
+  tableDesign?: boolean;
+}
+
+// Traces: BASED-TABLE-DESIGN — mirrors core/src/db/types.ts
+export interface DesignColumn {
+  /** Stays the same when the name changes; indexes and keys point to it. */
+  id: string;
+  /** The name in the database, or null for a new column. */
+  was: string | null;
+  name: string;
+  /** As the engine writes it, such as "varchar(50)". */
+  type: string;
+  nullable: boolean;
+  /** An SQL expression, or "" for none. */
+  default: string;
+  identity: boolean;
+  /** The expression of a computed column. The form can only rename or remove it. */
+  computed: string | null;
+  /** Engine text that a changed definition must not lose, such as ON UPDATE or a comment. */
+  keep?: string;
+  /** The same for text types only: character set and collation. */
+  textKeep?: string;
+  defaultName?: string;
+}
+
+export interface DesignIndex {
+  id: string;
+  was: string | null;
+  name: string;
+  columns: Array<{ column: string; descending: boolean }>;
+  unique: boolean;
+  /** Set when the index has more than the form can show. It can stay or go. */
+  locked: string | null;
+  constraint?: boolean;
+  keep?: string;
+}
+
+export interface DesignForeignKey {
+  id: string;
+  was: string | null;
+  name: string;
+  columns: string[];
+  refSchema: string;
+  refTable: string;
+  refColumns: string[];
+  onDelete: string;
+  onUpdate: string;
+  keep?: string;
+}
+
+export interface TableDesign {
+  schema: string;
+  name: string;
+  columns: DesignColumn[];
+  primaryKey: string[];
+  primaryKeyName: string | null;
+  primaryKeyKeep?: string;
+  indexes: DesignIndex[];
+  foreignKeys: DesignForeignKey[];
+  /** SQLite: the text of the table, its indexes, and its triggers, for a rebuild. */
+  source?: { table: string; others: Array<{ name: string; sql: string }>; foreignKeys: boolean };
+  /** Rules that stay as they are. */
+  notes?: string[];
 }
 
 // Traces: BASED-TABLE-DETAILS — mirrors core/src/db/types.ts

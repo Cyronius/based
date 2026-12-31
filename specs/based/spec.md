@@ -1097,6 +1097,50 @@ A table/view tab's "SQL" tab (mssql connections only) is a full query-tab experi
 
 ---
 
+## Table designer
+
+### BASED-TABLE-DESIGN: Create and change a table in a form
+**Applies to:** based (core, ui)
+**Test category:** integration
+
+On SQL Server, PostgreSQL, MySQL, MariaDB, and SQLite (`capabilities.tableDesign`), a form shows a table's
+columns, primary key, indexes, and foreign keys. From the changes in the form, based writes the SQL for this
+engine. The form never changes the database by itself: it shows the SQL, and the user opens it or runs it in a
+query tab.
+
+**Acceptance criteria:**
+- A table made from the form's SQL loads back into the form with the same content.
+- The same is true after each change: type, name, NULL, default, auto number, primary key, indexes, foreign
+  keys, new and removed columns, and the name of the table. The rows stay.
+- A table without changes gives no SQL.
+- A new column name is a rename. The column's data stays.
+- What the form does not show survives a change: CHECK rules, collations, character sets, comments,
+  `ON UPDATE`, constraint names, clustered and nonclustered keys, computed columns, triggers, and views.
+- An index with a filter, an expression, included columns, or a part of a column shows its definition. The user
+  can keep it or remove it.
+- SQLite cannot change a type, a rule, or a key in place. There, the script makes a new table from the original
+  text, copies the rows, and brings back the indexes, the triggers, and the last auto number.
+- The script runs in one transaction. MySQL and MariaDB commit each statement, and the script says so.
+- A change that cannot work gives a sentence with the reason, and no SQL.
+
+### BASED-TABLE-DESIGN-UI: The table designer tab
+**Applies to:** based (ui)
+**Test category:** manual
+
+"+" beside Tables and "New table…" open an empty form in a tab. ✎ on a table's tab and "Edit table…" in the
+explorer's menu open the form for that table. LanceDB keeps its own dialog. Changes in the form persist with the
+tab. Before based hands over the SQL, it reads the table again. If the table changed in the meantime, the form
+says so and gives no SQL.
+
+**Verification procedure:**
+1. On SQLite, press "+" beside Tables. Add columns, an index, and a foreign key → the SQL at the bottom follows
+2. Press "Run in query tab" → the script runs in its own tab, and the explorer shows the table
+3. Press ✎ on the table's tab, then rename a column and change its type → the SQL copies the rows to a new table
+4. Restart based → the form still has the changes, and the tab shows a dot
+5. Add a column to the table in a query tab, then press "Run in query tab" in the form → a message, no script
+6. Press "Discard changes" → the form shows the table as it is now
+7. On SQL Server or PostgreSQL, make a new table → the form offers the schemas
+
 ## ER diagram (mssql only)
 
 ### BASED-RELATIONS: Bulk relations introspection
@@ -2358,11 +2402,11 @@ says how many statements did not run and which statement stopped them.
 → tabs "1 · 1 row", "Statement 2 failed" (selected), "1 skipped"; the header reads "Stopped at
 statement 2 of 3"; the squiggle is under `bogus`; Output stays closed.
 
-### BASED-QUERY-ERROR-LINE: DuckDB and Snowflake errors carry a text line
+### BASED-QUERY-ERROR-LINE: Query errors carry a text line
 **Applies to:** based (core)
 **Test category:** unit (`unit.queryErrorLine.test.ts`)
 
-`duckErrorPosition(message)` (`core/src/db/errorLine.ts`) reads DuckDB's `LINE n:` suffix and the `^` caret under it; n counts lines of the whole submitted script. The column is the caret's place in that line, or null when DuckDB cut the line short (`...`). Parser errors (raised while the script is split) carry the true column. Errors raised when one statement runs (binder, catalog) carry a caret shifted right by the statement's offset in the script, so the bridge subtracts `statementStarts(script)[i].offset` (the character just after the `;` that ended the statement before); a result below 1 sends no column. When an error has no `LINE n:`, the bridge uses the failed statement's first line from `statementStarts`, but only when that count matches DuckDB's statement count. Otherwise it sends no `textLine`; the error still shows, with no mark. Snowflake runs the editor text as one statement, so its error `line` is already the text line.
+`duckErrorPosition(message)` (`core/src/db/errorLine.ts`) reads DuckDB's `LINE n:` suffix and the `^` caret under it; n counts lines of the whole submitted script. The column is the caret's place in that line, or null when DuckDB cut the line short (`...`). Parser errors (raised while the script is split) carry the true column. Errors raised when one statement runs (binder, catalog) carry a caret shifted right by the statement's offset in the script, so the bridge subtracts `statementStarts(script)[i].offset` (the character just after the `;` that ended the statement before); a result below 1 sends no column. When an error has no `LINE n:`, the bridge uses the failed statement's first line from `statementStarts`, but only when that count matches DuckDB's statement count. Otherwise it sends no `textLine`; the error still shows, with no mark. Snowflake runs the editor text as one statement, so its error `line` is already the text line. SQL Server counts lines from the start of its batch, so the `SET` options that based adds stay on the first line of the batch.
 
 **Acceptance criteria:**
 - `…Parser Error: syntax error at or near "selec"\n\nLINE 4: selec 3 fom t;` → 4
@@ -2371,6 +2415,7 @@ statement 2 of 3"; the squiggle is under `bogus`; Output stays closed.
 - A `;` inside a string or a comment does not split; empty statements are dropped
 - A parser caret under `selec` in `LINE 2:     selec 3 fom t;` → line 2, column 5
 - A cut line (`LINE 1: ...,x,x, from;`) → its line, no column
+- SQL Server: an error on line 4, in the second `GO` batch → 4, also with plan or statistics capture on (`integration.mssql.test.ts`)
 
 ### BASED-UI-TABLE-TAB-ERROR: An unreadable table tab says so
 **Applies to:** based (ui)

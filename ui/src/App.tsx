@@ -11,6 +11,7 @@ import { TableDetailsView } from "./components/TableDetailsView";
 import { RoutineDetailsView } from "./components/RoutineDetailsView";
 import { DiagramView } from "./components/DiagramView";
 import { DocsView } from "./components/DocsView";
+import { TableDesignView } from "./components/TableDesignView";
 import { ErrorBoundary, ErrorPanel, panelBtn } from "./components/ErrorBoundary";
 import { RightRail } from "./components/RightRail";
 import { toggleCapi } from "./railLayout";
@@ -304,6 +305,7 @@ export function App() {
                 {activeTab?.kind === "routine" && <RoutineDetailsView tab={activeTab} />}
                 {activeTab?.kind === "diagram" && <DiagramView tab={activeTab} />}
                 {activeTab?.kind === "docs" && <DocsView />}
+                {activeTab?.kind === "design" && <TableDesignView key={activeTab.id} tab={activeTab} />}
                 {!activeTab && <div className="flex-1" />}
               </ErrorBoundary>
             </>

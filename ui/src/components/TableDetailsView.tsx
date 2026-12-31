@@ -392,6 +392,7 @@ function TableTabError({ tab }: { tab: TableTabState }) {
 
 export function TableDetailsView({ tab }: { tab: TableTabState }) {
   const setTableView = useStore((s) => s.setTableView);
+  const openDesignTab = useStore((s) => s.openDesignTab);
   const linkedSqlTab = useStore((s) => s.tabs.find((t) => t.kind === "query" && t.parentTabId === tab.id));
   const capabilities = useStore((s) => s.capabilities);
   const sqlCapable = capabilities?.sql ?? true;
@@ -429,6 +430,11 @@ export function TableDetailsView({ tab }: { tab: TableTabState }) {
         <div className="flex items-center gap-1.5">
           <Tabs label="Table view" tabs={views} value={tab.view} onChange={(v) => setTableView(tab.id, v)} />
           {capabilities?.script && <ScriptDropdown schema={tab.schema} name={tab.table} type={tab.objectType} />}
+          {capabilities?.tableDesign && tab.objectType === "table" && (
+            <IconButton title="Edit table" aria-label="Edit table" className="text-faint hover:text-brass" onClick={() => openDesignTab(tab.schema, tab.table)}>
+              ✎
+            </IconButton>
+          )}
         </div>
       </div>
 

@@ -10,6 +10,8 @@ import {
   fetchObjectDefinition,
   fetchRelations,
   fetchRoutineParameters,
+  fetchDesignSql,
+  fetchTableDesign,
   fetchTableDetails,
   fetchTableIndexes,
   fetchRowCount,
@@ -70,6 +72,7 @@ import type {
   TabKind,
   TabRecord,
   TableColumn,
+  TableDesign,
   TableDetails,
   TableIndex,
   TablePage,
@@ -80,6 +83,7 @@ import type {
   WireValue,
 } from "./api/types";
 import { engineOf } from "./api/types";
+import { blankDesign, designChanged } from "./lib/tableDesign";
 
 export interface ResultSetData {
   columns: ColumnInfo[];
@@ -260,7 +264,21 @@ export interface DocsTabState {
   title: string;
 }
 
-export type TabState = QueryTabState | TableTabState | RoutineTabState | DiagramTabState | DocsTabState;
+// Traces: BASED-TABLE-DESIGN
+export interface DesignTabState {
+  kind: "design";
+  id: string;
+  title: string;
+  schema: string;
+  /** Null for a new table. */
+  table: string | null;
+  before: TableDesign | null;
+  /** Null until it is loaded. */
+  after: TableDesign | null;
+  error: string | null;
+}
+
+export type TabState = QueryTabState | TableTabState | RoutineTabState | DiagramTabState | DocsTabState | DesignTabState;
 
 export type DialogState = { mode: "closed" } | { mode: "new" } | { mode: "edit"; connection: ConnectionConfig };
 
@@ -406,6 +424,8 @@ export interface AppState {
   newWindow(): Promise<void>;
   setDialog(dialog: DialogState): void;
   setNewTableOpen(open: boolean): void;
+  /** The form that this engine has: the designer tab, or the LanceDB dialog. */
+  newTable(): void;
   toggleRightRail(): void;
   setBanner(banner: string | null): void;
   dismissConnectFailure(): void;
@@ -421,6 +441,14 @@ export interface AppState {
    *  editor: without it, a Cloud session loses the "rows land in a real grid" norm exactly where it
    *  also can't aggregate, and every answer degrades to rows pasted into chat. Returns the tab id. */
   openTableTabWithQuery(schema: string, table: string, where?: string): Promise<string>;
+  // Traces: BASED-TABLE-DESIGN
+  /** `table` null: a new table. Returns the tab id, or null when the engine has no designer. */
+  openDesignTab(schema: string, table: string | null): string | null;
+  editDesign(id: string, after: TableDesign): void;
+  /** Read the table again and drop the changes. */
+  reloadDesign(id: string): Promise<void>;
+  /** Put the script in a query tab, and run it there when `run` is set. */
+  scriptDesign(id: string, run: boolean): Promise<void>;
   /** Move this window's active conversation for a connection — "New chat" mints a fresh id, the
    *  history picker reactivates a past one (BASED-CHAT-HISTORY-PICKER). */
   setCapiThread(connectionId: string, threadId: string): void;
@@ -478,7 +506,12 @@ export function markTableViewFailed(tabId: string, view: TableViewId): void {
   persistAfterFailure();
 }
 
-function tabMeta(t: TabState): TableTabMeta | RoutineTabMeta | DiagramTabMeta | QueryTabMeta | null {
+interface DesignTabMeta {
+  schema: string;
+  table: string | null;
+}
+
+function tabMeta(t: TabState): TableTabMeta | RoutineTabMeta | DiagramTabMeta | DesignTabMeta | QueryTabMeta | null {
   if (t.kind === "table") {
     const view = failedTableViews.has(`${t.id}:${t.view}`) ? "data" : t.view;
     const meta: TableTabMeta = { schema: t.schema, table: t.table, objectType: t.objectType, view };
@@ -488,6 +521,7 @@ function tabMeta(t: TabState): TableTabMeta | RoutineTabMeta | DiagramTabMeta | 
   if (t.kind === "query") return t.openedBy ? { openedBy: t.openedBy } : null;
   if (t.kind === "routine") return { schema: t.schema, name: t.name, routineType: t.routineType };
   if (t.kind === "diagram") return { schemaScope: t.schemaScope };
+  if (t.kind === "design") return { schema: t.schema, table: t.table };
   return null;
 }
 
@@ -512,7 +546,8 @@ type ClosedTab =
   | { kind: "table"; schema: string; table: string; objectType: "table" | "view"; view: TableViewId; grid?: Partial<TableGridSession> }
   | { kind: "routine"; schema: string; name: string; routineType: "procedure" | "function" }
   | { kind: "diagram"; schemaScope: string }
-  | { kind: "docs" };
+  | { kind: "docs" }
+  | { kind: "design"; schema: string; table: string | null; before: TableDesign | null; after: TableDesign | null };
 
 function closedSnapshot(t: TabState): ClosedTab {
   switch (t.kind) {
@@ -526,6 +561,8 @@ function closedSnapshot(t: TabState): ClosedTab {
       return { kind: "diagram", schemaScope: t.schemaScope };
     case "docs":
       return { kind: "docs" };
+    case "design":
+      return { kind: "design", schema: t.schema, table: t.table, ...(designChanged(t) ? { before: t.before, after: t.after } : { before: null, after: null }) };
   }
 }
 
@@ -572,7 +609,7 @@ function buildTabPayload(tabs: TabState[], connectionId: string): Array<Omit<Tab
       id: t.id,
       connectionId,
       title: t.title,
-      content: t.kind === "query" ? t.content : "",
+      content: t.kind === "query" ? t.content : t.kind === "design" && designChanged(t) ? JSON.stringify({ before: t.before, after: t.after }) : "",
       filePath: t.kind === "query" ? t.filePath : null,
       position: i,
       kind: t.kind as TabKind,
@@ -799,6 +836,11 @@ export const useStore = create<AppState>((set, get) => {
       }
       // No meta and no detail fetch — the help tab restores whole (BASED-HELP-DOCS).
       if (r.kind === "docs") return { kind: "docs", id: r.id, title: r.title } satisfies DocsTabState;
+      if (r.kind === "design") {
+        const meta = r.meta as DesignTabMeta;
+        const saved = r.content ? (JSON.parse(r.content) as Pick<DesignTabState, "before" | "after">) : { before: null, after: null };
+        return { kind: "design", id: r.id, title: r.title, schema: meta.schema, table: meta.table, ...saved, error: null } satisfies DesignTabState;
+      }
       // (A legacy originThreadId in old rows' meta is ignored — per-tab thread aliasing is gone.)
       const queryMeta = r.meta as QueryTabMeta | null;
       return {
@@ -813,6 +855,26 @@ export const useStore = create<AppState>((set, get) => {
     return { tabs, activeTabId: tabs[0]!.id };
   }
 
+  // Traces: BASED-TABLE-DESIGN
+  function patchDesignTab(id: string, patch: Partial<DesignTabState>): void {
+    set({ tabs: get().tabs.map((t) => (t.id === id && t.kind === "design" ? { ...t, ...patch } : t)) });
+  }
+  async function loadDesign(id: string): Promise<void> {
+    const tab = get().tabs.find((t) => t.id === id);
+    if (tab?.kind !== "design") return;
+    if (tab.table == null) {
+      const engine = get().capabilities?.engine;
+      if (engine) patchDesignTab(id, { after: blankDesign(engine, tab.schema) });
+      return;
+    }
+    try {
+      const design = await fetchTableDesign(tab.schema, tab.table);
+      patchDesignTab(id, { before: design, after: design, error: null });
+    } catch (err) {
+      patchDesignTab(id, { error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
   // Kicks off the lazy per-kind detail fetch for each restored table/routine/diagram tab; query
   // tabs need nothing further.
   function hydrateTabDetails(tabs: TabState[]): void {
@@ -820,6 +882,7 @@ export const useStore = create<AppState>((set, get) => {
       if (t.kind === "table") void fetchTableTabDetails(t.id, t.schema, t.table, t.objectType);
       else if (t.kind === "routine") void fetchRoutineTabDetails(t.id, t.schema, t.name);
       else if (t.kind === "diagram") void fetchDiagramGraph(t.id, t.schemaScope);
+      else if (t.kind === "design" && !t.after) void loadDesign(t.id);
     }
   }
 
@@ -1341,6 +1404,7 @@ export const useStore = create<AppState>((set, get) => {
             const n = gridPendingCount(t.grid);
             if (n > 0) titles.push(`${t.title} — ${n} pending change${n === 1 ? "" : "s"}`);
           }
+          if (t.kind === "design" && designChanged(t)) titles.push(t.title);
         }
         if (titles.length > 0) {
           set({ closeConfirm: { ids, titles } });
@@ -1413,6 +1477,11 @@ export const useStore = create<AppState>((set, get) => {
           case "docs":
             get().openDocsTab();
             break;
+          case "design": {
+            const id = get().openDesignTab(snap.schema, snap.table);
+            if (id && snap.after) patchDesignTab(id, { before: snap.before, after: snap.after });
+            break;
+          }
         }
       }
       persistTabsSoon();
@@ -1705,6 +1774,13 @@ export const useStore = create<AppState>((set, get) => {
       set({ dialog });
     },
 
+    newTable() {
+      const { capabilities, schemas, schemaFilter } = get();
+      if (!capabilities?.tableDesign) return set({ newTableOpen: true });
+      const usual = { mssql: "dbo", postgres: "public" }[capabilities.engine];
+      get().openDesignTab(usual ? schemaFilter || (schemas.includes(usual) ? usual : (schemas[0] ?? usual)) : "", null);
+    },
+
     setNewTableOpen(newTableOpen) {
       set({ newTableOpen });
     },
@@ -1805,6 +1881,62 @@ export const useStore = create<AppState>((set, get) => {
       const tab: DocsTabState = { kind: "docs", id: crypto.randomUUID(), title: "Help" };
       set({ tabs: [...get().tabs, tab], activeTabId: tab.id, docsSection: section ?? null });
       persistTabsSoon();
+    },
+
+    // Traces: BASED-TABLE-DESIGN
+    openDesignTab(schema, table) {
+      if (!get().capabilities?.tableDesign) return null;
+      const existing = table != null && get().tabs.find((t) => t.kind === "design" && t.schema === schema && t.table === table);
+      if (existing) {
+        set({ activeTabId: existing.id });
+        return existing.id;
+      }
+      const id = crypto.randomUUID();
+      const title = table == null ? "New table" : `Edit: ${objectTabTitle(schema, table)}`;
+      const tab: DesignTabState = { kind: "design", id, title, schema, table, before: null, after: null, error: null };
+      set({ tabs: [...get().tabs, tab], activeTabId: id });
+      persistTabsSoon();
+      void loadDesign(id);
+      return id;
+    },
+
+    editDesign(id, after) {
+      patchDesignTab(id, { after, error: null });
+      persistTabsSoon();
+    },
+
+    async reloadDesign(id) {
+      patchDesignTab(id, { after: null, before: null, error: null });
+      await loadDesign(id);
+      persistTabsSoon();
+    },
+
+    async scriptDesign(id, run) {
+      const tab = get().tabs.find((t) => t.id === id);
+      if (tab?.kind !== "design" || !tab.after) return;
+      const { before, after, table } = tab;
+      try {
+        // An old view of the table could remove what somebody else added in the meantime.
+        if (before && JSON.stringify(await fetchTableDesign(before.schema, before.name)) !== JSON.stringify(before)) {
+          throw new Error("The table changed in the database after you opened it here. Discard your changes to load it again.");
+        }
+        const { sql, problem } = await fetchDesignSql(before, after);
+        if (problem || !sql) throw new Error(problem ?? "Nothing changed.");
+        const title = `${table == null ? "Create" : "Alter"}: ${objectTabTitle(after.schema, after.name)}`;
+        if (!run) {
+          get().newQueryTabWithContent(title, sql);
+          return;
+        }
+        const connectionId = get().activeConnectionId;
+        const queryId = await get().runSqlInNewTab(sql, title);
+        const ran = get().tabs.find((t) => t.id === queryId);
+        if (get().activeConnectionId !== connectionId || ran?.kind !== "query" || ran.stats?.status !== "ok" || ran.queryErrors?.length) return;
+        patchDesignTab(id, { schema: after.schema, table: after.name, title: `Edit: ${objectTabTitle(after.schema, after.name)}` });
+        await Promise.all([get().refreshObjects(), get().reloadDesign(id)]);
+        for (const t of get().tabs) if (t.kind === "table" && t.schema === after.schema && t.table === after.name) void fetchTableTabDetails(t.id, t.schema, t.table, t.objectType);
+      } catch (err) {
+        patchDesignTab(id, { error: err instanceof Error ? err.message : String(err) });
+      }
     },
 
     setDiagramScope(id, scope) {

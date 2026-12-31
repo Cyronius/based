@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { designChanged } from "../lib/tableDesign";
 import { useStore } from "../store";
 import { TabContextMenu } from "./TabContextMenu";
 import { IconButton } from "./IconButton";
@@ -103,7 +104,7 @@ export function TabStrip() {
       {visible.map((t, idx) => {
         const active = t.id === activeTabId;
         const running = t.kind === "query" && t.running;
-        const dirty = (t.kind === "query" && t.dirty) || (t.kind === "table" && gridPendingCount(t.grid) > 0);
+        const dirty = (t.kind === "query" && t.dirty) || (t.kind === "table" && gridPendingCount(t.grid) > 0) || (t.kind === "design" && designChanged(t));
         const label = titles.get(t.id) ?? t.title;
         return (
           <div
@@ -170,6 +171,7 @@ export function TabStrip() {
               {t.kind === "table" && <span aria-hidden className="text-faint text-[length:var(--fs-sm)]">{t.objectType === "view" ? "◫" : "▦"}</span>}
               {t.kind === "routine" && <span aria-hidden className="text-faint text-[length:var(--fs-sm)]">{t.routineType === "function" ? "λ" : "≡"}</span>}
               {t.kind === "diagram" && <span aria-hidden className="text-faint text-[length:var(--fs-sm)]">⧉</span>}
+              {t.kind === "design" && <span aria-hidden className="text-faint text-[length:var(--fs-sm)]">✎</span>}
               {t.kind === "docs" && <span aria-hidden className="text-faint text-[length:var(--fs-sm)]">?</span>}
               {(t.kind === "query" || t.kind === "table") && t.openedBy === "capi" && (
                 <span className="text-brass shrink-0" title="Opened by Capi" aria-label="Opened by Capi">

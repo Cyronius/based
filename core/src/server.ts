@@ -7,7 +7,7 @@ import { MastraAgent } from "@ag-ui/mastra";
 import { APP_VERSION } from "./version";
 import { openDb } from "./storage/db";
 import { ConnectionStore } from "./storage/connections";
-import { TabStore } from "./storage/tabs";
+import { TabStore, type TabKind } from "./storage/tabs";
 import { WindowStateStore } from "./storage/windowState";
 import { HistoryStore } from "./storage/history";
 import { SettingsStore, type AppSettings } from "./storage/settings";
@@ -37,6 +37,7 @@ import { labelClusters, type LabelCluster } from "./agent/labelClusters";
 import { createLspSubsystem } from "./lsp";
 import { resolveEmbeddingProfile, resolveRerankerProfile } from "./db/searchProfileResolve";
 import { buildEditCommands, type TableChangeSet } from "./db/tableEdit";
+import { designSql } from "./db/tableDesign";
 import { joinScripts, type ScriptAction } from "./db/scripter";
 import { scriptWithAdapter } from "./db/scriptDispatch";
 import { createDialogs, filterFor, openWithDefaultApp, ShellDialogBroker } from "./dialogs";
@@ -73,6 +74,7 @@ import type {
   QueryExecution,
   QuerySession,
   TransactionState,
+  TableDesign,
   TableFilter,
   TableSort,
   WireValue,
@@ -591,6 +593,18 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
         createScript: isTable ? await scriptWithAdapter(adapter, { kind: "table", details }, "create") : null,
       });
     }
+    // Traces: BASED-TABLE-DESIGN — both only read or write text; nothing changes the database here.
+    if (path === "/api/session/table-design") {
+      const adapter = requireAdapter(sid);
+      if (!adapter.capabilities.tableDesign) return json({ error: "This engine cannot change tables in a form" }, 400);
+      if (method === "GET") return json(await adapter.getTableDesign!(url.searchParams.get("schema") || adapter.dialect.defaultSchema, url.searchParams.get("table") ?? ""));
+      const { before, after } = (await req.json()) as { before: TableDesign | null; after: TableDesign };
+      try {
+        return json({ sql: designSql(before, after, adapter.dialect), problem: null });
+      } catch (err) {
+        return json({ sql: "", problem: err instanceof Error ? err.message : String(err) });
+      }
+    }
     // Traces: BASED-RELATIONS — bulk tables + FK edges for the ER diagram.
     if (path === "/api/session/relations") {
       const adapter = requireAdapter(sid);
@@ -747,7 +761,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
           content: string;
           filePath: string | null;
           position: number;
-          kind: "query" | "table" | "routine" | "diagram";
+          kind: TabKind;
           meta: unknown | null;
         }>;
       };

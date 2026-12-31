@@ -2,7 +2,8 @@
 import { firstKeyword } from "@based/sql";
 import type { ExecuteOptions } from "./types";
 
-const OFF = "SET STATISTICS XML OFF;\nSET STATISTICS IO, TIME OFF;";
+// All on one line: the server counts error lines from here.
+const OFF = "SET STATISTICS XML OFF; SET STATISTICS IO, TIME OFF;";
 
 /** CREATE PROCEDURE/VIEW/FUNCTION/TRIGGER must be the first statement in its batch — wrapping it in
  *  BEGIN TRY would break that. Batches starting with CREATE never get capture-wrapped. */
@@ -19,12 +20,12 @@ export function skipsWrap(batchSql: string): boolean {
  *  self-healed by a later non-CREATE batch. */
 export function wrapBatch(batchSql: string, opts: ExecuteOptions): string {
   if (skipsWrap(batchSql)) return batchSql;
-  if (!opts.capturePlan && !opts.captureStats) return `${OFF}\n${batchSql}`;
+  if (!opts.capturePlan && !opts.captureStats) return `${OFF} ${batchSql}`;
   const on = [
     opts.capturePlan ? "SET STATISTICS XML ON;" : "",
     opts.captureStats ? "SET STATISTICS IO, TIME ON;" : "",
   ]
     .filter(Boolean)
-    .join("\n");
-  return `${OFF}\n${on}\nBEGIN TRY\n${batchSql}\nEND TRY\nBEGIN CATCH\n  ${OFF}\n  THROW;\nEND CATCH\n${OFF}`;
+    .join(" ");
+  return `${OFF} ${on} BEGIN TRY ${batchSql}\nEND TRY\nBEGIN CATCH\n  ${OFF}\n  THROW;\nEND CATCH\n${OFF}`;
 }

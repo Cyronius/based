@@ -5,18 +5,18 @@ import { skipsWrap, wrapBatch } from "@based/core";
 describe("BASED-EXEC-PLAN, BASED-CLIENT-STATS: wrapBatch", () => {
   test("neither flag set: only the defensive OFF prefix is added", () => {
     const wrapped = wrapBatch("SELECT 1", {});
-    expect(wrapped).toBe("SET STATISTICS XML OFF;\nSET STATISTICS IO, TIME OFF;\nSELECT 1");
+    expect(wrapped).toBe("SET STATISTICS XML OFF; SET STATISTICS IO, TIME OFF; SELECT 1");
   });
 
   test("capturePlan: adds SET STATISTICS XML ON wrapped in TRY/CATCH with trailing OFF", () => {
     const wrapped = wrapBatch("SELECT 1", { capturePlan: true });
     expect(wrapped).toContain("SET STATISTICS XML ON;");
     expect(wrapped).not.toContain("SET STATISTICS IO, TIME ON;");
-    expect(wrapped).toContain("BEGIN TRY\nSELECT 1\nEND TRY");
+    expect(wrapped).toContain("BEGIN TRY SELECT 1\nEND TRY");
     expect(wrapped).toContain("BEGIN CATCH");
     expect(wrapped).toContain("THROW;");
     // trailing OFF after the TRY/CATCH so success paths clean up too
-    expect(wrapped.trim().endsWith("SET STATISTICS XML OFF;\nSET STATISTICS IO, TIME OFF;")).toBe(true);
+    expect(wrapped.trim().endsWith("SET STATISTICS XML OFF; SET STATISTICS IO, TIME OFF;")).toBe(true);
   });
 
   test("captureStats: adds SET STATISTICS IO, TIME ON without SET STATISTICS XML ON", () => {

@@ -7,6 +7,8 @@ import { createCredential, mintSqlToken, type SecretProvider } from "./entra";
 import { errMessage, giveBack, isDead, mssqlValue, MssqlSession, pin, runBatches } from "./mssqlSession";
 import { isRetryableError, withReconnect } from "./retry";
 import { DEFAULT_ROW_CAP } from "./rowcap";
+import { formatTypeTsql } from "./scripter";
+import { designFromDetails } from "./tableDesign";
 import { quoteIdent, qualified } from "./tableEdit";
 import type {
   CommandResult,
@@ -15,6 +17,7 @@ import type {
   DatabaseAdapter,
   DbCommand,
   DbObject,
+  TableDesign,
   DbObjectType,
   EngineCapabilities,
   ExecuteOptions,
@@ -108,6 +111,7 @@ export class MssqlAdapter implements DatabaseAdapter {
     takeByKey: false,
     transactions: true,
     indexIntrospect: true,
+    tableDesign: true,
   };
   readonly dialect: SqlDialect = TSQL_DIALECT;
   readonly database: string;
@@ -324,6 +328,21 @@ export class MssqlAdapter implements DatabaseAdapter {
         ORDER BY s.name, o.name`);
       return r.recordset.map((row) => ({ schema: row.schemaName, name: row.objectName, type: row.objType }));
     });
+  }
+
+  // Traces: BASED-TABLE-DESIGN
+  async getTableDesign(schema: string, name: string): Promise<TableDesign> {
+    const details = await this.getTableDetails(schema, name);
+    const design = designFromDetails(details, formatTypeTsql);
+    const pk = details.indexes.find((i) => i.isPrimaryKey);
+    return {
+      ...design,
+      primaryKeyKeep: pk?.typeDesc === "NONCLUSTERED" ? "NONCLUSTERED" : undefined,
+      columns: design.columns.map((c, i) => {
+        const collation = details.columns[i]!.collation;
+        return { ...c, textKeep: collation ? `COLLATE ${collation}` : undefined, defaultName: details.defaultConstraints.find((d) => d.column === c.name)?.name };
+      }),
+    };
   }
 
   async getTableColumns(schema: string, table: string): Promise<TableColumn[]> {
