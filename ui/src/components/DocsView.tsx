@@ -3,7 +3,7 @@
 // state is a one-shot "scroll to this section" request from a ? button elsewhere.
 import { useEffect, type ReactNode } from "react";
 import { useStore } from "../store";
-import { accel, cancelLabel, isMac } from "../platform";
+import { accel, cancelLabel, formatLabel, isMac } from "../platform";
 
 function Kbd({ children }: { children: ReactNode }) {
   return (
@@ -37,6 +37,7 @@ const SHORTCUTS: Array<[ReactNode, ReactNode]> = [
   [<Kbd>{accel("Enter")}</Kbd>, "Run the selection, or the statement at the cursor"],
   [<Kbd>{accel("L")}</Kbd>, "Show the estimated plan of the selection, or of the whole query tab, without a run"],
   [<Kbd>{cancelLabel}</Kbd>, "Cancel the running query"],
+  [<Kbd>{formatLabel}</Kbd>, "Format the selection, or the whole query tab when nothing is selected"],
   [
     <Kbd>{accel("S")}</Kbd>,
     <>

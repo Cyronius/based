@@ -9,8 +9,8 @@ import { OutputPane } from "./OutputPane";
 import { BottomTabPanel, type BottomTab } from "./BottomTabPanel";
 import { CellView } from "./CellView";
 import { ChevronUpIcon } from "./icons";
-import { accel, cancelLabel } from "../platform";
-import { runFromEditor } from "../editorRun";
+import { accel, cancelLabel, formatLabel } from "../platform";
+import { formatFromEditor, runFromEditor } from "../editorRun";
 import { FetchSizeInput } from "./FetchSizeInput";
 import { RunButton } from "./RunButton";
 import { MenuButton } from "./MenuButton";
@@ -232,6 +232,14 @@ export function QueryTabView({ tab }: { tab: QueryTabState }) {
         >
           Save As…
         </button>
+        <button
+          className={`${fileBtn} disabled:opacity-35 @max-2xl:hidden`}
+          title={`Format the selection or the whole tab (${formatLabel})`}
+          disabled={!tab.content.trim()}
+          onClick={() => void formatFromEditor(tab.id)}
+        >
+          Format
+        </button>
         <span className="hidden @max-2xl:contents">
           <MenuButton
             className="grid place-items-center shrink-0 h-7 w-7 rounded text-muted hover:text-paper hover:bg-ink-800/70"
@@ -241,6 +249,7 @@ export function QueryTabView({ tab }: { tab: QueryTabState }) {
               { label: `Open… (${accel("O")})`, run: () => void openSqlFile() },
               { label: `Save${tab.dirty ? " •" : ""} (${accel("S")})`, run: () => void saveTab(tab.id) },
               { label: `Save As… (${accel("Shift+S")})`, run: () => void saveTab(tab.id, { as: true }) },
+              { label: `Format (${formatLabel})`, run: () => void formatFromEditor(tab.id) },
             ]}
           >
             ⋯

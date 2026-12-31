@@ -397,6 +397,7 @@ export interface AppState {
   setTransactionMode(id: string, mode: TransactionState["mode"]): Promise<void>;
   /** False when the server refused. */
   endTransaction(id: string, action: "commit" | "rollback"): Promise<boolean>;
+  addOutput(id: string, text: string): void;
   answerTransactionConfirm(answer: "commit" | "rollback" | "cancel"): Promise<void>;
   setDatabase(database: string, opts?: { force?: boolean }): Promise<void>;
   setSchemaFilter(schema: string): void;
@@ -1789,14 +1790,15 @@ export const useStore = create<AppState>((set, get) => {
       }
     },
 
+    addOutput(id, text) {
+      const tab = get().tabs.find((t) => t.id === id);
+      if (tab?.kind === "query") set({ tabs: updateTab(get().tabs, id, { output: [...tab.output, { kind: "system", text }] }) });
+    },
+
     async endTransaction(id, action) {
       try {
         patchTransaction(id, await tabTransactionApi(id, action));
-        const tab = get().tabs.find((t) => t.id === id);
-        if (tab?.kind === "query") {
-          const text = action === "commit" ? "Transaction committed." : "Transaction rolled back.";
-          set({ tabs: updateTab(get().tabs, id, { output: [...tab.output, { kind: "system", text }] }) });
-        }
+        get().addOutput(id, action === "commit" ? "Transaction committed." : "Transaction rolled back.");
         return true;
       } catch (err) {
         set({ banner: err instanceof Error ? err.message : String(err) });

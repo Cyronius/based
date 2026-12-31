@@ -624,6 +624,7 @@ Your own "All rows" export has no cap: it writes each row to disk as it arrives.
 | Shortcut | Action |
 |---|---|
 | `F5` / `Ctrl+Enter` | Run the current query |
+| `Shift+Alt+F` | Format the selection, or the whole query tab |
 | `Ctrl+Break` | Cancel the running query |
 | `Ctrl+O` | Open a `.sql` file |
 | `Ctrl+S` | Save the current tab |
