@@ -129,6 +129,15 @@ export function mysqlPlanTree(text: string): PlanNode | null {
 
 type Json = { [key: string]: unknown };
 
+/** MariaDB puts SQL text in a plan without JSON escapes, with one value on each line. */
+export function parsePlan(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return JSON.parse(text.replace(/^(\s*"\w+": )"(.*)"(,?)$/gm, (_, key: string, value: string, comma: string) => key + JSON.stringify(value) + comma));
+  }
+}
+
 /** MariaDB's (and MySQL 5.7's) JSON plan: each nested object is an operator. */
 export function jsonPlanTree(name: string, value: Json): PlanNode {
   const children: PlanNode[] = [];
@@ -363,7 +372,7 @@ export class MysqlConnection implements ServerConnection {
         const rows = await this.send<string[][]>(`${prefix} ${sql}`);
         const text = rows.map((r) => String(r[0])).join("\n");
         if (!text.trimStart().startsWith("{")) return mysqlPlanTree(text);
-        const { query_block: block } = JSON.parse(text) as { query_block: Json };
+        const { query_block: block } = parsePlan(text) as { query_block: Json };
         return jsonPlanTree("query_block", block);
       } catch {
         return null;

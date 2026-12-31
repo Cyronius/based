@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { splitStatements } from "@based/sql";
 import { MYSQL_DIALECT, typedIdent } from "../../../core/src/db/dialect";
-import { errorPlace, jsonPlanTree, mysqlPlanTree, mysqlTypeName, mysqlValue } from "../../../core/src/db/mysqlConnection";
+import { errorPlace, jsonPlanTree, mysqlPlanTree, mysqlTypeName, mysqlValue, parsePlan } from "../../../core/src/db/mysqlConnection";
 import { buildEditCommands } from "../../../core/src/db/tableEdit";
 import { coerceCsv } from "../../../core/src/import/coerce";
 
@@ -46,6 +46,12 @@ describe("BASED-MYSQL-VALUES", () => {
       { operator_type: "Filter", operator_timing: 0.5, extra_info: { Condition: ["(o.line > 0)"] }, children: [{ operator_type: "Table scan", extra_info: { Table: "o" } }] },
       { operator_type: "Single-row index lookup", operator_timing: 6, operator_cardinality: 2, extra_info: { Table: "c · PRIMARY", Condition: ["(id=o.customer)"] } },
     ]);
+  });
+
+  test("MariaDB's JSON plan can hold text that breaks JSON", () => {
+    const value = String.raw`t.a = 'it\'s "x", \\d \n' and t.b = '` + "\u0001'";
+    const text = `{\n  "query_block": {\n    "select_id": 1,\n    "attached_condition": "${value}",\n    "ref": ["const"]\n  }\n}`;
+    expect(parsePlan(text)).toEqual({ query_block: { select_id: 1, attached_condition: value, ref: ["const"] } });
   });
 
   test("MariaDB's JSON plan becomes the same shape", () => {

@@ -161,6 +161,8 @@ for (const [label, port] of servers) {
         const scans = flat(read.plans[0][0]).filter((n) => n.extra_info.Table);
         expect(scans.map((n) => n.operator_cardinality)).toEqual([1, 1]);
         expect(scans.map((n) => n.extra_info.Table!.split(" · ")[0]).sort()).toEqual(["c", "o"]);
+        const quoted = await run(adapter, String.raw`SELECT id FROM customers WHERE name = 'it\'s "x"\\ \n'`, { capturePlan: true });
+        expect(quoted.plans).toHaveLength(1);
         const call = await run(adapter, "BEGIN; SELECT add_note('once'); UPDATE notes SET n = n + 1 WHERE n = 1; SELECT count(*) FROM notes; ROLLBACK", { capturePlan: true });
         expect(call.sets.map((s) => s.rows)).toEqual([[[3]], [[3]]]);
         expect(call.messages.join()).toContain("estimate");
