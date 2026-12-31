@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { CsvParser, parseCsv } from "../../../core/src/import/csvParse";
 import { coerceCsv } from "../../../core/src/import/coerce";
 import { buildInsertBatches } from "../../../core/src/import/csvImport";
+import { SNOWFLAKE_DIALECT } from "../../../core/src/db/dialect";
 import type { TableColumn } from "@based/core";
 
 function col(partial: Partial<TableColumn> & { name: string; type: string }): TableColumn {
@@ -115,6 +116,13 @@ describe("BASED-IMPORT-CSV-RUN: pure insert-batch builder", () => {
       { name: "p0", value: 1 },
       { name: "p1", value: null },
     ]);
+  });
+
+  test("names and placeholders follow the dialect, with or without a schema", () => {
+    const [cmd] = buildInsertBatches("PUBLIC", "T", ["A", "B"], [[1, null], [2, "x"]], SNOWFLAKE_DIALECT);
+    expect(cmd!.sql).toBe('INSERT INTO "PUBLIC"."T" ("A", "B") VALUES (?, ?), (?, ?)');
+    expect(cmd!.params!.map((p) => p.value)).toEqual([1, null, 2, "x"]);
+    expect(buildInsertBatches("", "T", ["A"], [[1]], SNOWFLAKE_DIALECT)[0]!.sql).toBe('INSERT INTO "T" ("A") VALUES (?)');
   });
 
   test("wide tables still fit: 500 columns → 4 rows per statement", () => {
