@@ -85,7 +85,7 @@ export class Core {
   /** Makes a SQLite file and returns a function that queries it without based. */
   sqliteFile(name: string, script: string): (sql: string) => unknown[][] {
     const use = <T>(work: (db: DatabaseSync) => T): T => {
-      const db = new DatabaseSync(this.file(name));
+      const db = new DatabaseSync(this.file(name), { timeout: 5000 });
       try {
         return work(db);
       } finally {
