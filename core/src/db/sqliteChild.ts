@@ -105,7 +105,8 @@ async function runStatement(stmt: ChildStatement, rowCap: number, full: boolean,
       const probe = db!.prepare(`SELECT * FROM (${stmt.text}\n) LIMIT 0`);
       probe.values(...stmt.params);
       declared = (probe as unknown as { declaredTypes: Array<string | null> }).declaredTypes;
-      if (probe.columnNames.length !== names.length) {
+      // Some Bun versions give a repeated name once, and others give it each time.
+      if (probe.columnNames.length !== new Set(names).size) {
         keys = probe.columnNames;
         active = db!.prepare(`SELECT * FROM (${stmt.text}\n)`);
       }
