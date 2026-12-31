@@ -57,6 +57,12 @@ export function ResultsPane({
     if (view === "plan" && !hasPlan) setView("grid");
   }, [view, hasPlan]);
 
+  // An estimate has no rows, so its plan is the result.
+  const estimated = tab.resultSets.length === 0 && errors.length === 0 && !!tab.plan?.some((p) => p.estimated);
+  useEffect(() => {
+    if (estimated) setView("plan");
+  }, [estimated, tab.plan]);
+
   const views: View[] = hasPlan ? ["grid", "text", "plan"] : ["grid", "text"];
 
   return (

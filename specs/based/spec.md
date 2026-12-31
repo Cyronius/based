@@ -304,6 +304,36 @@ SQL errors (syntax, permissions, timeout, runtime) shall surface as error chunks
 - Cancelling a capture-enabled run does not leak `SET STATISTICS XML/IO/TIME ON` onto the pooled connection: a second query run afterward is completely clean (no plan chunks, no stray stats messages) — the very next query may carry one harmless echoed stats message (inherent SQL Server behavior: a statement executed while STATISTICS TIME is still on prints its own stats, even the OFF statement that turns it off)
 - A batch starting with `CREATE PROCEDURE` with `capturePlan`/`captureStats` requested still runs successfully and emits a "capture skipped" message rather than erroring
 
+### BASED-ESTIMATED-PLAN: Plan without a run
+**Applies to:** based (core, ui)
+**Test category:** unit + integration
+
+**Show estimated plan** (Ctrl+L, and a button in the tab strip beside the actual-plan toggle) asks the engine for
+the plan of the selection, or of the whole tab, and runs nothing. It uses the tab's own session, so its temporary tables and
+open transaction count.
+
+| Engine | Source |
+|---|---|
+| SQL Server | `SET SHOWPLAN_XML ON`, one document for each batch. It is turned off after the run; a connection that keeps it is closed. |
+| PostgreSQL | `EXPLAIN (COSTS, FORMAT JSON)` in a read-only transaction, or in a savepoint of the open one |
+| MySQL, MariaDB | `EXPLAIN FORMAT=TREE`, or `FORMAT=JSON` where the server has no tree |
+| SQLite | `EXPLAIN QUERY PLAN` |
+| Snowflake | `EXPLAIN USING JSON` |
+| LanceDB, FAISS | DuckDB `EXPLAIN (FORMAT JSON)` |
+
+- The plan opens in the Plan view, with one tab for each statement and a line that says it is an estimate. The
+  same line shows when a measured plan was not possible (BASED-PG-ENGINE, BASED-MYSQL-ENGINE).
+- A statement without a plan, such as `CREATE TABLE`, gives a message and does not run. A later statement that
+  needs it then fails.
+- An estimate does not go into the history and does not name the tab.
+
+**Acceptance criteria** (SQLite, SQL Server, PostgreSQL, MySQL, MariaDB):
+- `SELECT …; DELETE …` → two plans, no rows, and the table still has all its rows
+- The next normal run in the tab returns rows
+- An unknown column in the second statement → an error on its line
+- In manual mode, an estimate that fails leaves the open transaction as it was
+- SQL Server: `IF … SELECT … ELSE DELETE …` → a plan for both sides; `CREATE PROCEDURE` creates nothing
+
 ### BASED-CLIENT-STATS: Client statistics capture
 **Applies to:** based (core)
 **Test category:** integration
@@ -2828,6 +2858,7 @@ Pause/Break key so cancel is the macOS-conventional ⌘. instead.
 |---|---|---|
 | F5 | F5 | Run the selection, or the whole query tab when nothing is selected (BASED-RUN-SCOPE) |
 | Ctrl+Enter | ⌘Enter | Run the selection, or the statement at the cursor (BASED-RUN-SCOPE) |
+| Ctrl+L | ⌘L | Show the estimated plan of the selection or the whole query tab (BASED-ESTIMATED-PLAN) |
 | Ctrl+Break | ⌘. | Cancel the running query |
 | Ctrl+S | ⌘S | Save tab to `.sql` (overwrites in place when file-backed) |
 | Ctrl+Shift+S | ⇧⌘S | Save to a new `.sql` file |

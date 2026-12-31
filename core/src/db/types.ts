@@ -144,8 +144,8 @@ export type QueryChunk =
   | { type: "resultset"; columns: ColumnInfo[] }
   | { type: "rows"; rows: WireValue[][] }
   | { type: "resultsetEnd"; rowCount: number; truncated: boolean }
-  | { type: "plan"; format: "showplan-xml"; xml: string }
-  | { type: "plan"; format: "duckdb-json"; json: string }
+  | { type: "plan"; format: "showplan-xml"; xml: string; estimated?: boolean }
+  | { type: "plan"; format: "duckdb-json"; json: string; estimated?: boolean }
   | { type: "message"; text: string }
   /** `line` is batch-relative, `textLine` is in the submitted text; `statement` = the script stopped there, `batch` = later batches still ran. */
   | {
@@ -184,6 +184,8 @@ export interface TransactionState {
 export interface ExecuteOptions {
   capturePlan?: boolean;
   captureStats?: boolean;
+  /** Ask for the plan of each statement and run none of them. */
+  estimate?: boolean;
   rowCap?: number;
   /** Ask the engine itself to refuse writes. Engines without such a mode ignore it. */
   readOnly?: boolean;

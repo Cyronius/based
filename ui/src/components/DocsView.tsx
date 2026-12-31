@@ -35,6 +35,7 @@ function Rows({ rows }: { rows: Array<[ReactNode, ReactNode]> }) {
 const SHORTCUTS: Array<[ReactNode, ReactNode]> = [
   [<Kbd>F5</Kbd>, "Run the selection, or the whole query tab when nothing is selected"],
   [<Kbd>{accel("Enter")}</Kbd>, "Run the selection, or the statement at the cursor"],
+  [<Kbd>{accel("L")}</Kbd>, "Show the estimated plan of the selection, or of the whole query tab, without a run"],
   [<Kbd>{cancelLabel}</Kbd>, "Cancel the running query"],
   [
     <Kbd>{accel("S")}</Kbd>,

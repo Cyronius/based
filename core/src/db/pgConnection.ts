@@ -4,7 +4,7 @@ import Cursor from "pg-cursor";
 import { firstKeyword, isReadOnly, keywordOf, lex, splitStatements } from "@based/sql";
 import { RowCollector } from "./rowcap";
 import { serializeValue } from "./serialize";
-import type { RunOptions, ServerConnection } from "./serverSession";
+import { noPlan, type RunOptions, type ServerConnection } from "./serverSession";
 import type { QueryChunk, WireValue } from "./types";
 
 /** Values stay in the server's own text form, so no digit or time zone is lost in a JS type. */
@@ -184,6 +184,11 @@ export class PgConnection implements ServerConnection {
           current = i;
           const started = performance.now();
           const keyword = firstKeyword(stmt.text, "postgres") ?? "";
+          if (opts.estimate) {
+            if (EXPLAINABLE.has(keyword)) await this.estimate(stmt.text, onChunk);
+            else onChunk(noPlan(i, statements.length, keyword));
+            continue;
+          }
           if (keyword === "COPY" && lex(stmt.text, "postgres").some((t) => ["STDIN", "STDOUT"].includes(keywordOf(t) ?? ""))) {
             throw new Error("COPY to or from the client needs psql. Use Import CSV or Export here.");
           }
@@ -262,19 +267,37 @@ export class PgConnection implements ServerConnection {
     return end.rowCount;
   }
 
+  private async explain(options: string, sql: string): Promise<ExplainNode> {
+    const { rows } = await this.client.query({ text: `EXPLAIN (${options}, FORMAT JSON) ${sql}`, rowMode: "array" });
+    return (JSON.parse((rows[0] as unknown as string[])[0]!) as Array<{ Plan: ExplainNode }>)[0]!.Plan;
+  }
+
+  // Traces: BASED-ESTIMATED-PLAN
+  private async estimate(sql: string, onChunk: (chunk: QueryChunk) => void): Promise<void> {
+    const nested = this.inTransaction;
+    await this.client.query(nested ? "SAVEPOINT based_plan" : "BEGIN TRANSACTION READ ONLY");
+    try {
+      const plan = await this.explain("COSTS", sql);
+      onChunk({ type: "plan", format: "duckdb-json", json: JSON.stringify([pgPlanTree(plan)]), estimated: true });
+    } catch (err) {
+      const e = err as { position?: string };
+      if (e.position) e.position = String(Number(e.position) - "EXPLAIN (COSTS, FORMAT JSON) ".length);
+      throw err;
+    } finally {
+      if (!this.dead) await this.client.query(nested ? "ROLLBACK TO SAVEPOINT based_plan; RELEASE SAVEPOINT based_plan" : "ROLLBACK").catch(() => {});
+    }
+  }
+
   /** The measured plan runs the statement again, so only a statement that cannot write gets one. */
   private async plan(sql: string, onChunk: (chunk: QueryChunk) => void): Promise<void> {
-    const explain = async (options: string) => {
-      const { rows } = await this.client.query({ text: `EXPLAIN (${options}, FORMAT JSON) ${sql}`, rowMode: "array" });
-      return (JSON.parse((rows[0] as unknown as string[])[0]!) as Array<{ Plan: ExplainNode }>)[0]!.Plan;
-    };
     const nested = this.inTransaction;
     let plan: ExplainNode | null = null;
+    let estimated = false;
     if (isReadOnly(sql, "postgres")) {
       await this.client.query(nested ? "SAVEPOINT based_plan" : "BEGIN");
       try {
         await this.client.query("SET LOCAL transaction_read_only = on");
-        plan = await explain("ANALYZE, BUFFERS");
+        plan = await this.explain("ANALYZE, BUFFERS", sql);
       } catch {
         // A function in it writes, so the estimate below has to do.
       }
@@ -284,13 +307,14 @@ export class PgConnection implements ServerConnection {
     if (!plan) {
       if (nested) await this.client.query("SAVEPOINT based_plan");
       try {
-        plan = await explain("COSTS");
+        plan = await this.explain("COSTS", sql);
+        estimated = true;
         onChunk({ type: "message", text: "This plan is an estimate, because a measured plan would run the statement again." });
       } catch {
         if (nested) await this.client.query("ROLLBACK TO SAVEPOINT based_plan");
       }
       if (nested) await this.client.query("RELEASE SAVEPOINT based_plan");
     }
-    if (plan) onChunk({ type: "plan", format: "duckdb-json", json: JSON.stringify([pgPlanTree(plan)]) });
+    if (plan) onChunk({ type: "plan", format: "duckdb-json", json: JSON.stringify([pgPlanTree(plan)]), estimated });
   }
 }

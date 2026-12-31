@@ -177,7 +177,7 @@ export class SqliteSession implements QuerySession {
         running = proc;
         if (!cancelled) {
           const { failed } = (await proc.request(
-            { op: "run", statements, rowCap: opts.rowCap ?? this.rowCap, plan: !!opts.capturePlan, stats: !!opts.captureStats },
+            { op: "run", statements, rowCap: opts.rowCap ?? this.rowCap, plan: !!opts.capturePlan, stats: !!opts.captureStats, estimate: !!opts.estimate },
             onChunk,
           )) as { failed: boolean };
           errored = failed;

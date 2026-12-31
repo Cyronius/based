@@ -503,6 +503,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
         transaction?: TransactionState;
         capturePlan?: boolean;
         captureStats?: boolean;
+        estimate?: boolean;
         rowCap?: number;
       };
       const resumed = body.tabId !== undefined && !getSession(sid).tabs.has(body.tabId);
@@ -516,6 +517,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       return streamQuery(sid, body.sql, tab, {
         capturePlan: !!body.capturePlan,
         captureStats: !!body.captureStats,
+        estimate: !!body.estimate,
         rowCap: body.rowCap,
       });
     }
@@ -1240,7 +1242,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
         executions.set(queryId, exec);
         exec.completion
           .then(({ status, durationMs }) => {
-            history.add({ connectionId, database, sql: sqlText, startedAt, durationMs, status, error: firstError, statementCount, failedStatement });
+            if (!opts.estimate) history.add({ connectionId, database, sql: sqlText, startedAt, durationMs, status, error: firstError, statementCount, failedStatement });
           })
           .catch(() => {})
           .finally(() => {

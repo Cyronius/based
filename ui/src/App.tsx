@@ -187,6 +187,9 @@ export function App() {
       if (e.key === "F5" || (e.key === "Enter" && isAccel(e))) {
         e.preventDefault();
         if (tab) runFromEditor(tab.id, e.key === "F5" ? "all" : "statement");
+      } else if (e.key.toLowerCase() === "l" && isAccel(e) && !e.shiftKey) {
+        e.preventDefault();
+        if (tab) runFromEditor(tab.id, "all", { estimate: true });
       } else if (e.key.toLowerCase() === "s" && isAccel(e)) {
         e.preventDefault();
         if (tab) void state.saveTab(tab.id, { as: e.shiftKey });

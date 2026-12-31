@@ -23,6 +23,11 @@ export interface ServerConnection {
 
 const LOST = "The connection was lost, so the server rolled back this tab's open transaction.";
 
+// Traces: BASED-ESTIMATED-PLAN
+export function noPlan(index: number, count: number, keyword: string): QueryChunk {
+  return { type: "message", text: `${count > 1 ? `Statement ${index + 1} (${keyword})` : keyword} has no plan. Nothing was run.` };
+}
+
 export class ServerSession implements QuerySession {
   private conn: ServerConnection | null = null;
   private mode: TransactionMode = "auto";
