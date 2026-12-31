@@ -4,8 +4,8 @@
 // Positioning/close behavior mirrors TabContextMenu.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "../store";
-import type { DbObject } from "../api/types";
-import { actionsFor, type ScriptableType } from "./ScriptDropdown";
+import type { ScriptTarget } from "../api/types";
+import { actionsFor } from "./ScriptDropdown";
 
 const MENU_WIDTH = 230;
 
@@ -16,7 +16,7 @@ export function ExplorerContextMenu({
   onClose,
 }: {
   /** The current selection — guaranteed type-homogeneous by ObjectExplorer. */
-  objects: DbObject[];
+  objects: ScriptTarget[];
   x: number;
   y: number;
   onClose: () => void;
@@ -68,7 +68,7 @@ export function ExplorerContextMenu({
 
   const first = objects[0];
   if (!first) return null;
-  const type = first.type as ScriptableType;
+  const type = first.type;
   const single = objects.length === 1 ? first : null;
   const isTableLike = type === "table" || type === "view";
 
@@ -99,19 +99,19 @@ export function ExplorerContextMenu({
             item("Open SQL", () => void openTableTab(single.schema, single.name, single.type as "table" | "view", "sql"))}
         </>
       )}
-      {single && !isTableLike && item("Open details", () => void openRoutineTab(single.schema, single.name, single.type as "procedure" | "function"))}
+      {single && (type === "procedure" || type === "function") && item("Open details", () => void openRoutineTab(single.schema, single.name, single.type as "procedure" | "function"))}
       {single && type === "table" && capabilities?.relations && item("View diagram", () => openDiagramTab(single.schema))}
 
       {capabilities?.script && (
         <>
-          {single && <div className="my-1 border-t border-line-soft" />}
+          {single && !("table" in single) && <div className="my-1 border-t border-line-soft" />}
           {!single && (
             <div className="px-3 py-1 text-[length:var(--fs-xs)] text-faint border-b border-line-soft mb-1">
               {objects.length} objects selected
             </div>
           )}
           {actionsFor(type).map(({ action, label }) =>
-            item(label, () => void scriptObjects(objects.map((o) => ({ schema: o.schema, name: o.name, type: o.type })), action)),
+            item(label, () => void scriptObjects(objects, action)),
           )}
         </>
       )}

@@ -61,10 +61,12 @@ import { AgentInstructionsStore } from "./agent/instructionsStore";
 import { collectQuery } from "./agent/runSql";
 import type {
   ColumnInfo,
+  CatalogObject,
   ConnectionInput,
   ConnectionStatus,
   DatabaseAdapter,
   DbEngine,
+  DbObject,
   ExecuteOptions,
   SearchRequest,
   QueryExecution,
@@ -476,6 +478,13 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       const [schemas, objects] = await Promise.all([adapter.listSchemas(), adapter.listObjects()]);
       return json({ schemas, objects });
     }
+    // Traces: BASED-EXPLORER-CATALOG
+    if (path === "/api/session/catalog") {
+      const adapter = requireAdapter(sid);
+      const kind = adapter.capabilities.catalog?.find((k) => k === url.searchParams.get("kind"));
+      if (!kind) return json({ error: "This engine does not have this kind of object" }, 400);
+      return json(await adapter.listCatalog!(kind));
+    }
     if (path === "/api/session/columns") {
       const schema = url.searchParams.get("schema") ?? requireAdapter(sid).dialect.defaultSchema;
       const table = url.searchParams.get("table") ?? "";
@@ -603,7 +612,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       const adapter = requireAdapter(sid);
       if (!adapter.capabilities.script) return json({ error: "This engine does not support object scripting" }, 400);
       const body = (await req.json()) as {
-        objects: Array<{ schema: string; name: string; type: "table" | "view" | "procedure" | "function" }>;
+        objects: Array<DbObject | CatalogObject>;
         action: ScriptAction;
       };
       const scripts: string[] = [];
@@ -613,6 +622,12 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
           if (obj.type === "table") {
             const details = await adapter.getTableDetails!(obj.schema, obj.name);
             scripts.push(await scriptWithAdapter(adapter, { kind: "table", details }, body.action));
+          } else if ("table" in obj) {
+            if (!adapter.catalogDdl) throw new Error("This engine cannot script this object");
+            const { create, drop } = await adapter.catalogDdl(obj);
+            const parts = { create: [create], drop: [drop], "drop-create": [drop, create] }[body.action as string];
+            if (!parts) throw new Error(`"${body.action}" does not apply to this object`);
+            scripts.push(...parts);
           } else {
             const definition = await adapter.getObjectDefinition?.(obj.schema, obj.name);
             if (definition == null) throw new Error(`No definition found for ${dotted(obj.schema, obj.name)}`);
@@ -625,7 +640,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
           errors.push({ schema: obj.schema, name: obj.name, message: err instanceof Error ? err.message : String(err) });
         }
       }
-      return json({ sql: joinScripts(scripts), errors });
+      return json({ sql: adapter.capabilities.engine === "mssql" ? joinScripts(scripts) : scripts.join("\n\n"), errors });
     }
     // Traces: BASED-TABLE-DML, BASED-TABLE-COMMIT — build the parameterized commands and (unless
     // previewing) run them in one transaction, recording a history row.

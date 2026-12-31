@@ -64,6 +64,7 @@ import type {
   RerankerProfileInput,
   RoutineParameter,
   ScriptAction,
+  ScriptTarget,
   TabKind,
   TabRecord,
   TableColumn,
@@ -407,7 +408,7 @@ export interface AppState {
   /** BASED-AGENT-TAB-MARK: flag a tab Capi just created, so the tab strip can mark it. */
   markOpenedByCapi(id: string): void;
   /** Script objects as CREATE/DROP/etc. into one new query tab (BASED-UI-SCRIPT-AS). */
-  scriptObjects(objects: Array<{ schema: string; name: string; type: "table" | "view" | "procedure" | "function" }>, action: ScriptAction): Promise<void>;
+  scriptObjects(objects: ScriptTarget[], action: ScriptAction): Promise<void>;
   /** Open (or focus) the ER diagram tab for a schema scope (BASED-DIAGRAM-UI). "" = whole database.
    *  Returns the tab id, or null when the engine has no relations capability. */
   openDiagramTab(scope: string): string | null;
