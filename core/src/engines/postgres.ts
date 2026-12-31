@@ -1,8 +1,10 @@
 // Traces: BASED-PG-ENGINE, BASED-ENGINE-REGISTRY
-import { POSTGRES_PERSONA, postgresBriefing } from "../agent/tools/postgres";
+import { POSTGRES_PERSONA, POSTGRES_SEARCH, postgresBriefing } from "../agent/tools/postgres";
+import { searchTools } from "../agent/tools/search";
 import { POSTGRES_DIALECT } from "../db/dialect";
 import { POSTGRES_KEYWORDS } from "../lsp/keywords";
-import type { EngineDescriptor } from "./descriptor";
+import type { EngineDescriptor, ToolSet } from "./descriptor";
+import { searchProfileFields } from "./searchFields";
 import { TUNNEL_FIELDS } from "./tunnelFields";
 
 export const POSTGRES_ENGINE: EngineDescriptor = {
@@ -34,6 +36,7 @@ export const POSTGRES_ENGINE: EngineDescriptor = {
         help: "Needed when the server's certificate comes from a private authority, for example on Amazon RDS.",
         visibleWhen: { field: "tls", equals: ["verify"] },
       },
+      ...searchProfileFields("search", "For databases with the pgvector extension. "),
       ...TUNNEL_FIELDS,
     ],
     authModes: [{ id: "postgres-password", label: "Password", secretLabel: "Password" }],
@@ -79,6 +82,7 @@ export const POSTGRES_ENGINE: EngineDescriptor = {
       { dialect: POSTGRES_DIALECT, keywords: POSTGRES_KEYWORDS },
     );
   },
+  tools: (deps, caps) => (caps.search ? (searchTools(deps as Parameters<typeof searchTools>[0], POSTGRES_SEARCH) as ToolSet) : {}),
   agentProse: {
     namespaceParam: () => ({ key: "schema", description: "Schema (defaults to public)" }),
     namespaceDefault: "public",

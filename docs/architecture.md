@@ -83,6 +83,8 @@ engine ids, and `createAdapterFor` resolves a connection to its adapter through 
 - **PostgreSQL** — `pg`, with `pg-cursor` so results stream. A small pool serves the explorer and the
   grid; each query tab has its own connection (`core/src/db/serverSession.ts`). Values stay in the
   server's text form, so no digit or time zone is lost. Agent queries run in a read-only transaction.
+- **Search** — `searchPipeline.ts` embeds, reranks, and cuts for every engine; LanceDB and pgvector only
+  fetch the candidates.
 - **MySQL and MariaDB** — `mysql2`, with the same tab sessions as PostgreSQL. A MySQL schema is a
   database, so objects have no schema name and the database picker does the rest.
 - **Tunnels** — `core/src/db/tunnel.ts` (`ssh2`, and a small SOCKS5 client). `socket()` gives a driver a

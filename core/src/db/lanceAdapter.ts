@@ -16,8 +16,7 @@ import { DEFAULT_ROW_CAP } from "./rowcap";
 import { serializeLanceValue } from "./lanceSerialize";
 import { buildLanceSchema, type LanceColumnSpec } from "./lanceSchema";
 import { LanceSqlBridge } from "./lanceSql";
-import { embedQuery } from "./embeddings";
-import { rerank } from "./reranker";
+import { runSearch, type SearchRecord } from "./searchPipeline";
 import type {
   ColumnInfo,
   CommandResult,
@@ -29,7 +28,7 @@ import type {
   DbObject,
   EngineCapabilities,
   ExecuteOptions,
-  LanceSearchParams,
+  SearchParams,
   QueryChunk,
   QueryExecution,
   SearchRows,
@@ -67,6 +66,7 @@ export class LanceDbAdapter implements DatabaseAdapter {
     return {
       sql: !this.isCloud(),
       search: true,
+      textSearchNeedsIndex: true,
       write: false,
       // Rows stay read-only, but local connections can create empty tables (and base-folder
       // sub-databases) — BASED-LANCE-CREATE-TABLE. Cloud supports it in the SDK but is untestable
@@ -531,111 +531,9 @@ export class LanceDbAdapter implements DatabaseAdapter {
     return records.map((rec) => cols.map((c) => serializeLanceValue(rec[c.name], vectorNames.has(c.name))));
   }
 
-  /** Build the ordered column list for a search result: the table's own columns plus any extra
-   *  fields the search adds (score columns), in a stable order. */
-  private searchColumns(records: Array<Record<string, unknown>>, base: TableColumn[]): { columns: ColumnInfo[]; order: string[] } {
-    const order = base.map((c) => c.name);
-    const seen = new Set(order);
-    for (const rec of records) {
-      for (const k of Object.keys(rec)) {
-        if (!seen.has(k)) {
-          seen.add(k);
-          order.push(k);
-        }
-      }
-    }
-    const columns: ColumnInfo[] = order.map((name) => {
-      const bc = base.find((c) => c.name === name);
-      return { name, type: bc?.type ?? "" };
-    });
-    return { columns, order };
-  }
-
-  /** Whichever native score column LanceDB attached beyond the base schema — `_distance` (vector) is
-   *  ascending (smaller = closer); `_relevance_score` (hybrid, per LanceDB's own convention — see the
-   *  lance-search skill) and anything else observed is treated as descending (bigger = better). Falls
-   *  back to any other extra numeric column so this isn't hardcoded to just those two names. */
-  private nativeScoreColumn(records: Array<Record<string, unknown>>, base: TableColumn[]): string | null {
-    if (records.length === 0) return null;
-    const baseNames = new Set(base.map((c) => c.name));
-    const extra = Object.keys(records[0]!).filter((k) => !baseNames.has(k) && typeof records[0]![k] === "number");
-    if (extra.includes("_distance")) return "_distance";
-    if (extra.includes("_relevance_score")) return "_relevance_score";
-    return extra[0] ?? null;
-  }
-
-  private isAscendingScore(scoreKey: string): boolean {
-    return scoreKey === "_distance";
-  }
-
-  /** Column names that conventionally hold the row's prose content. */
-  private static readonly CONTENT_COLUMN_NAMES = /^(text|content|body|document|chunk|passage|summary|description|message)$/i;
-
-  /** Rerank document texts are capped — an over-long document overflows small local rerankers'
-   *  context windows (LM Studio then silently returns empty completions with no logprobs) and adds
-   *  nothing to a relevance judgment. */
-  private static readonly RERANK_DOC_MAX_CHARS = 6000;
-
-  /** The column whose values become the reranker's "document text" when no explicit
-   *  rerankTextColumn is supplied: a conventionally-named content column if present, else the
-   *  string column with the longest values across the sampled candidates (so an id/ref column that
-   *  happens to sort first can't win), else the first non-vector column. */
-  private guessTextColumn(base: TableColumn[], records: Array<Record<string, unknown>>, preferred?: string[]): string | null {
-    const candidates = preferred?.length ? base.filter((c) => preferred.includes(c.name)) : base;
-    const strings = candidates.filter((c) => !c.isVector && /utf8|string|large_utf8/i.test(c.type));
-    const named = strings.find((c) => LanceDbAdapter.CONTENT_COLUMN_NAMES.test(c.name));
-    if (named) return named.name;
-    let best: TableColumn | undefined;
-    let bestLen = 0;
-    for (const c of strings) {
-      const total = records.reduce((sum, r) => sum + String(r[c.name] ?? "").length, 0);
-      if (total > bestLen) {
-        bestLen = total;
-        best = c;
-      }
-    }
-    return best?.name ?? strings[0]?.name ?? candidates.find((c) => !c.isVector)?.name ?? null;
-  }
-
-  private documentText(record: Record<string, unknown>, col: string | null, base: TableColumn[]): string {
-    if (col) return String(record[col] ?? "");
-    const vectorNames = new Set(base.filter((c) => c.isVector).map((c) => c.name));
-    return Object.entries(record)
-      .filter(([k]) => !vectorNames.has(k))
-      .map(([k, v]) => `${k}: ${v}`)
-      .join(" | ");
-  }
-
-  /** Traces: BASED-SEARCH-PARAM-NAMES — direction-aware score thresholds against `scoreKey`
-   *  (already-sorted `records`, best first). "min" is relative to score *quality*, not to the
-   *  number: for an ascending score like `_distance`, minScore is enforced as an upper bound.
-   *  No-op if there's no score column or neither bound is set. */
-  private applyScoreThresholds(
-    records: Array<Record<string, unknown>>,
-    scoreKey: string | null,
-    minScore?: number,
-    maxScoreGapFromTop?: number,
-  ): Array<Record<string, unknown>> {
-    if (!scoreKey || (minScore == null && maxScoreGapFromTop == null)) return records;
-    const ascending = this.isAscendingScore(scoreKey);
-    const top = records[0]?.[scoreKey] as number | undefined;
-    return records.filter((rec) => {
-      const score = rec[scoreKey] as number;
-      if (minScore != null) {
-        if (ascending && score > minScore) return false;
-        if (!ascending && score < minScore) return false;
-      }
-      if (maxScoreGapFromTop != null && top != null) {
-        if (ascending && score - top > maxScoreGapFromTop) return false;
-        if (!ascending && top - score > maxScoreGapFromTop) return false;
-      }
-      return true;
-    });
-  }
-
   // Traces: BASED-LANCE-SEARCH-KNOBS — chain the SDK's vector-query tuning knobs onto a VectorQuery.
   // Applied in the vector branch and the hybrid branch (after .nearestTo, before the RRF .rerank).
-  private applyVectorKnobs(q: lancedb.VectorQuery, p: LanceSearchParams): lancedb.VectorQuery {
+  private applyVectorKnobs(q: lancedb.VectorQuery, p: SearchParams): lancedb.VectorQuery {
     if (p.distanceType != null) q = q.distanceType(p.distanceType);
     if (p.nprobes != null) q = q.nprobes(p.nprobes);
     if (p.refineFactor != null) q = q.refineFactor(p.refineFactor);
@@ -648,145 +546,31 @@ export class LanceDbAdapter implements DatabaseAdapter {
     return q;
   }
 
-  // Traces: BASED-LANCE-EMBED-DIM-GUARD — LanceDB's own failure ("No vector column found to match
-  // with the query vector dimension: N") names neither the column nor the model that produced the
-  // vector, which is precisely what you need to know when a connection's default embedding profile
-  // points at the wrong model. A table with no vector column is left alone: there's nothing to
-  // compare against, and the engine's error is already the right one.
-  private assertVectorDimension(
-    vector: number[],
-    baseCols: TableColumn[],
-    table: string,
-    model?: string,
-    vectorColumn?: string,
-  ): void {
-    let vectorCols = baseCols.filter((c) => c.isVector && typeof c.vectorDimension === "number");
-    if (vectorColumn) {
-      // Traces: BASED-LANCE-VECTOR-COLUMN — when a column is named, check against THAT column;
-      // otherwise a two-embedding table would pass the guard on the wrong column's dimension.
-      const named = baseCols.find((c) => c.name === vectorColumn);
-      if (!named?.isVector) {
-        throw new Error(
-          `"${vectorColumn}" is not a vector column of ${table}. Vector columns: ${
-            vectorCols.map((c) => `"${c.name}" (${c.vectorDimension})`).join(", ") || "none"
-          }`,
-        );
-      }
-      vectorCols = [named];
-    }
-    if (vectorCols.length === 0) return;
-    if (vectorCols.some((c) => c.vectorDimension === vector.length)) return;
-    const expected =
-      vectorCols.length === 1
-        ? `the "${vectorCols[0]!.name}" column of ${table} holds ${vectorCols[0]!.vectorDimension}`
-        : `${table}'s vector columns hold ${vectorCols.map((c) => `"${c.name}" (${c.vectorDimension})`).join(", ")}`;
-    const blame = model
-      ? ` Embedding model "${model}" produced the wrong size — pick a profile whose model matches the column.`
-      : "";
-    throw new Error(`Query vector has ${vector.length} dimensions but ${expected}.${blame}`);
-  }
-
-  private static readonly VECTOR_KNOB_KEYS = [
-    "distanceType",
-    "nprobes",
-    "refineFactor",
-    "ef",
-    "postfilter",
-    "bypassVectorIndex",
-    "distanceRangeLower",
-    "distanceRangeUpper",
-  ] as const;
-
   // Traces: BASED-LANCE-SEARCH-UNIFIED, BASED-LANCE-VECTOR-SEARCH, BASED-LANCE-FTS, BASED-LANCE-HYBRID,
-  // BASED-LANCE-SEARCH-KNOBS
-  // The pipeline order, in one place — every search tool's description repeats it verbatim:
-  //   probe (nprobes/ef) → prefilter (where, unless postfilter) → candidatePool → rerank
-  //   (rerankTopN) → threshold (minScore/maxScoreGapFromTop) → k
-  // RRFReranker (hybrid mode) is only LanceDB's internal vector+FTS fusion plumbing here — never the
-  // user-configured reranker profile.
-  async search(params: LanceSearchParams): Promise<SearchRows> {
-    if (params.mode === "text") {
-      const used = LanceDbAdapter.VECTOR_KNOB_KEYS.filter((k) => params[k] != null && params[k] !== false);
-      if (used.length > 0) {
-        throw new Error(`${used.join("/")} require vector or hybrid mode — text (FTS) search has no vector query to tune.`);
-      }
-    }
-    const candidatePool = Math.min(Math.max(1, Math.floor(params.candidatePool ?? 50)), this.rowCap);
-    const keepSize = Math.min(Math.max(1, Math.floor(params.keepSize ?? 10)), candidatePool);
-
-    // Resolved before embedding so the dimension guard below can compare against the real column
-    // (BASED-LANCE-EMBED-DIM-GUARD).
+  // BASED-LANCE-SEARCH-KNOBS, BASED-LANCE-VECTOR-COLUMN
+  async search(params: SearchParams): Promise<SearchRows> {
     const t = await this.resolveTable(params.table, params.schema || undefined);
-    const baseCols = await this.getTableColumns(params.schema ?? "", params.table);
-
-    let vector = params.vector;
-    if ((params.mode === "vector" || params.mode === "hybrid") && !vector) {
-      if (!params.query) throw new Error(`${params.mode} search needs a query vector or a text query`);
-      if (!params.embeddingProfile) {
-        throw new Error(
-          "No embedding profile selected — set this connection's embedding profile, pass an embedding profile id, or supply a raw vector",
-        );
-      }
-      vector = await embedQuery(params.embeddingProfile, params.query);
-    }
-    if (vector) {
-      this.assertVectorDimension(vector, baseCols, params.table, params.embeddingProfile?.model, params.vectorColumn);
-    }
-
-    // Traces: BASED-LANCE-VECTOR-COLUMN — without .column(), LanceDB picks the vector column itself
-    // and a table with two embeddings is only reachable by whichever one it happens to pick.
-    const onColumn = (q: lancedb.VectorQuery): lancedb.VectorQuery =>
-      params.vectorColumn ? q.column(params.vectorColumn) : q;
-
-    let records: Array<Record<string, unknown>>;
-    if (params.mode === "vector") {
-      if (!vector) throw new Error("vector search needs a query vector or a text query");
-      let q = this.applyVectorKnobs(onColumn(t.vectorSearch(vector as never)).limit(candidatePool), params);
-      if (params.where) q = q.where(params.where);
-      if (params.columns?.length) q = q.select(params.columns);
-      records = (await q.toArray()) as Array<Record<string, unknown>>;
-    } else if (params.mode === "text") {
-      if (!params.query) throw new Error("text search needs a query");
-      let q = t.query().fullTextSearch(params.query).limit(candidatePool);
-      if (params.where) q = q.where(params.where);
-      if (params.columns?.length) q = q.select(params.columns);
-      records = (await q.toArray()) as Array<Record<string, unknown>>;
-    } else {
-      if (!params.query || !vector) throw new Error("hybrid search needs both a text query and a vector");
-      const fusion = await lancedb.rerankers.RRFReranker.create();
-      let q = this.applyVectorKnobs(onColumn(t.query().fullTextSearch(params.query).nearestTo(vector as never)), params)
-        .rerank(fusion)
-        .limit(candidatePool);
-      if (params.where) q = q.where(params.where);
-      if (params.columns?.length) q = q.select(params.columns);
-      records = (await q.toArray()) as Array<Record<string, unknown>>;
-    }
-
-    let scoreKey = this.nativeScoreColumn(records, baseCols);
-    let finalRecords = records;
-
-    if (params.rerankerProfile && params.query && records.length > 0) {
-      const textCol = params.rerankTextColumn ?? this.guessTextColumn(baseCols, records, params.columns);
-      const documents = records.map((r) => this.documentText(r, textCol, baseCols).slice(0, LanceDbAdapter.RERANK_DOC_MAX_CHARS));
-      const scored = await rerank(params.rerankerProfile, params.query, documents, params.rerankerOptions);
-      finalRecords = scored
-        .map(({ index, relevanceScore }) => ({ ...records[index], _rerank_score: relevanceScore }))
-        .sort((a, b) => (b._rerank_score as number) - (a._rerank_score as number));
-      scoreKey = "_rerank_score";
-    } else if (scoreKey) {
-      const ascending = this.isAscendingScore(scoreKey);
-      finalRecords = [...records].sort((a, b) =>
-        ascending ? (a[scoreKey!] as number) - (b[scoreKey!] as number) : (b[scoreKey!] as number) - (a[scoreKey!] as number),
-      );
-    }
-
-    finalRecords = this.applyScoreThresholds(finalRecords, scoreKey, params.minScore, params.maxScoreGapFromTop);
-    finalRecords = finalRecords.slice(0, keepSize);
-
-    const { columns, order } = this.searchColumns(finalRecords, baseCols);
-    const vectorNames = new Set(baseCols.filter((c) => c.isVector).map((c) => c.name));
-    const rows = finalRecords.map((rec) => order.map((name) => serializeLanceValue(rec[name], vectorNames.has(name))));
-    return { columns, rows };
+    const columns = await this.getTableColumns(params.schema ?? "", params.table);
+    // Without .column(), LanceDB picks the vector column itself.
+    const onColumn = (q: lancedb.VectorQuery) => (params.vectorColumn ? q.column(params.vectorColumn) : q);
+    const finish = async <Q extends lancedb.Query | lancedb.VectorQuery>(q: Q) => {
+      if (params.where) q.where(params.where);
+      if (params.columns?.length) q.select(params.columns);
+      return (await q.toArray()) as SearchRecord[];
+    };
+    return runSearch(params, {
+      columns,
+      rowCap: this.rowCap,
+      toWire: serializeLanceValue,
+      fetch: async ({ mode, query, vector, limit }) => {
+        if (mode === "text") return finish(t.query().fullTextSearch(query).limit(limit));
+        if (mode === "vector") return finish(this.applyVectorKnobs(onColumn(t.vectorSearch(vector as never)).limit(limit), params));
+        // LanceDB's own fusion of the two lists, not the user's reranker.
+        const fusion = await lancedb.rerankers.RRFReranker.create();
+        const both = this.applyVectorKnobs(onColumn(t.query().fullTextSearch(query).nearestTo(vector as never)), params);
+        return finish(both.rerank(fusion).limit(limit));
+      },
+    });
   }
 
   // Traces: BASED-LANCE-SQL — local connections run real SQL through the embedded DuckDB bridge;

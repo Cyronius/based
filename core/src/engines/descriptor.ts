@@ -53,8 +53,8 @@ export interface FieldSpec {
   options?: Array<{ value: string; label: string }>;
   /** Which file types the Browse button of a "file" field offers. */
   fileKind?: "sqlite" | "cert" | "key";
-  /** "tunnel" fields come after the database sign-in. */
-  section?: "tunnel";
+  /** Fields that few connections need. They come after the sign-in, each section below a line. */
+  section?: "tunnel" | "search";
   /** Show this field only when another visible field holds one of these values (e.g. region only on
    *  lancedb-cloud). Absent = always visible. */
   visibleWhen?: { field: string; equals: string[] };

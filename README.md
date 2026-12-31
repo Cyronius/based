@@ -121,7 +121,7 @@ listens on loopback behind a per-launch token; there is no telemetry. See
 
 ### See your embeddings
 
-A LanceDB table with a vector column gets an **Atlas**: full-precision vectors streamed in a
+A LanceDB or pgvector table with a vector column gets an **Atlas**: full-precision vectors streamed in a
 zero-copy binary format, reduced through PCA and UMAP in a web worker, and rendered with deck.gl in
 2D or 3D. The layout streams as it converges, so you watch the galaxy condense out of noise. Lasso a
 region into a grid, find nearest neighbours by cosine similarity, let the model name the clusters.
@@ -357,7 +357,7 @@ default):
   unsaved edits to a re-sort was judged unacceptable.
 - **SQL** — a real query tab, prepopulated with `SELECT * FROM [schema].[table]`, that autoruns once
   and caches its result across sub-view switches.
-- **Embeddings** — only on LanceDB tables with a vector column; see the Atlas section below.
+- **Embeddings** — only on LanceDB and pgvector tables with a vector column; see the Atlas section below.
 
 A **Script ▾** dropdown gives SSMS-style templates — create / drop / drop-create / alter (modules
 only) / SELECT / INSERT — opened into a new tab, never executed automatically. The object explorer
@@ -408,7 +408,7 @@ what the connection can actually do:
 | `count_rows` | Cheap row counts, used before paging or before proposing a delete |
 | `get_indexes` | Index and key metadata for a table |
 | `run_query` | Read-only SQL (T-SQL, Snowflake SQL, or DuckDB, depending on engine) — mutations are rejected outright |
-| `vector_search` / `text_search` / `hybrid_search` | LanceDB search, with the full tuning surface |
+| `vector_search` / `text_search` / `hybrid_search` | LanceDB and pgvector search, with the full tuning surface |
 | `script_object` | Generates CREATE/DROP/ALTER/SELECT/INSERT DDL as text — never executes it |
 | `sample_rows` / `export_data` | Quick previews; write a CSV/XLSX to Downloads |
 | `get_connection_info` | The whole capability picture in one call, so limits are known, not discovered |
@@ -441,19 +441,24 @@ the agent builds from real query results rather than guessing at row counts.
 </details>
 
 <details>
-<summary><b>LanceDB search & reranking</b></summary>
+<summary><b>LanceDB and pgvector search & reranking</b></summary>
 
 Vector, full-text, and hybrid search run through one unified pipeline, in three modes, over two
 surfaces.
 
-**In the search bar**, above any LanceDB table: the mode toggle, a `where` predicate (applied as a
+**In the search bar**, above any table of a LanceDB database or of a PostgreSQL database with the
+pgvector extension: the mode toggle, a `where` predicate (applied as a
 *prefilter* — it narrows the candidate set before the ANN search), the query, which embedding and
 reranker profile to use, which vector column to search on tables with more than one, a **min score**
 and **max gap** floor (both direction-aware, so they mean the right thing whether you're looking at
 `_distance` or at relevance), and the reranker's own text column, `top_n`, temperature, candidate
-pool, and keep size.
+pool, and keep size. Tuning also has the distance metric, and the HNSW candidates or IVF probes when
+the table has such an index.
 
-**On `vector_search` / `hybrid_search` and the local `POST /api/session/lance-search` route**: the
+**On PostgreSQL**, vector search uses your HNSW or IVFFlat index, also one on a cast to `halfvec`.
+Keyword search uses PostgreSQL full-text search and needs no index. Hybrid merges the two.
+
+**On `vector_search` / `hybrid_search` and the local `POST /api/session/search` route**: the
 rest of the Lance tuning surface, which most tools don't expose anywhere — distance metric
 (`l2|cosine|dot`), `nprobes` (IVF partitions to probe: the primary recall/latency dial), refine
 factor (re-rank *this*×k candidates against exact vectors), `ef` (HNSW's search-time candidate-list
@@ -491,7 +496,7 @@ answers from what comes back — no separate RAG pipeline to build.
 <details open>
 <summary><b>The Embeddings Atlas</b></summary>
 
-Any LanceDB table with a vector column gets a fourth sub-view: a full visualization of its embedding
+Any LanceDB or pgvector table with a vector column gets a fourth sub-view: a full visualization of its embedding
 space.
 
 Vectors are streamed from the server in a **zero-copy binary wire format** —
@@ -627,7 +632,7 @@ Tailwind 4 · [Monaco](https://microsoft.github.io/monaco-editor/) ·
 [Mastra](https://mastra.ai) · [AG-UI](https://github.com/ag-ui-protocol/ag-ui) ·
 [lm-ag-ui](https://github.com/Cyronius/lm-ag-ui) · [tedious](https://tediousjs.github.io/tedious/) ·
 [snowflake-sdk](https://github.com/snowflakedb/snowflake-connector-nodejs) ·
-[node-postgres](https://node-postgres.com) · [MySQL2](https://github.com/sidorares/node-mysql2) · [SQLite](https://sqlite.org) · [LanceDB](https://lancedb.com) · [DuckDB](https://duckdb.org)
+[node-postgres](https://node-postgres.com) · [MySQL2](https://github.com/sidorares/node-mysql2) · [pgvector](https://github.com/pgvector/pgvector) · [SQLite](https://sqlite.org) · [LanceDB](https://lancedb.com) · [DuckDB](https://duckdb.org)
 
 Architecture and the reasoning behind it: [docs/architecture.md](docs/architecture.md).
 

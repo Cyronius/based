@@ -6,8 +6,10 @@ import { POSTGRES_DIALECT, type SqlDialect } from "./dialect";
 import { PgConnection, pgMessage, pgValue, RAW_TYPES, type PgHooks } from "./pgConnection";
 import type { SecretProvider } from "./entra";
 import { scriptPgTable, type PgTableDdl } from "./pgScript";
+import { anyWord, decodeVector, fuse, opclassMetric, parsePreview, previewSql, textQuery, textSource, vectorQuery, type PgSearchQuery, type PgSearchTable } from "./pgVector";
 import { DEFAULT_ROW_CAP } from "./rowcap";
 import type { ScriptAction, ScriptInput } from "./scripter";
+import { runSearch, type SearchRecord } from "./searchPipeline";
 import { executeOnce, ServerSession } from "./serverSession";
 import type {
   CommandResult,
@@ -24,6 +26,8 @@ import type {
   RelationsGraph,
   RoutineParameter,
   ScriptTableColumn,
+  SearchParams,
+  SearchRows,
   TableColumn,
   TableDetails,
   TableFilter,
@@ -32,6 +36,8 @@ import type {
   TablePage,
   TableSort,
   TestResult,
+  VectorSampleResult,
+  WireValue,
 } from "./types";
 import type { Tunnel } from "./tunnel";
 
@@ -46,6 +52,7 @@ const RELATION = `(SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c
 const columnsSql = (where: string) => `
   SELECT n.nspname AS schema, c.relname AS table, a.attname AS name, a.attnum::int AS num,
          format_type(a.atttypid, NULL) AS type, format_type(a.atttypid, a.atttypmod) AS full_type, a.atttypmod AS typmod,
+         t.typname AS base_type,
          NOT a.attnotnull AS nullable, a.attidentity AS identity, a.attgenerated AS generated,
          pg_get_expr(ad.adbin, ad.adrelid) AS expr,
          CASE WHEN a.attcollation <> t.typcollation THEN quote_ident(co.collname) END AS collation,
@@ -68,6 +75,7 @@ interface ColumnRow {
   type: string;
   full_type: string;
   typmod: number;
+  base_type: string;
   nullable: boolean;
   identity: string;
   generated: string;
@@ -91,15 +99,23 @@ function toColumn(r: ColumnRow): TableColumn {
     isPrimaryKey: r.pk,
     isForeignKey: r.fk != null,
     fkTarget: r.fk,
+    ...(r.base_type === "vector" || r.base_type === "halfvec"
+      ? { type: r.base_type, isVector: true, vectorDimension: r.typmod > 0 ? r.typmod : null, elementType: r.base_type === "vector" ? "float32" : "float16" }
+      : {}),
   };
 }
+
+const TEXT_COLUMN = /^(text|character varying|character|citext)$/;
+const SEARCH_TIMEOUT_S = 60;
+/** The most bytes of vectors that one map sample may hold. */
+const SAMPLE_BYTES = 128 * 1024 * 1024;
 
 const FK_ACTIONS: Record<string, string> = { a: "NO_ACTION", r: "RESTRICT", c: "CASCADE", n: "SET_NULL", d: "SET_DEFAULT" };
 const FILTER_OPS: Record<string, string> = { eq: "=", ne: "<>", gt: ">", ge: ">=", lt: "<", le: "<=" };
 const PARAM_MODES: Record<string, RoutineParameter["mode"]> = { i: "in", o: "out", b: "inout", v: "in", t: "out" };
 
 export class PgAdapter implements DatabaseAdapter {
-  readonly capabilities: EngineCapabilities = {
+  capabilities: EngineCapabilities = {
     sql: true,
     search: false,
     write: true,
@@ -123,6 +139,7 @@ export class PgAdapter implements DatabaseAdapter {
   private readonly tunnel: Tunnel | null;
   private pool: Promise<pg.Pool> | null = null;
   private config: Promise<pg.ClientConfig> | null = null;
+  private vectorExtension: Promise<{ schema: string; version: string } | null> | null = null;
   private readonly types = new Map<number, string>();
   private readonly listeners: Array<(status: ConnectionStatus, detail?: string) => void> = [];
   private readonly hooks: PgHooks = {
@@ -189,14 +206,29 @@ export class PgAdapter implements DatabaseAdapter {
 
   async connect(): Promise<void> {
     this.emit("connecting");
-    await this.query("SELECT 1");
+    this.capabilities = { ...this.capabilities, search: (await this.extension()) != null };
     this.emit("connected");
+  }
+
+  /** The pgvector extension of this database, or null. */
+  private extension(): Promise<{ schema: string; version: string } | null> {
+    this.vectorExtension ??= this.query<{ schema: string; version: string }>(
+      "SELECT n.nspname AS schema, e.extversion AS version FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector'",
+    ).then(
+      (rows) => rows[0] ?? null,
+      (err) => {
+        this.vectorExtension = null;
+        throw err;
+      },
+    );
+    return this.vectorExtension;
   }
 
   async disconnect(): Promise<void> {
     const pool = await this.pool?.catch(() => null);
     this.pool = null;
     this.config = null;
+    this.vectorExtension = null;
     await pool?.end().catch(() => {});
     this.tunnel?.close();
     this.emit("disconnected");
@@ -251,7 +283,11 @@ export class PgAdapter implements DatabaseAdapter {
   }
 
   async getTableColumns(schema: string, table: string): Promise<TableColumn[]> {
-    return (await this.columnRows(schema, table)).map(toColumn);
+    const columns = (await this.columnRows(schema, table)).map(toColumn);
+    if (!columns.some((c) => c.isVector)) return columns;
+    const indexes = await this.getIndexes(schema, table);
+    const metric = (name: string) => indexes.find((i) => i.distanceType && i.keyColumns[0]?.name === name)?.distanceType ?? null;
+    return columns.map((c) => (c.isVector ? { ...c, vectorMetric: metric(c.name) } : c));
   }
 
   async listAllColumns(): Promise<Array<{ schema: string; table: string; column: string; type: string; isPrimaryKey: boolean }>> {
@@ -302,7 +338,7 @@ export class PgAdapter implements DatabaseAdapter {
   async readTablePage(
     schema: string,
     table: string,
-    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[] },
+    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[]; fullVectors?: boolean },
   ): Promise<TablePage> {
     const columns = await this.requireColumns(schema, table);
     const q = (name: string) => this.dialect.escapeIdent(name);
@@ -317,23 +353,26 @@ export class PgAdapter implements DatabaseAdapter {
     }
     const where = this.where(opts.filters, columns);
     const limit = Math.min(Math.max(1, Math.floor(opts.limit)), this.rowCap);
+    const extension = opts.fullVectors ? null : await this.extension();
+    const short = new Set(extension ? columns.filter((c) => c.isVector).map((c) => c.name) : []);
     const text =
-      `SELECT ${columns.map((c) => q(c.name)).join(", ")} FROM ${this.dialect.qualified(schema, table)}${where.sql}` +
+      `SELECT ${columns.map((c) => (short.has(c.name) ? previewSql(this.dialect, extension!.schema, c.name) : q(c.name))).join(", ")} FROM ${this.dialect.qualified(schema, table)}${where.sql}` +
       `${order.length > 0 ? ` ORDER BY ${order.join(", ")}` : ""} ${this.dialect.page(Math.max(0, Math.floor(opts.offset)), limit)}`;
     const pool = await this.openPool();
     const result = await pool
       .query({ text, values: where.params, rowMode: "array", types: RAW_TYPES })
       .catch((err: unknown) => Promise.reject(new Error(pgMessage(err))));
-    const rows = (result.rows as unknown as Array<Array<string | null>>).map((row) => row.map((v, i) => pgValue(result.fields[i]!.dataTypeID, v)));
+    const rows = (result.rows as unknown as Array<Array<string | null>>).map((row) => row.map((v, i) => (short.has(columns[i]!.name) ? parsePreview(v) : pgValue(result.fields[i]!.dataTypeID, v))));
     return { columns, rows, orderBy: pk };
   }
 
   async getIndexes(schema: string, table: string): Promise<TableIndex[]> {
     const rows = await this.query<{
       name: string; method: string; uniq: boolean; pk: boolean; con: boolean; filter: string | null;
-      keys: Array<{ name: string; descending: boolean }>; included: string[];
+      keys: Array<{ name: string; descending: boolean }>; included: string[]; opclass: string;
     }>(
       `SELECT c.relname AS name, am.amname AS method, i.indisunique AS uniq, i.indisprimary AS pk,
+              (SELECT opcname FROM pg_opclass o WHERE o.oid = i.indclass[0]) AS opclass,
               EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid AND k.contype = 'u') AS con,
               pg_get_expr(i.indpred, i.indrelid) AS filter,
               (SELECT json_agg(json_build_object('name', coalesce(a.attname, pg_get_indexdef(i.indexrelid, k, true)), 'descending', i.indoption[k - 1] & 1 = 1) ORDER BY k)
@@ -353,7 +392,143 @@ export class PgAdapter implements DatabaseAdapter {
       filterDefinition: r.filter,
       keyColumns: r.keys,
       includedColumns: r.included,
+      ...(r.method === "hnsw" || r.method === "ivfflat" ? { distanceType: opclassMetric(r.opclass) } : {}),
     }));
+  }
+
+  // Traces: BASED-PGVECTOR-SEARCH
+  async search(params: SearchParams): Promise<SearchRows> {
+    const schema = params.schema || "public";
+    const extension = await this.extension();
+    if (!extension) throw new Error('This database does not have the pgvector extension. Run "CREATE EXTENSION vector", then connect again.');
+    const rows = await this.columnRows(schema, params.table);
+    if (rows.length === 0) throw new Error(`No such table or view: ${schema}.${params.table}`);
+    const columns = rows.map(toColumn);
+    for (const name of params.columns ?? []) this.requireColumn(columns, name);
+    const shown = params.columns?.length ? columns.filter((c) => params.columns!.includes(c.name)) : columns;
+    const select = shown.map((c) => (c.isVector ? previewSql(this.dialect, extension.schema, c.name) : this.dialect.escapeIdent(c.name)));
+    const names = shown.map((c) => c.name);
+    const isVector = new Set(shown.filter((c) => c.isVector).map((c) => c.name));
+
+    return runSearch(params, {
+      columns,
+      rowCap: this.rowCap,
+      toWire: (value) => (value === undefined ? null : (value as WireValue)),
+      fetch: async ({ mode, query, vector, limit }) => {
+        const table = await this.searchTable(schema, params.table, rows, extension);
+        const rowId = mode === "hybrid" && table.hasRowId;
+        const client = await (await this.openPool()).connect();
+        let clean = false;
+        const read = async (q: PgSearchQuery): Promise<SearchRecord[]> => {
+          for (const [name, value] of Object.entries(q.settings)) await client.query("SELECT set_config($1, $2, true)", [name, value]);
+          const result = await client.query({ text: q.sql, values: q.values, rowMode: "array", types: RAW_TYPES });
+          const all = [...names, ...(rowId ? ["_row_id"] : []), ...result.fields.slice(names.length + (rowId ? 1 : 0)).map((f) => f.name)];
+          return (result.rows as unknown as Array<Array<string | null>>).map((row) => {
+            return Object.fromEntries(row.map((v, i) => [all[i]!, isVector.has(all[i]!) ? parsePreview(v) : pgValue(result.fields[i]!.dataTypeID, v)]));
+          });
+        };
+        const readText = async (): Promise<SearchRecord[]> => {
+          const { config } = textSource(table, this.dialect);
+          const parsed = await client.query<{ q: string }>("SELECT websearch_to_tsquery($1::regconfig, $2)::text AS q", [config, query]);
+          const tsquery = parsed.rows[0]!.q;
+          if (!tsquery && mode === "text") throw new Error("The query has no word that can be searched. Words such as \"the\" do not count.");
+          return tsquery ? read(textQuery(table, params, mode === "hybrid" ? anyWord(tsquery) : tsquery, limit, select, rowId, this.dialect)) : [];
+        };
+        const readVectors = () => read(vectorQuery(table, params, vector, limit, select, rowId, this.dialect));
+        try {
+          // The user's filter is SQL text, so the server itself must refuse a write in it.
+          await client.query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+          await client.query(`SET LOCAL statement_timeout = '${SEARCH_TIMEOUT_S}s'`);
+          if (mode === "text") return await readText();
+          if (mode === "vector") return await readVectors();
+          const fused = fuse([await readVectors(), await readText()], limit);
+          return fused.map(({ _row_id, ...row }) => row);
+        } catch (err) {
+          if ((err as { code?: string }).code !== "57014") throw new Error(pgMessage(err));
+          throw new Error(`The search stopped after ${SEARCH_TIMEOUT_S} seconds. An HNSW index on the vector column, or a GIN index on the words, makes it fast.`);
+        } finally {
+          clean = await client.query("ROLLBACK").then(() => true, () => false);
+          client.release(!clean);
+        }
+      },
+    });
+  }
+
+  private async searchTable(schema: string, table: string, rows: ColumnRow[], extension: { schema: string; version: string }): Promise<PgSearchTable> {
+    const [indexes, [info]] = await Promise.all([
+      this.getIndexes(schema, table),
+      this.query<{ kind: string; config: string }>(`SELECT relkind AS kind, current_setting('default_text_search_config') AS config FROM pg_class WHERE oid = ${RELATION}`, [schema, table]),
+    ]);
+    const columns = rows.map(toColumn);
+    return {
+      target: this.dialect.qualified(schema, table),
+      vectors: columns.filter((c) => c.isVector).map((c) => ({ name: c.name, type: c.type, dimension: c.vectorDimension ?? null })),
+      text: {
+        tsvectors: rows.filter((r) => r.base_type === "tsvector").map((r) => ({ name: r.name, config: r.expr })),
+        columns: columns.filter((c) => TEXT_COLUMN.test(c.type)).map((c) => c.name),
+      },
+      indexes,
+      hasRowId: ["r", "p", "m"].includes(info!.kind),
+      extension,
+      defaultConfig: info!.config,
+    };
+  }
+
+  // Traces: BASED-EMBED-VECTORS
+  async readVectorSample(schema: string, table: string, opts: { column: string; limit: number; textCap?: number }): Promise<VectorSampleResult> {
+    const extension = await this.extension();
+    const columns = await this.requireColumns(schema, table);
+    const column = columns.find((c) => c.name === opts.column);
+    if (!extension || !column?.isVector) throw new Error(`"${opts.column}" is not a vector column of ${table}`);
+    const ext = this.dialect.escapeIdent(extension.schema);
+    const quoted = this.dialect.escapeIdent(column.name);
+    const target = this.dialect.qualified(schema, table);
+    const [[info], [first]] = await Promise.all([
+      this.query<{ kind: string; total: string }>(`SELECT relkind AS kind, (SELECT count(*) FROM ${target}) AS total FROM pg_class WHERE oid = ${RELATION}`, [schema, table]),
+      column.vectorDimension
+        ? Promise.resolve([{ dim: column.vectorDimension }])
+        : this.query<{ dim: number }>(`SELECT ${ext}.vector_dims(${quoted}) AS dim FROM ${target} WHERE ${quoted} IS NOT NULL LIMIT 1`),
+    ]);
+    const others = columns.filter((c) => !c.isVector);
+    const totalRows = Number(info!.total);
+    const dim = first?.dim ?? 0;
+    const limit = Math.max(1, Math.min(Math.floor(opts.limit) || 1, this.rowCap, Math.floor(SAMPLE_BYTES / (Math.max(1, dim) * 4))));
+    // A little more than needed, because the server picks each row by chance.
+    const percent = Math.min(100, (limit / Math.max(1, totalRows)) * 110);
+    const sampled = percent < 100;
+    const canSample = ["r", "p", "m"].includes(info!.kind);
+    const textCap = opts.textCap ?? 2000;
+    const select = others.map((c) => (TEXT_COLUMN.test(c.type) ? `left(${this.dialect.escapeIdent(c.name)}, ${textCap})` : this.dialect.escapeIdent(c.name)));
+    const sql =
+      `SELECT encode(${ext}.vector_send(${quoted}::${ext}.vector), 'base64')${select.map((c) => `, ${c}`).join("")} FROM ${target}` +
+      `${sampled && canSample ? ` TABLESAMPLE BERNOULLI (${percent}) REPEATABLE (1)` : ""}` +
+      ` WHERE ${quoted} IS NOT NULL${sampled && !canSample ? ` AND random() < ${percent / 100}` : ""} LIMIT ${limit}`;
+    const result = await (await this.openPool())
+      .query({ text: sql, rowMode: "array", types: RAW_TYPES })
+      .catch((err: unknown) => Promise.reject(new Error(pgMessage(err))));
+
+    const vectors = new Float32Array(result.rows.length * dim);
+    const cells: unknown[][] = [];
+    for (const [encoded, ...rest] of result.rows as unknown as Array<Array<string | null>>) {
+      const vector = decodeVector(encoded!, dim);
+      if (!vector) continue;
+      vectors.set(vector, cells.length * dim);
+      cells.push(
+        rest.map((v, i) => {
+          const value = pgValue(result.fields[i + 1]!.dataTypeID, v);
+          return typeof value === "string" ? value.slice(0, textCap) : value;
+        }),
+      );
+    }
+    return {
+      dim,
+      count: cells.length,
+      totalRows,
+      sampled: cells.length < totalRows,
+      columns: others.map((c) => ({ name: c.name, type: c.type })),
+      rows: cells,
+      vectors: vectors.slice(0, cells.length * dim),
+    };
   }
 
   private foreignKeys(where: string, params: unknown[]): Promise<Array<TableForeignKey & { schema: string; table: string }>> {

@@ -50,7 +50,7 @@ async function collectSource(
   let truncated = false;
   let offset = 0;
   for (;;) {
-    const page = await adapter.readTablePage(source.schema, source.table, { offset, limit: pageSize });
+    const page = await adapter.readTablePage(source.schema, source.table, { offset, limit: pageSize, fullVectors: true });
     if (columns.length === 0) columns = page.columns.map((c) => ({ name: c.name, type: c.type }));
     for (const row of page.rows) {
       if (rows.length >= rowCap) {

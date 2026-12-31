@@ -66,7 +66,7 @@ import type {
   DatabaseAdapter,
   DbEngine,
   ExecuteOptions,
-  LanceSearchRequest,
+  SearchRequest,
   QueryExecution,
   QuerySession,
   TransactionState,
@@ -698,8 +698,8 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       }
     }
     // Traces: BASED-LANCE-SEARCH-UNIFIED — vector/keyword/hybrid search for the Data tab + agent tools.
-    if (path === "/api/session/lance-search" && method === "POST") {
-      const body = (await req.json()) as LanceSearchRequest;
+    if (path === "/api/session/search" && method === "POST") {
+      const body = (await req.json()) as SearchRequest;
       const adapter = requireAdapter(sid);
       if (!adapter.capabilities.search || !adapter.search) {
         return json({ error: "This connection does not support search." }, 400);

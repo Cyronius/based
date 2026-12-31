@@ -2976,7 +2976,7 @@ The adapter's `search()` method (BASED-LANCE-SEARCH-UNIFIED) supports three mode
 **Applies to:** based (core)
 **Test category:** integration
 
-`DatabaseAdapter.search(params: LanceSearchParams)` is the single entry point for vector/text/hybrid search, replacing three separate methods. Pipeline: resolve `vector` from `query` via the selected embedding profile if needed (vector/hybrid modes) → fetch `candidatePool` native candidates for the chosen mode (prefiltered by `where`) → if a reranker profile is given, call it with the candidate documents and keep its scores as `_rerank_score`; otherwise sort by whichever native score column is present (`_distance` ascending, anything else descending) → apply `minScore` (drop results scoring worse than a threshold, direction-aware) and `maxScoreGapFromTop` (drop results trailing the #1 result's score by more than this) against the active score column → truncate to `keepSize` (BASED-SEARCH-PARAM-NAMES). `EngineCapabilities.search` (replacing the old `vectorSearch`/`fullTextSearch`/`hybridSearch` flags) gates whether an engine exposes this at all.
+`DatabaseAdapter.search(params: SearchParams)` is the single entry point for vector/text/hybrid search, replacing three separate methods. Pipeline: resolve `vector` from `query` via the selected embedding profile if needed (vector/hybrid modes) → fetch `candidatePool` native candidates for the chosen mode (prefiltered by `where`) → if a reranker profile is given, call it with the candidate documents and keep its scores as `_rerank_score`; otherwise sort by whichever native score column is present (`_distance` ascending, anything else descending) → apply `minScore` (drop results scoring worse than a threshold, direction-aware) and `maxScoreGapFromTop` (drop results trailing the #1 result's score by more than this) against the active score column → truncate to `keepSize` (BASED-SEARCH-PARAM-NAMES). `EngineCapabilities.search` (replacing the old `vectorSearch`/`fullTextSearch`/`hybridSearch` flags) gates whether an engine exposes this at all.
 
 **Acceptance criteria:**
 - `search({mode:"vector", vector, candidatePool, keepSize})` returns at most `keepSize` rows sorted by ascending `_distance`
@@ -2984,6 +2984,7 @@ The adapter's `search()` method (BASED-LANCE-SEARCH-UNIFIED) supports three mode
 - `minScore` drops rows scoring worse than the threshold — for `_distance`, where lower is better, that means an upper bound
 - A configured reranker profile reorders and truncates results to `keepSize` by `_rerank_score`, independent of the native score order
 - `mssqlAdapter.capabilities.search` is `false`; `lanceAdapter.capabilities.search` is `true`
+- With `columns`, the result has those columns and the score columns only
 
 ### BASED-LANCE-AGENT-SURFACE: Per-connection agent tools + persona + skills
 **Applies to:** based (core)
@@ -3159,7 +3160,7 @@ otherwise.
 **Applies to:** based (core, ui)
 **Test category:** integration
 
-`LanceSearchRequest.vectorColumn` selects which vector column a vector/hybrid search runs against,
+`SearchRequest.vectorColumn` selects which vector column a vector/hybrid search runs against,
 applied via the SDK's `.column()`. Without it LanceDB picks a column itself, so a table with two
 embeddings was only reachable through whichever one it happened to pick. The dimension guard
 (BASED-LANCE-EMBED-DIM-GUARD) checks the **named** column when one is given — otherwise a query
@@ -3196,7 +3197,7 @@ by any check.
 
 `sampleSize` → `candidatePool`, `floor` → `minScore`, `delta` → `maxScoreGapFromTop`, everywhere:
 wire type, adapter, server route, agent tools, UI controls, skill, tests. A breaking change to
-`/api/session/lance-search`.
+`/api/session/search`.
 
 The old names misdescribed the behaviour rather than the behaviour being wrong. `sampleSize` reads as
 row sampling — with `sample_rows` two tools away — but means a candidate over-fetch pool. `floor`
@@ -3297,7 +3298,7 @@ Users configure one or more named reranker profiles (`name`, `baseUrl`, optional
 
 A LanceDB connection carries an optional default embedding profile and default reranker profile (`ConnectionConfig.defaultEmbeddingProfileId` / `defaultRerankerProfileId`, set in the connection dialog). The scope is deliberately the **connection**, not app-wide settings: which embedding model to use is a property of how that dataset's vectors were built, and a global default would silently reuse one model across datasets built by different pipelines — where a *same-dimension* mismatch returns plausible garbage that no dimension check can catch. There is no app-level default; instead a **new** connection prefills the embedding picker when exactly one embedding profile exists (the single-endpoint case), and never prefills on edit.
 
-Resolution, in both the agent tools and `POST /api/session/lance-search`, is: explicit id from the caller → the connected connection's default → none. The connection is re-read per call, so editing it applies without reconnecting and a mid-session connection switch never carries the previous default over. The two ids fail differently on purpose: an explicit unknown id throws `Unknown embedding profile: <id>` (a caller naming something that doesn't exist, usually the model), while a **dangling** default resolves to no profile so the caller gets the actionable "configure one" guidance. Deleting a profile sweeps it off every connection that named it (`ConnectionStore.clearSearchProfileRefs`).
+Resolution, in both the agent tools and `POST /api/session/search`, is: explicit id from the caller → the connected connection's default → none. The connection is re-read per call, so editing it applies without reconnecting and a mid-session connection switch never carries the previous default over. The two ids fail differently on purpose: an explicit unknown id throws `Unknown embedding profile: <id>` (a caller naming something that doesn't exist, usually the model), while a **dangling** default resolves to no profile so the caller gets the actionable "configure one" guidance. Deleting a profile sweeps it off every connection that named it (`ConnectionStore.clearSearchProfileRefs`).
 
 The embedding default is applied automatically; the reranker default is **not** applied to an agent search — on the `openai` api it costs one chat completion per candidate (up to `candidatePool` per search), so the agent must pass `rerankerProfileId` explicitly (it learns the id from BASED-LANCE-PROFILE-DISCOVERY). The Data tab seeds both of its pickers from the connection's defaults, so an absent id on the route means the user chose "None" and is honored; that panel never re-seeds once the user has touched either dropdown.
 
@@ -3306,7 +3307,7 @@ The embedding default is applied automatically; the reranker default is **not** 
 - Connection default pointing at a deleted profile → the "no embedding profile" guidance, not `Unknown embedding profile`; an explicitly-passed unknown id still throws by name
 - After `DELETE /api/embedding-profiles/:id` (or the reranker equivalent), no connection JSON still names it; other connections' unrelated references are untouched
 - Connection reranker set, no `rerankerProfileId` passed → the result carries no `_rerank_score` and the rerank endpoint is never called; passing the id explicitly does rerank
-- `POST /api/session/lance-search` with no `embeddingProfileId` embeds via the connected connection's default
+- `POST /api/session/search` with no `embeddingProfileId` embeds via the connected connection's default
 
 **Verification procedure (UI half):**
 1. Settings → Search → add one embedding profile → New connection → Engine: LanceDB → the "Embedding profile" picker is prefilled with it; add a second profile and create another connection → no prefill
@@ -3370,12 +3371,12 @@ When a resolved reranker profile has `api: "openai"`, the rerank step scores eac
 **Applies to:** based (core)
 **Test category:** integration
 
-`LanceSearchRequest` gains the Lance SDK's vector-query tuning knobs — `distanceType`
+`SearchRequest` gains the Lance SDK's vector-query tuning knobs — `distanceType`
 (`l2|cosine|dot`), `nprobes`, `refineFactor`, `ef`, `postfilter`, `bypassVectorIndex`,
 `distanceRangeLower`/`distanceRangeUpper` — applied by the adapter (`applyVectorKnobs`) in the
 vector branch and in the hybrid branch (after `.nearestTo`, before the RRF `.rerank`). They are
 vector/hybrid-only: any of them combined with `mode: "text"` throws a descriptive error before
-querying. The HTTP route (`POST /api/session/lance-search`) forwards them via its existing spread.
+querying. The HTTP route (`POST /api/session/search`) forwards them via its existing spread.
 The agent search tools split their option fields: `vector_search`/`hybrid_search` expose all eight
 plus `rerankTopN`/`rerankTemperature`/`rerankTextColumn` (mapped to the adapter's existing
 `rerankerOptions`/`rerankTextColumn`); `text_search` exposes the rerank fields but none of the
@@ -3417,7 +3418,7 @@ per-column lookup and the index panel cost one call between them.
 
 For a LanceDB table (gated on `capabilities.search`, BASED-CAPABILITIES-WIRE), the Data tab leads with rows. The browse toolbar holds a "Search rows…" field with the `Ctrl+F` hint; a click on it, or `Ctrl+F` with focus in the Data tab, opens the search row and focuses its query. The search row holds: a mode selector (Keyword/Vector/Hybrid — "Keyword" is the one name for full-text search, on the button, in the menu, and in the tooltip "Keyword — full-text search (BM25)"), a query text input, an embedding-profile picker (hidden in text mode), a reranker-profile picker with `top_n`/`temperature` inputs, `pool`/`keep`/`min score`/`max gap` number inputs (BASED-SEARCH-PARAM-NAMES), a vector-column picker on tables with more than one embedding (BASED-LANCE-VECTOR-COLUMN), a `where` prefilter text input, and Run/Clear buttons. Results render read-only through the same grid component used for browsing, by normalizing the `SearchRows` response into a `TablePage`-shaped value (every column comes back `isPrimaryKey: false`, so the grid's existing PK-based edit gate makes results read-only with no additional logic).
 
-**Modes the table can run:** Text and Hybrid need a full-text (FTS/INVERTED) index, from the tab's index list; Vector and Hybrid need a vector column. The mode control is a menu button ("Keyword ▾"); a mode the table cannot run is a disabled menu item with the reason under its label, and arrow keys skip it. When the index list or the page is not loaded yet, the mode stays on. Until the user picks a mode, the opening mode follows BASED-LANCE-SEARCH-DEFAULT; if the selected mode becomes blocked, it moves to the first mode the table can run. A table that can run none shows the field as a disabled "No search index", with the reason in its tooltip. Vector or Hybrid with no embedding profile shows "Choose embedding profile" in place of Run: it opens Tuning and focuses the Embedding picker; with no profiles at all, "Add embedding profile" opens Settings on Search. Run uses the shared green Run style.
+**Modes the table can run:** On LanceDB, Text and Hybrid need a full-text (FTS/INVERTED) index, from the tab's index list. On PostgreSQL they need a text or tsvector column; Vector and Hybrid need a vector column. The mode control is a menu button ("Keyword ▾"); a mode the table cannot run is a disabled menu item with the reason under its label, and arrow keys skip it. When the index list or the page is not loaded yet, the mode stays on. Until the user picks a mode, the opening mode follows BASED-LANCE-SEARCH-DEFAULT; if the selected mode becomes blocked, it moves to the first mode the table can run. A table that can run none shows the field as a disabled "No search index", with the reason in its tooltip. Vector or Hybrid with no embedding profile shows "Choose embedding profile" in place of Run: it opens Tuning and focuses the Embedding picker; with no profiles at all, "Add embedding profile" opens Settings on Search. Run uses the shared green Run style.
 
 **Layout:** before a search, the Data tab has one toolbar row (paging, row range, the search field, edit actions, export). The search row holds only the mode menu, the query input, **Run**, the result count, a **Tuning** disclosure, a ? help button (BASED-HELP-DOCS), and ✕. There is no separate Clear: ✕ or `Esc` in the query closes search, clears the result, and returns to the browse row. When a result reaches the Keep limit, the count reads "10 rows (top 10)", with a tooltip pointing at Keep. The mode menu opens rightward from its button, over the work area. Whether search is open is part of the tab's grid session (BASED-TABLE-EDIT-RETAIN), so it survives a view switch. The row wraps instead of overflowing, so Run stays visible at 1024px with the Capi rail open. Tuning holds every other control, each with a visible label (Where, Keep, Embedding, Vector column, Min score, Max gap, Reranker, Rerank column, Top n, Temperature, Pool). Keep shows in every mode and is always sent; without a reranker the pool grows to at least Keep, because core caps Keep at the pool. Collapsed, Tuning shows each non-default value as a chip ("min score 0.5 ✕"); ✕ resets that one value; the toggle shows the chip count. The open/closed state lasts for the window's session. The Data view's edit actions (+, Import CSV, Delete row, Review SQL, Commit, Discard) are hidden when the table, the view, or the connection (`capabilities.write` false) cannot be edited. A view or a table with no primary key gets one line saying why; a read-only connection gets none, because the status bar already shows "read-only". The Tuning **Where** example comes from the table and starts with "e.g.": `e.g. <first numeric column> > 0`, else `e.g. <first text column> = '…'`, else no example. Results draw scores and matches per BASED-LANCE-SEARCH-SCORE.
 
@@ -3771,6 +3772,58 @@ names its argument types.
 
 **Acceptance criteria:**
 - After DROP, the CREATE scripts of three related tables run without an error
+
+## pgvector
+
+### BASED-PGVECTOR-SEARCH: Vector, keyword, and hybrid search on PostgreSQL
+**Applies to:** based (core, ui)
+**Test category:** unit + integration
+
+A PostgreSQL connection has search when its database has the `vector` extension at connect. It uses the
+pipeline and the request of `BASED-LANCE-SEARCH-UNIFIED`, so the Data tab, thresholds, and rerankers work
+the same way. Other PostgreSQL databases do not change.
+
+- **Vector:** `vector` and `halfvec` columns, also without a declared size. The metric is the one of the
+  column's index, else cosine. The query repeats an indexed cast such as `v::halfvec(3072)`, so PostgreSQL
+  can use that index. An HNSW search looks at no fewer candidates than the pool. With a filter, pgvector 0.8 or
+  later continues the index scan until there are enough rows.
+- **Keyword:** PostgreSQL web search rules, over the first of: an indexed tsvector column, an indexed
+  `to_tsvector(...)`, a tsvector column, all text columns. The language comes from that index or column.
+- **Hybrid:** reciprocal rank fusion of both lists. On the keyword side, one matching word is enough.
+
+`where` is a PostgreSQL condition. A search runs in a read-only transaction and stops after 60 seconds.
+
+**Acceptance criteria:**
+- Without the extension, `capabilities.search` is false, and there are no search tools for the agent
+- The nearest row comes first, by the index's metric, and by another metric when the request names one
+- `EXPLAIN` of the query shows the index scan for a plain index, an index on a cast, and an IVFFlat index
+- A pool of 200 gives 200 rows from an HNSW index; a filter that keeps 1 row in 100 still gives 10 rows
+- A filter that calls a function which deletes rows fails, and no row is deleted
+- "red apple" ranks a row that both sides find above a row that only one side finds
+
+### BASED-PGVECTOR-COLUMNS: Vector columns in tables, exports, and the map
+**Applies to:** based (core, ui)
+**Test category:** integration
+
+Vector columns report size, element type, and the metric of their index. The grid, the search, and the
+agent get a short preview of each vector. Query results and exports keep every number. The Embeddings view
+works as on LanceDB (`BASED-EMBED-VECTORS`); on a large table, it takes a random sample of rows.
+
+**Acceptance criteria:**
+- A page of a `vector(1536)` column carries 8 numbers for each row; with `fullVectors` it carries 1536
+- The map sample has the exact numbers, and leaves out rows without a vector
+
+### BASED-PGVECTOR-AGENT: Search tools for the agent
+**Applies to:** based (core)
+**Test category:** integration
+
+The agent gets the search tools of LanceDB with the same names, a `schema` parameter in place of `folder`,
+and a `tuning` object with pgvector's own settings only. The connection has its own embedding and reranker
+profiles (`BASED-LANCE-CONN-DEFAULT-PROFILES`).
+
+**Acceptance criteria:**
+- `vector_search`, `text_search`, `hybrid_search`, and `list_search_profiles` exist only with the extension
+- A failed search returns the server's reason
 
 ## MySQL and MariaDB
 

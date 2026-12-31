@@ -13,7 +13,7 @@ import type {
   EngineProfile,
   LabelClustersRequest,
   LabelClustersResponse,
-  LanceSearchRequest,
+  SearchRequest,
   MutationResult,
   QueryChunk,
   RelationsGraph,
@@ -438,8 +438,8 @@ export function fetchRoutineParameters(schema: string, name: string): Promise<Ro
 }
 
 /** Unified vector/keyword/hybrid search for the Data tab (BASED-LANCE-SEARCH-UNIFIED). */
-export function runLanceSearch(req: LanceSearchRequest): Promise<SearchRows> {
-  return api<SearchRows>("/api/session/lance-search", { method: "POST", body: JSON.stringify(req) });
+export function searchTable(req: SearchRequest): Promise<SearchRows> {
+  return api<SearchRows>("/api/session/search", { method: "POST", body: JSON.stringify(req) });
 }
 
 /** Full-precision vector sample for the Embeddings view (BASED-EMBED-VECTORS). Binary response

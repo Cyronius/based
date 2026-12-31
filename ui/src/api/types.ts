@@ -45,7 +45,7 @@ export interface FieldSpec {
   default?: string | boolean;
   options?: Array<{ value: string; label: string }>;
   fileKind?: "sqlite" | "cert" | "key";
-  section?: "tunnel";
+  section?: "tunnel" | "search";
   visibleWhen?: { field: string; equals: string[] };
 }
 
@@ -123,7 +123,7 @@ export interface TableColumn {
   fkTarget: string | null;
   isVector?: boolean;
   vectorDimension?: number | null;
-  vectorMetric?: "l2" | "cosine" | "dot" | null;
+  vectorMetric?: "l2" | "cosine" | "dot" | "l1" | null;
   elementType?: string | null;
 }
 
@@ -214,6 +214,7 @@ export interface WindowState {
 export interface EngineCapabilities {
   sql: boolean;
   search: boolean;
+  textSearchNeedsIndex?: boolean;
   write: boolean;
   /** Table creation (BASED-LANCE-CREATE-TABLE) — narrower than `write`: local LanceDB creates
    *  empty tables while rows stay read-only. */
@@ -256,7 +257,7 @@ export interface TableIndex {
   keyColumns: Array<{ name: string; descending: boolean }>;
   includedColumns: string[];
   // Traces: BASED-INDEX-INTROSPECT — vector-engine fields, absent on SQL Server.
-  distanceType?: "l2" | "cosine" | "dot" | null;
+  distanceType?: "l2" | "cosine" | "dot" | "l1" | null;
   numIndexedRows?: number | null;
   numUnindexedRows?: number | null;
   numIndices?: number | null;
@@ -342,18 +343,18 @@ export interface ConnectResponse {
   capabilities: EngineCapabilities;
 }
 
-export type LanceSearchMode = "text" | "vector" | "hybrid";
+export type SearchMode = "text" | "vector" | "hybrid";
 
 export interface RerankerRunOptions {
   topN?: number;
   temperature?: number;
 }
 
-/** Unified vector/keyword/hybrid search request — mirrors core's LanceSearchRequest. */
-export interface LanceSearchRequest {
+/** Unified vector/keyword/hybrid search request — mirrors core's SearchRequest. */
+export interface SearchRequest {
   schema?: string;
   table: string;
-  mode: LanceSearchMode;
+  mode: SearchMode;
   query?: string;
   vector?: number[];
   /** Which vector column to search — needed only on tables with more than one. */
@@ -371,6 +372,9 @@ export interface LanceSearchRequest {
   minScore?: number;
   /** Direction-aware gap from the #1 result (was `delta`). */
   maxScoreGapFromTop?: number;
+  distanceType?: "l2" | "cosine" | "dot";
+  ef?: number;
+  nprobes?: number;
 }
 
 export interface SearchRows {

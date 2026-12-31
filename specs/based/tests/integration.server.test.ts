@@ -593,7 +593,7 @@ describe("BASED-LANCE-CONN-DEFAULT-PROFILES: lance-search route honors the conne
       expect(connected.status).toBe(200);
 
       // No embeddingProfileId in the body — the connection's default must supply it.
-      const res = await api(`/api/session/lance-search?sid=${SID}`, {
+      const res = await api(`/api/session/search?sid=${SID}`, {
         method: "POST",
         body: JSON.stringify({ table: "docs", mode: "vector", query: "anything", keepSize: 2 }),
       });
@@ -608,7 +608,7 @@ describe("BASED-LANCE-CONN-DEFAULT-PROFILES: lance-search route honors the conne
       const conns = (await (await api("/api/connections")).json()) as ConnectionConfig[];
       expect(conns.find((c) => c.id === conn.id)!.defaultEmbeddingProfileId).toBeNull();
 
-      const after = await api(`/api/session/lance-search?sid=${SID}`, {
+      const after = await api(`/api/session/search?sid=${SID}`, {
         method: "POST",
         body: JSON.stringify({ table: "docs", mode: "vector", query: "anything", keepSize: 2 }),
       });

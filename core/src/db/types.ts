@@ -106,12 +106,12 @@ export interface TableColumn {
   isPrimaryKey: boolean;
   isForeignKey: boolean;
   fkTarget: string | null;
-  /** Vector-engine metadata (LanceDB). Absent/false for relational columns. */
+  /** Vector metadata (LanceDB, pgvector). Absent/false for other columns. */
   isVector?: boolean;
   /** Fixed-size-list length, e.g. 768 or 1536. */
   vectorDimension?: number | null;
   /** ANN index distance metric, if the column is indexed. */
-  vectorMetric?: "l2" | "cosine" | "dot" | null;
+  vectorMetric?: "l2" | "cosine" | "dot" | "l1" | null;
   /** Element type of a vector column, e.g. "float32". */
   elementType?: string | null;
 }
@@ -255,7 +255,7 @@ export interface TableIndex {
   // is the usual explanation for "search got slow" or "search can't find a row I just added": those
   // rows are scanned exactly (or missed) rather than served from the ANN index.
   /** ANN distance metric, when the index is a vector index. */
-  distanceType?: "l2" | "cosine" | "dot" | null;
+  distanceType?: "l2" | "cosine" | "dot" | "l1" | null;
   numIndexedRows?: number | null;
   numUnindexedRows?: number | null;
   /** Sub-index count (LanceDB splits large indices). */
@@ -349,7 +349,7 @@ export interface SearchRows {
   rows: WireValue[][];
 }
 
-export type LanceSearchMode = "text" | "vector" | "hybrid";
+export type SearchMode = "text" | "vector" | "hybrid";
 
 /** A resolved (secret-fetched) embedding backend — never carries a bare profile id past the server
  *  route boundary; the wire request only ever has `embeddingProfileId`. */
@@ -394,12 +394,12 @@ export interface RerankerRunOptions {
  *  *ids*, not resolved secrets. Vector (semantic), full-text (keyword), and hybrid search all go
  *  through this one shape; `where` is an engine filter predicate, not SQL DML, and applies to all
  *  three modes. */
-export interface LanceSearchRequest {
+export interface SearchRequest {
   /** Base-folder name (the `folder` the agent passes) — disambiguates a table name that exists in
    *  more than one folder. Ignored on single-database and cloud connections. */
   schema?: string;
   table: string;
-  mode: LanceSearchMode;
+  mode: SearchMode;
   /** Text query. Required for text/hybrid; for vector mode, required unless `vector` is given. */
   query?: string;
   /** Raw query embedding. If given for vector/hybrid, `embeddingProfileId` is not consulted. */
@@ -450,9 +450,9 @@ export interface LanceSearchRequest {
   distanceRangeUpper?: number;
 }
 
-/** Adapter-level params: same shape as LanceSearchRequest, but with resolved embedding/reranker
+/** Adapter-level params: same shape as SearchRequest, but with resolved embedding/reranker
  *  backends instead of ids. Only server.ts (and the agent tools) build this from a request. */
-export interface LanceSearchParams extends Omit<LanceSearchRequest, "embeddingProfileId" | "rerankerProfileId"> {
+export interface SearchParams extends Omit<SearchRequest, "embeddingProfileId" | "rerankerProfileId"> {
   embeddingProfile?: ResolvedEmbeddingProfile;
   rerankerProfile?: ResolvedRerankerProfile;
 }
@@ -491,6 +491,8 @@ export interface EngineCapabilities {
   sql: boolean;
   /** Vector / keyword / hybrid search via search(). */
   search: boolean;
+  /** Keyword search cannot run without a full-text index. */
+  textSearchNeedsIndex?: boolean;
   /** Row writes via runCommands() / the editable grid. */
   write: boolean;
   /** Table creation via the adapter's createTable() (BASED-LANCE-CREATE-TABLE). Deliberately
@@ -550,7 +552,7 @@ export interface DatabaseAdapter {
   readTablePage(
     schema: string,
     table: string,
-    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[]; where?: string },
+    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[]; where?: string; fullVectors?: boolean },
   ): Promise<TablePage>;
   /** Row count, optionally narrowed. Present when `capabilities.countRows` is true. `where` is the
    *  engine predicate (LanceDB); `filters` is the structured, parameterized form (SQL Server).
@@ -589,13 +591,13 @@ export interface DatabaseAdapter {
   openSession?(): QuerySession;
   /** Unified vector/keyword/hybrid search, with based-side prefiltering, optional external
    *  reranking, and floor/delta score filtering. Present when capabilities.search is true. */
-  search?(params: LanceSearchParams): Promise<SearchRows>;
+  search?(params: SearchParams): Promise<SearchRows>;
   /** Create an empty table with an explicit schema. Present when `capabilities.createTable` is
    *  true. `folder` targets (or creates) a base-folder sub-database on connections that have them
    *  (BASED-LANCE-CREATE-TABLE). */
   createTable?(spec: { name: string; folder?: string; columns: LanceColumnSpec[] }): Promise<{ columns: TableColumn[] }>;
   /** Full-precision sample of one vector column for the Embeddings visualization
-   *  (BASED-EMBED-VECTORS). Present only on engines that store vectors (LanceDB). */
+   *  (BASED-EMBED-VECTORS). Present only on engines that store vectors. */
   readVectorSample?(
     schema: string,
     table: string,

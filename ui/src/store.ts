@@ -71,7 +71,7 @@ import type {
   TableIndex,
   TablePage,
   TableSort,
-  LanceSearchMode,
+  SearchMode,
   SearchRows,
   TestResult,
   WireValue,
@@ -150,7 +150,7 @@ export interface TableGridSession {
   edits: Record<number, Record<string, WireValue>>;
   newRows: Array<Record<string, WireValue>>;
   deleted: Set<number>;
-  searchMode: LanceSearchMode;
+  searchMode: SearchMode;
   query: string;
   whereText: string;
   embeddingProfileId: string;
@@ -164,6 +164,9 @@ export interface TableGridSession {
   minScoreText: string;
   maxGapText: string;
   vectorColumn: string;
+  distanceType: "" | "l2" | "cosine" | "dot";
+  ef: string;
+  nprobes: string;
   searchResult: SearchRows | null;
   /** Keyword terms of the query that produced searchResult, for match highlighting. */
   searchTerms: string[];

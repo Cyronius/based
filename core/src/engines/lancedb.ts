@@ -4,10 +4,12 @@
 // namespace exists at all, and on what a table name even means. Every function below takes the
 // live capabilities for exactly that reason.
 import { DUCKDB_DIALECT } from "../db/dialect";
-import { LANCE_PERSONA, lanceBriefing, lanceTools } from "../agent/tools/lancedb";
+import { LANCE_PERSONA, lanceBriefing, lanceSearchProse } from "../agent/tools/lancedb";
+import { searchTools } from "../agent/tools/search";
 import { WHERE_GRAMMAR } from "../agent/tools/whereGrammar";
 import { DUCKDB_KEYWORDS } from "../lsp/keywords";
 import type { EngineDescriptor, ToolSet } from "./descriptor";
+import { searchProfileFields } from "./searchFields";
 
 const PAGING_NOTE =
   "Page by increasing `offset`; `hasMore` tells you whether another page may exist. Vector cells are summarized rather than dumped in full — use `columns` to project further.";
@@ -42,22 +44,7 @@ export const LANCEDB_ENGINE: EngineDescriptor = {
         placeholder: "us-east-1",
         visibleWhen: { field: "authType", equals: ["lancedb-cloud"] },
       },
-      // Traces: BASED-LANCE-CONN-DEFAULT-PROFILES — the embedding model that built THIS directory's
-      // vectors belongs to the connection, not to app-wide settings. These two keys are top-level on
-      // ConnectionConfig rather than in `settings` (the profile-deletion sweep scans them), which the
-      // dialog handles by kind rather than by key.
-      {
-        key: "defaultEmbeddingProfileId",
-        label: "Embedding profile",
-        kind: "embedding-profile",
-        help: "Capi embeds text queries for this connection with this profile, and the Data tab's search preselects it.",
-      },
-      {
-        key: "defaultRerankerProfileId",
-        label: "Reranker profile",
-        kind: "reranker-profile",
-        help: "Only applied when explicitly asked for — it can cost one model call per candidate row.",
-      },
+      ...searchProfileFields(),
     ],
     authModes: [
       {
@@ -90,6 +77,7 @@ export const LANCEDB_ENGINE: EngineDescriptor = {
     defaultCapabilities: {
       sql: true,
       search: true,
+      textSearchNeedsIndex: true,
       write: false,
       createTable: true,
       orderedBrowse: false,
@@ -128,7 +116,7 @@ export const LANCEDB_ENGINE: EngineDescriptor = {
       return bridge;
     }, send as never);
   },
-  tools: (deps, caps) => lanceTools(deps as Parameters<typeof lanceTools>[0], caps) as ToolSet,
+  tools: (deps, caps) => searchTools(deps as Parameters<typeof searchTools>[0], lanceSearchProse(caps)) as ToolSet,
   agentProse: {
     namespaceParam: (caps) => {
       if (caps.variant !== "lancedb-basefolder") return null;

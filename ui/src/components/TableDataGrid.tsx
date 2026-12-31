@@ -4,7 +4,7 @@
 // generated parameterized SQL (Review SQL), and commits it in one transaction. Pending edits, new rows,
 // and deletions live in the tab's grid session in the store (BASED-TABLE-EDIT-RETAIN), so they
 // outlive this component; nothing touches the DB until Commit.
-// When `searchCapable` (LanceDB), the search toolbar (vector/keyword/hybrid) is always shown above
+// When `searchCapable` (LanceDB, pgvector), the search toolbar (vector/keyword/hybrid) is always shown above
 // the browse toolbar. The grid itself shows the raw browsed page until a search is run; the search
 // result then takes over (read-only) until cleared, by normalizing SearchRows into a TablePage shape
 // (BASED-LANCE-SEARCH-UI).
@@ -21,13 +21,13 @@ import {
 import type { TableGridSession, TableTabState } from "../store";
 import { useStore } from "../store";
 import { gridPendingCount } from "../lib/gridPending";
-import { commitTableEdit, fetchTablePage, previewTableEdit, runLanceSearch } from "../api/client";
+import { commitTableEdit, fetchTablePage, previewTableEdit, searchTable } from "../api/client";
 import {
   cellText,
   vecHeaderSuffix,
   vecValues,
   type DbCommandPreview,
-  type LanceSearchMode,
+  type SearchMode,
   type SearchRows,
   type TableChangeSet,
   type TableFilter,
@@ -144,7 +144,7 @@ function useGridField<K extends keyof TableGridSession>(tabId: string, key: K, i
   return [(stored === undefined ? initialRef.current : stored) as TableGridSession[K], set];
 }
 
-const SEARCH_MODES: { id: LanceSearchMode; short: string; label: string; icon: (props: { className?: string }) => ReactElement }[] = [
+const SEARCH_MODES: { id: SearchMode; short: string; label: string; icon: (props: { className?: string }) => ReactElement }[] = [
   {
     id: "vector",
     short: "Vector",
@@ -234,6 +234,9 @@ export function TableDataGrid({
   const [minScoreText, setMinScoreText] = useGridField(tab.id, "minScoreText", "");
   const [maxGapText, setMaxGapText] = useGridField(tab.id, "maxGapText", "");
   const [vectorColumn, setVectorColumn] = useGridField(tab.id, "vectorColumn", "");
+  const [distanceType, setDistanceType] = useGridField(tab.id, "distanceType", "");
+  const [ef, setEf] = useGridField(tab.id, "ef", "");
+  const [nprobes, setNprobes] = useGridField(tab.id, "nprobes", "");
   const [searchResult, setSearchResult] = useGridField(tab.id, "searchResult", null);
   const [searchTerms, setSearchTerms] = useGridField(tab.id, "searchTerms", []);
   // Traces: BASED-LANCE-SEARCH-UI — the Data tab leads with rows; the search row opens on demand.
@@ -691,10 +694,16 @@ export function TableDataGrid({
 
   // Traces: BASED-LANCE-SEARCH-UI — offer only the modes this table can run. Unknown (indexes not
   // loaded, no page yet) leaves a mode on; the server error still explains a miss.
-  const hasFts = tab.indexes == null ? null : tab.indexes.some((i) => /INVERTED|FTS/i.test(i.typeDesc));
+  const needsTextIndex = capabilities?.textSearchNeedsIndex === true;
+  const hasFts = needsTextIndex
+    ? tab.indexes == null ? null : tab.indexes.some((i) => /INVERTED|FTS/i.test(i.typeDesc))
+    : page ? page.columns.some((c) => !c.isVector && /text|char|tsvector/i.test(c.type)) : null;
+  const vectorIndexes = tab.indexes?.filter((i) => i.distanceType).map((i) => i.typeDesc) ?? [];
+  const hasHnsw = vectorIndexes.some((t) => /HNSW/i.test(t));
+  const hasIvf = vectorIndexes.some((t) => /IVF/i.test(t));
   const hasVectorColumn = page ? vectorColumnOptions.length > 0 : null;
-  const modeBlock = (m: LanceSearchMode): string | null => {
-    if ((m === "text" || m === "hybrid") && hasFts === false) return "Needs a full-text index on a text column";
+  const modeBlock = (m: SearchMode): string | null => {
+    if ((m === "text" || m === "hybrid") && hasFts === false) return needsTextIndex ? "Needs a full-text index on a text column" : "Needs a text column";
     if ((m === "vector" || m === "hybrid") && hasVectorColumn === false) return "Needs a vector column";
     return null;
   };
@@ -737,7 +746,7 @@ export function TableDataGrid({
   // Candidate "document text" columns for the reranker — the table's string columns (from the
   // browsed page, which always has the base schema; search results add score columns).
   const rerankColumnOptions = useMemo(
-    () => (page?.columns ?? []).filter((c) => /utf8|string/i.test(c.type)).map((c) => c.name),
+    () => (page?.columns ?? []).filter((c) => !c.isVector && /utf8|string|text|char/i.test(c.type)).map((c) => c.name),
     [page?.columns],
   );
 
@@ -753,6 +762,9 @@ export function TableDataGrid({
       reset: () => setEmbeddingProfileId(defaultEmbeddingId),
     });
   if (hasEmbedding && vectorColumn) tuningChips.push({ key: "vcol", name: "vector column", label: `vector ${vectorColumn}`, reset: () => setVectorColumn("") });
+  if (hasEmbedding && distanceType) tuningChips.push({ key: "metric", name: "distance", label: `distance ${distanceType}`, reset: () => setDistanceType("") });
+  if (hasEmbedding && ef.trim()) tuningChips.push({ key: "ef", name: "HNSW candidates", label: `HNSW candidates ${ef.trim()}`, reset: () => setEf("") });
+  if (hasEmbedding && nprobes.trim()) tuningChips.push({ key: "probes", name: "IVF probes", label: `IVF probes ${nprobes.trim()}`, reset: () => setNprobes("") });
   if (hasEmbedding && minScoreText.trim()) tuningChips.push({ key: "min", name: "min score", label: `min score ${minScoreText.trim()}`, reset: () => setMinScoreText("") });
   if (hasEmbedding && maxGapText.trim()) tuningChips.push({ key: "gap", name: "max gap", label: `max gap ${maxGapText.trim()}`, reset: () => setMaxGapText("") });
   if (hasEmbedding && rerankerProfileId !== defaultRerankerId)
@@ -776,13 +788,16 @@ export function TableDataGrid({
     setSelection(undefined);
     onCellTextChange?.(null);
     try {
-      const res = await runLanceSearch({
+      const res = await searchTable({
         schema: tab.schema || undefined,
         table: tab.table,
         mode: searchMode,
         query: query.trim() || undefined,
         where: whereText.trim() || undefined,
         vectorColumn: hasEmbedding && vectorColumn ? vectorColumn : undefined,
+        distanceType: hasEmbedding && distanceType ? distanceType : undefined,
+        ef: hasEmbedding ? numOrUndef(ef) : undefined,
+        nprobes: hasEmbedding ? numOrUndef(nprobes) : undefined,
         // Core caps Keep at the pool, so without a reranker the pool grows to fit Keep.
         candidatePool: hasReranker ? numOrUndef(candidatePool) : Math.max(Number(DEFAULT_POOL), numOrUndef(keepSize) ?? 0),
         keepSize: numOrUndef(keepSize),
@@ -930,7 +945,7 @@ export function TableDataGrid({
                     placeholder={wherePlaceholder(tab.columns)}
                     value={whereText}
                     onChange={(e) => setWhereText(e.target.value)}
-                    title="LanceDB filter predicate applied before the search"
+                    title="Filter applied before the search, written as an SQL condition"
                   />
                 </label>
                 <label className={tuneLabel}>
@@ -975,6 +990,34 @@ export function TableDataGrid({
                         </option>
                       ))}
                     </select>
+                  </label>
+                )}
+                {hasEmbedding && (
+                  <label className={tuneLabel}>
+                    <span className="text-muted">Distance</span>
+                    <select
+                      className={`${tuneField} pr-7`}
+                      value={distanceType}
+                      onChange={(e) => setDistanceType(e.target.value as typeof distanceType)}
+                      title="How to measure closeness. Auto uses the vector index's own measure; another one does not use the index"
+                    >
+                      <option value="">Auto</option>
+                      <option value="cosine">Cosine</option>
+                      <option value="l2">L2</option>
+                      <option value="dot">Dot</option>
+                    </select>
+                  </label>
+                )}
+                {hasEmbedding && hasHnsw && (
+                  <label className={tuneLabel}>
+                    <span className="text-muted">HNSW candidates</span>
+                    <input className={`${tuneField} w-14`} value={ef} onChange={(e) => setEf(e.target.value)} title="How many candidates the HNSW index looks at (ef). More finds better matches but is slower" />
+                  </label>
+                )}
+                {hasEmbedding && hasIvf && (
+                  <label className={tuneLabel}>
+                    <span className="text-muted">IVF probes</span>
+                    <input className={`${tuneField} w-14`} value={nprobes} onChange={(e) => setNprobes(e.target.value)} title="How many partitions of the IVF index to search (nprobes). More finds better matches but is slower" />
                   </label>
                 )}
                 {hasEmbedding && (
@@ -1129,10 +1172,10 @@ export function TableDataGrid({
                 className="shrink-0 w-56 flex items-center justify-between gap-2 px-2 py-1 rounded border border-line bg-ink-950 text-muted hover:border-brass-soft cursor-text disabled:opacity-50 disabled:cursor-not-allowed"
                 disabled={!anyModeRuns}
                 aria-keyshortcuts="Control+F"
-                title={anyModeRuns ? `Search this table (${accel("F")})` : "Search needs a vector column or a full-text index"}
+                title={anyModeRuns ? `Search this table (${accel("F")})` : `Search needs a vector column or a ${needsTextIndex ? "full-text index" : "text column"}`}
                 onClick={openSearch}
               >
-                <span>{anyModeRuns ? "Search rows…" : "No search index"}</span>
+                <span>{anyModeRuns ? "Search rows…" : needsTextIndex ? "No search index" : "Nothing to search"}</span>
                 {anyModeRuns && <span className="text-[length:var(--fs-xs)] text-faint font-mono">{accel("F")}</span>}
               </button>
             )}

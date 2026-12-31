@@ -102,6 +102,9 @@ The Postgres suite (`integration.postgres.test.ts`) runs when `BASED_TEST_PG_HOS
 `BASED_TEST_PG_TLS` (default `require`). It works in a schema of its own and drops it at the end. One test
 expects a server certificate that no public authority signed.
 
+The pgvector suite needs no server: it runs PostgreSQL in WebAssembly (PGlite). Set
+`BASED_TEST_PGVECTOR_URL=postgres://user:password@host:port/database` to run it on a real one.
+
 The MySQL suite (`integration.mysql.test.ts`) runs when `BASED_TEST_MYSQL_HOST` is set. It also reads
 `BASED_TEST_MYSQL_PORT`, `BASED_TEST_MYSQL_DB`, `BASED_TEST_MYSQL_USER`, `BASED_TEST_MYSQL_PASSWORD`, and
 `BASED_TEST_MYSQL_TLS`. The user must be able to create databases; the suite drops its own at the end. Set

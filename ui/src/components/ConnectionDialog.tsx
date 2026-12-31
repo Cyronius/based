@@ -279,8 +279,8 @@ export function ConnectionDialog() {
   }
 
   const checkboxes = visibleFields.filter((f) => f.kind === "checkbox");
-  const inputs = visibleFields.filter((f) => f.kind !== "checkbox" && f.section !== "tunnel");
-  const tunnelInputs = visibleFields.filter((f) => f.section === "tunnel");
+  const inputs = visibleFields.filter((f) => f.kind !== "checkbox" && !f.section);
+  const sectionInputs = (section: string) => visibleFields.filter((f) => f.section === section);
 
   return (
     <Dialog title={editing ? "Edit connection" : "New connection"} onClose={() => setDialog({ mode: "closed" })} closeOnBackdrop={false}>
@@ -357,7 +357,10 @@ export function ConnectionDialog() {
 
           {checkboxes.length > 0 && <div className="flex gap-4 pt-1">{checkboxes.map(renderField)}</div>}
 
-          {tunnelInputs.length > 0 && <div className="pt-3 border-t border-line-soft space-y-3">{tunnelInputs.map(renderField)}</div>}
+          {["search", "tunnel"].map((section) => {
+            const fields = sectionInputs(section);
+            return fields.length > 0 && <div key={section} className="pt-3 border-t border-line-soft space-y-3">{fields.map(renderField)}</div>;
+          })}
 
           {testResult && (
             <div
