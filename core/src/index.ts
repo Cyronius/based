@@ -91,6 +91,7 @@ export { mssqlBriefing, MSSQL_PERSONA } from "./agent/tools/mssql";
 export { lanceBriefing, LANCE_PERSONA } from "./agent/tools/lancedb";
 export { snowflakeBriefing, SNOWFLAKE_PERSONA } from "./agent/tools/snowflake";
 export { postgresBriefing, POSTGRES_PERSONA } from "./agent/tools/postgres";
+export { mysqlBriefing, MYSQL_PERSONA } from "./agent/tools/mysql";
 export { sqliteBriefing, SQLITE_PERSONA } from "./agent/tools/sqlite";
 // Traces: BASED-ENGINE-REGISTRY — the registry itself, so tests can assert every engine is complete
 // rather than enumerating engines a second time and drifting from it.

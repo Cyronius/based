@@ -10,7 +10,8 @@
     "./lancedb-sql": "./src/db/lanceSql.ts",
     "./snowflake": "./src/db/snowflakeAdapter.ts",
     "./sqlite": "./src/db/sqliteAdapter.ts",
-    "./postgres": "./src/db/pgAdapter.ts"
+    "./postgres": "./src/db/pgAdapter.ts",
+    "./mysql": "./src/db/mysqlAdapter.ts"
   },
   "scripts": {
     "dev": "bun run --watch src/dev.ts",
@@ -35,6 +36,7 @@
     "ai": "^7.0.34",
     "exceljs": "^4.4.0",
     "mssql": "^11.0.1",
+    "mysql2": "^3.24.0",
     "pg": "^8.23.1",
     "pg-cursor": "^2.22.1",
     "snowflake-sdk": "^3.1.0",

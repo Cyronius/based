@@ -3,7 +3,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtempSync } from "node:fs";
-import { startServer, openDb, AgentInstructionsStore, GENERIC_CORE, MSSQL_PERSONA, LANCE_PERSONA, SNOWFLAKE_PERSONA, SQLITE_PERSONA, POSTGRES_PERSONA } from "@based/core";
+import { startServer, openDb, AgentInstructionsStore, GENERIC_CORE, MSSQL_PERSONA, LANCE_PERSONA, SNOWFLAKE_PERSONA, SQLITE_PERSONA, POSTGRES_PERSONA, MYSQL_PERSONA } from "@based/core";
 
 const TOKEN = "spec-instructions-token";
 const dbPath = join(mkdtempSync(join(tmpdir(), "based-spec-instructions-")), "app.db");
@@ -45,7 +45,7 @@ describe("BASED-AGENT-INSTRUCTIONS: store + endpoints", () => {
       id: "default",
       name: "Default",
       core: GENERIC_CORE,
-      personas: { mssql: MSSQL_PERSONA, lancedb: LANCE_PERSONA, snowflake: SNOWFLAKE_PERSONA, sqlite: SQLITE_PERSONA, postgres: POSTGRES_PERSONA },
+      personas: { mssql: MSSQL_PERSONA, lancedb: LANCE_PERSONA, snowflake: SNOWFLAKE_PERSONA, sqlite: SQLITE_PERSONA, postgres: POSTGRES_PERSONA, mysql: MYSQL_PERSONA },
       editable: false,
     });
   });

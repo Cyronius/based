@@ -3634,14 +3634,14 @@ Snowflake's implementation shall use `GET_DDL` for `create` (and, with `CREATE` 
 **Applies to:** based (core)
 **Test category:** unit
 
-`buildEditCommands(change, dialect)` shall emit the connection dialect's identifier quoting and bind placeholders; the server passes the live adapter's dialect. The identifier guard (a strict safe-charset regex that throws before emitting anything) shall remain in force on T-SQL, Snowflake, and DuckDB. SQLite instead accepts every name except one with a NUL character and doubles each quote in it, because SQLite files often hold names such as `order-items`. PostgreSQL does the same. A target without a schema has no prefix.
+`buildEditCommands(change, dialect)` shall emit the connection dialect's identifier quoting and bind placeholders; the server passes the live adapter's dialect. The identifier guard (a strict safe-charset regex that throws before emitting anything) shall remain in force on T-SQL, Snowflake, and DuckDB. SQLite instead accepts every name except one with a NUL character and doubles each quote in it, because SQLite files often hold names such as `order-items`. PostgreSQL and MySQL do the same. A target without a schema has no prefix.
 
 On a dialect with positional binds, the order of `params` **is** the bind order, so within one command params shall be pushed in the order their placeholders appear — UPDATE therefore emits SET params before WHERE params. On a dialect without `INSERT … DEFAULT VALUES`, an all-defaults insert shall be refused with a clear error rather than emitted as invalid SQL.
 
 **Acceptance criteria:**
 - T-SQL output is byte-for-byte unchanged: `UPDATE [S].[T] SET [C]=@p0 WHERE [K]=@k0`
 - Snowflake output is `UPDATE "S"."T" SET "C"=? WHERE "K"=?` with params ordered `[setValue, keyValue]`
-- A table or column name carrying `;`, a bracket, or a quote throws `Invalid identifier` on every dialect except SQLite and PostgreSQL
+- A table or column name carrying `;`, a bracket, or a quote throws `Invalid identifier` on every dialect except SQLite, PostgreSQL, and MySQL
 - An empty insert throws on Snowflake and emits `DEFAULT VALUES` on T-SQL
 - Update/delete without a primary key throw before emitting any command
 
@@ -3772,13 +3772,63 @@ names its argument types.
 **Acceptance criteria:**
 - After DROP, the CREATE scripts of three related tables run without an error
 
+## MySQL and MariaDB
+
+### BASED-MYSQL-ENGINE: MySQL and MariaDB connections
+**Applies to:** based (core, ui)
+**Test category:** unit + integration
+
+A connection of engine `mysql` has the same sign-in and encryption fields as PostgreSQL, and checks the
+certificate's host name when it checks the certificate. The database picker lists databases without the
+system ones; objects have no schema name. The client refuses a server's request for a local file.
+
+A tab has its own connection (`BASED-TAB-SESSION`). In manual mode, a read runs in a read-only
+transaction that ends with it. When the server refuses that because a function writes, the statement runs
+again in a transaction that stays open. A locking read also stays open. MySQL commits some statements at
+once, such as CREATE; the output shall then say that this also saved the changes before it. Agent
+queries and exports accept only reads, and run in a read-only transaction.
+
+**Acceptance criteria:** (on MySQL and on MariaDB)
+- A wrong password and an unknown certificate each give the server's or driver's own reason
+- Manual mode: `SELECT * FROM t` leaves no transaction; `SELECT f()` leaves one when `f` inserts, and inserts once
+- A CREATE after an INSERT in manual mode gives the message
+- Cancel stops `SLEEP(20)`, and the tab then runs `SELECT 1`
+- A connection that dies with an open transaction gives an error, and the next run is not sent
+- `readOnly` refuses `SELECT f()` when `f` inserts, and refuses CREATE before it reaches the server
+
+### BASED-MYSQL-VALUES: Results keep every digit
+**Applies to:** based (core)
+**Test category:** unit + integration
+
+Values follow the rule of `BASED-PG-VALUES`. A `bit` value is its number. Binary columns are binary, and
+text is UTF-8. A procedure gives each of its result sets. Warnings go to the output. Errors point at the
+line, and at the column when the server quotes the text there. Plan capture gives a measured plan for a
+read (`EXPLAIN ANALYZE`, or `ANALYZE FORMAT=JSON` on MariaDB) and an estimate for every other statement.
+
+**Acceptance criteria:**
+- `9007199254740993` arrives as text; `1.10` with two decimals arrives as `"1.10"`
+- `CALL` of a procedure with two SELECTs gives two result sets
+- With plan capture on, a function that inserts runs once
+- A row with the key `18446744073709551610` can be added, shown, and deleted
+
+### BASED-MYSQL-SCRIPT: Scripts from SHOW CREATE
+**Applies to:** based (core)
+**Test category:** integration
+
+Script as CREATE gives the server's own text, with the triggers of a table and without the next
+AUTO_INCREMENT value. A text with a body uses DELIMITER, so it runs here and in the `mysql` client.
+
+**Acceptance criteria:**
+- The scripts of two related tables build the same tables in an empty database
+- DROP and CREATE of a view, a function, and a procedure run from their scripts
+
 ## Tunnels
 
 ### BASED-TUNNEL: SSH tunnels and SOCKS5 proxies
 **Applies to:** based (core, ui)
 **Test category:** integration
 
-A SQL Server or PostgreSQL connection can go through an SSH tunnel or a SOCKS5 proxy. The form shows
+A SQL Server, PostgreSQL, or MySQL connection can go through an SSH tunnel or a SOCKS5 proxy. The form shows
 these fields after the database sign-in. SSH sign-in is by password, private key file (with an optional
 passphrase), or SSH agent. The far side resolves the database's host name. Encryption to the database
 stays on inside the tunnel, and the certificate check still uses the database's own host name. Every
@@ -3795,7 +3845,7 @@ tunnel fields ignores tunnel settings.
 - Several sockets share one SSH connection, and 2 MB arrives unchanged
 - A wrong password, no secret, an unreachable SSH server, an unreachable database, and a proxy refusal each give their own message
 - After the SSH connection drops, the next database connection opens a new one
-- `SELECT 42` runs in a tab on PostgreSQL (with TLS) and on SQL Server through both kinds
+- `SELECT 42` runs in a tab on PostgreSQL and MySQL (with TLS) and on SQL Server through both kinds
 - `tunnelSecret` is not in the stored connection, and a connection delete removes it
 - An import of `@based/core` does not load the SSH client
 

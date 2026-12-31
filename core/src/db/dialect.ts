@@ -34,9 +34,8 @@ export interface SqlDialect {
   identifierCase: "preserve" | "upper" | "lower";
   /** Namespace used when the caller names none. */
   defaultSchema: string;
-  /** Whether `INSERT INTO t DEFAULT VALUES` exists. Where it doesn't (Snowflake), inserting an
-   *  all-defaults row is refused with a clear error rather than emitted as invalid SQL. */
-  supportsDefaultValues: boolean;
+  /** What follows `INSERT INTO t` for a row of defaults, or null where no such form exists (Snowflake). */
+  defaultRow: string | null;
 }
 
 /** Column/table names containing only letters, digits, spaces, underscores — rejects `;`, brackets,
@@ -62,7 +61,7 @@ export const TSQL_DIALECT: SqlDialect = {
   page: (offset, limit) => `OFFSET ${offset} ROWS FETCH NEXT ${limit} ROWS ONLY`,
   identifierCase: "preserve",
   defaultSchema: "dbo",
-  supportsDefaultValues: true,
+  defaultRow: "DEFAULT VALUES",
 };
 
 export const SNOWFLAKE_DIALECT: SqlDialect = {
@@ -79,7 +78,7 @@ export const SNOWFLAKE_DIALECT: SqlDialect = {
   page: (offset, limit) => `LIMIT ${limit} OFFSET ${offset}`,
   identifierCase: "upper",
   defaultSchema: "PUBLIC",
-  supportsDefaultValues: false,
+  defaultRow: null,
 };
 
 /** A name for people to read. An engine without schemas shows no leading dot. */
@@ -115,7 +114,26 @@ export const POSTGRES_DIALECT: SqlDialect = {
   page: (offset, limit) => `LIMIT ${limit} OFFSET ${offset}`,
   identifierCase: "lower",
   defaultSchema: "public",
-  supportsDefaultValues: true,
+  defaultRow: "DEFAULT VALUES",
+};
+
+export const MYSQL_DIALECT: SqlDialect = {
+  id: "mysql",
+  name: "MySQL",
+  quoteIdent(name) {
+    if (!name || name.includes("\0")) throw new Error(`Invalid identifier: ${JSON.stringify(name)}`);
+    return this.escapeIdent(name);
+  },
+  escapeIdent: (name) => `\`${name.replace(/`/g, "``")}\``,
+  qualified(schema, name) {
+    return schema ? `${this.escapeIdent(schema)}.${this.escapeIdent(name)}` : this.escapeIdent(name);
+  },
+  param: () => `?`,
+  positionalParams: true,
+  page: (offset, limit) => `LIMIT ${limit} OFFSET ${offset}`,
+  identifierCase: "preserve",
+  defaultSchema: "",
+  defaultRow: "() VALUES ()",
 };
 
 export const SQLITE_DIALECT: SqlDialect = {
@@ -135,7 +153,7 @@ export const SQLITE_DIALECT: SqlDialect = {
   page: (offset, limit) => `LIMIT ${limit} OFFSET ${offset}`,
   identifierCase: "preserve",
   defaultSchema: "",
-  supportsDefaultValues: true,
+  defaultRow: "DEFAULT VALUES",
 };
 
 /** DuckDB (the LanceDB SQL bridge). Present so no consumer has to special-case a missing dialect;
@@ -153,5 +171,5 @@ export const DUCKDB_DIALECT: SqlDialect = {
   page: (offset, limit) => `LIMIT ${limit} OFFSET ${offset}`,
   identifierCase: "preserve",
   defaultSchema: "main",
-  supportsDefaultValues: false,
+  defaultRow: null,
 };

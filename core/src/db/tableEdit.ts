@@ -89,10 +89,10 @@ export function buildEditCommands(change: TableChangeSet, dialect: SqlDialect = 
   for (const ins of change.inserts ?? []) {
     const cols = Object.keys(ins);
     if (cols.length === 0) {
-      if (!dialect.supportsDefaultValues) {
+      if (!dialect.defaultRow) {
         throw new Error(`${dialect.name} cannot insert an all-defaults row: set at least one column`);
       }
-      commands.push({ sql: `INSERT INTO ${target} DEFAULT VALUES`, params: [] });
+      commands.push({ sql: `INSERT INTO ${target} ${dialect.defaultRow}`, params: [] });
       continue;
     }
     const params: DbCommand["params"] = [];

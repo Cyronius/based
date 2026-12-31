@@ -83,6 +83,8 @@ engine ids, and `createAdapterFor` resolves a connection to its adapter through 
 - **PostgreSQL** — `pg`, with `pg-cursor` so results stream. A small pool serves the explorer and the
   grid; each query tab has its own connection (`core/src/db/serverSession.ts`). Values stay in the
   server's text form, so no digit or time zone is lost. Agent queries run in a read-only transaction.
+- **MySQL and MariaDB** — `mysql2`, with the same tab sessions as PostgreSQL. A MySQL schema is a
+  database, so objects have no schema name and the database picker does the rest.
 - **Tunnels** — `core/src/db/tunnel.ts` (`ssh2`, and a small SOCKS5 client). `socket()` gives a driver a
   real socket whose `connect` goes through the tunnel, so TLS and the drivers need no special case.
 - **SQLite** — `bun:sqlite`, in child processes (`core/src/db/sqliteChild.ts`). `bun:sqlite` blocks

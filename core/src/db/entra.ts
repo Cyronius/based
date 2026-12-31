@@ -48,6 +48,7 @@ export function createCredential(cfg: ConnectionConfig, getSecret: SecretProvide
     case "snowflake-oauth":
     case "sqlite-file":
     case "postgres-password":
+    case "mysql-password":
       return null;
   }
 }

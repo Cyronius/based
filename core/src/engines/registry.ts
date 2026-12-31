@@ -15,6 +15,7 @@ import type { Tunnel } from "../db/tunnel";
 import type { EngineDescriptor, EngineProfile } from "./descriptor";
 import { MSSQL_ENGINE } from "./mssql";
 import { LANCEDB_ENGINE } from "./lancedb";
+import { MYSQL_ENGINE } from "./mysql";
 import { POSTGRES_ENGINE } from "./postgres";
 import { SNOWFLAKE_ENGINE } from "./snowflake";
 import { SQLITE_ENGINE } from "./sqlite";
@@ -25,6 +26,7 @@ export const ENGINES: Record<DbEngine, EngineDescriptor> = {
   snowflake: SNOWFLAKE_ENGINE,
   sqlite: SQLITE_ENGINE,
   postgres: POSTGRES_ENGINE,
+  mysql: MYSQL_ENGINE,
 };
 
 /** Every engine id, in registration order. */

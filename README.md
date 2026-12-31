@@ -6,7 +6,7 @@
 
 [Website](https://cyronius.github.io/based/) · [Download](https://github.com/Cyronius/based/releases/latest)
 
-SQL Server, PostgreSQL, SQLite, Snowflake, and LanceDB — vector, hybrid, and keyword search included — one workbench,
+SQL Server, PostgreSQL, MySQL, SQLite, Snowflake, and LanceDB — vector, hybrid, and keyword search included — one workbench,
 running entirely on your machine.
 
 [![Latest release](https://img.shields.io/github/v/release/Cyronius/based?style=flat-square)](https://github.com/Cyronius/based/releases/latest)
@@ -233,7 +233,7 @@ Everything below is real, shipped behavior — each item traces to a numbered re
 procedure. That file is the authoritative feature list; this section is the readable version of it.
 
 <details>
-<summary><b>Connecting — SQL Server, PostgreSQL, SQLite, Snowflake, and LanceDB</b></summary>
+<summary><b>Connecting — SQL Server, PostgreSQL, MySQL, SQLite, Snowflake, and LanceDB</b></summary>
 
 **SQL Server / Azure SQL**, over an in-process `tedious` driver (no sidecar process), with four
 authentication modes:
@@ -260,7 +260,9 @@ when the connection is.
 **PostgreSQL**, with a username and password. Encryption is on and checks the certificate by default;
 you can give a CA certificate file, accept any certificate, or turn encryption off for a local server.
 
-**SSH tunnel or SOCKS5 proxy**: SQL Server and PostgreSQL connections can go through either one. SSH
+**MySQL and MariaDB**, with the same sign-in and encryption choices as PostgreSQL.
+
+**SSH tunnel or SOCKS5 proxy**: SQL Server, PostgreSQL, and MySQL connections can go through either one. SSH
 signs in with a password, a private key file, or your SSH agent. based shows the server's key fingerprint
 the first time and warns you if the key changes.
 
@@ -607,8 +609,8 @@ weeks old, not years. Specifically:
 - **macOS (Apple Silicon) is experimental.** It builds, ships as an unsigned `.dmg` and a
   Homebrew cask, and works — but it is a preview, not a finished port. Intel Macs are out.
 - **Linux x86_64** has an RPM for Fedora 43+ and a pacman package for Arch Linux and Omarchy.
-- **SQL Server / Azure SQL, PostgreSQL, SQLite, Snowflake, and LanceDB.** The engine registry is built for more —
-  adding an engine is a descriptor plus an adapter — but these five are what's implemented.
+- **SQL Server / Azure SQL, PostgreSQL, MySQL / MariaDB, SQLite, Snowflake, and LanceDB.** The engine registry is built for more —
+  adding an engine is a descriptor plus an adapter — but these six are what's implemented.
 - **The installer is unsigned** — see the SmartScreen note above.
 - **No auto-update.** Watch releases, or check the version in the status bar against the latest.
 - Expect rough edges, and please [file them](https://github.com/Cyronius/based/issues).
@@ -625,7 +627,7 @@ Tailwind 4 · [Monaco](https://microsoft.github.io/monaco-editor/) ·
 [Mastra](https://mastra.ai) · [AG-UI](https://github.com/ag-ui-protocol/ag-ui) ·
 [lm-ag-ui](https://github.com/Cyronius/lm-ag-ui) · [tedious](https://tediousjs.github.io/tedious/) ·
 [snowflake-sdk](https://github.com/snowflakedb/snowflake-connector-nodejs) ·
-[node-postgres](https://node-postgres.com) · [SQLite](https://sqlite.org) · [LanceDB](https://lancedb.com) · [DuckDB](https://duckdb.org)
+[node-postgres](https://node-postgres.com) · [MySQL2](https://github.com/sidorares/node-mysql2) · [SQLite](https://sqlite.org) · [LanceDB](https://lancedb.com) · [DuckDB](https://duckdb.org)
 
 Architecture and the reasoning behind it: [docs/architecture.md](docs/architecture.md).
 

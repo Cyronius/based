@@ -6,9 +6,8 @@
 import { useMemo, useState } from "react";
 import { inspectCsv, openFileDialogApi, streamCsvImport, type CsvImportChunk } from "../api/client";
 import type { TableColumn } from "../api/types";
+import { NUMERIC_TYPES } from "../gridView";
 import { Dialog } from "./Dialog";
-
-const NUMERIC_TYPES = /^(int|bigint|smallint|tinyint|decimal|numeric|float|real|money|smallmoney)$/;
 
 /** Client-side mirror of the server's coercion — preview-only (the server re-coerces on run). */
 function previewCell(col: TableColumn | undefined, raw: string, nullEmpty: boolean): { text: string; error: boolean } {

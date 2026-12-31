@@ -11,7 +11,8 @@ export type SortState = { col: number; dir: SortDir } | null;
 export type ColumnFilters = Record<number, string>;
 
 /** SQL numeric type names — numeric compare + right alignment (shared with ResultGrid). */
-export const NUMERIC_TYPES = /^(int|bigint|smallint|tinyint|decimal|numeric|float|real|money|smallmoney)$/;
+export const NUMERIC_TYPES =
+  /^(int|integer|bigint|smallint|tinyint|mediumint|decimal|numeric|float|double|double precision|real|year|money|smallmoney)( unsigned)?$/;
 
 function displayText(v: WireValue): string {
   if (v === null) return "";

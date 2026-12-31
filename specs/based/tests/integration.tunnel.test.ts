@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { AgentProtocol, Server, utils, type Connection } from "ssh2";
 import { createAdapter, type ConnectionConfig } from "@based/core";
 import { createTunnel, socksAddress, type Tunnel } from "../../../core/src/db/tunnel";
@@ -92,10 +93,13 @@ const socksServer = () =>
         const target = reach(host, port);
         target.once("error", () => s.end(Buffer.from([5, 5, 0, 1, 0, 0, 0, 0, 0, 0])));
         target.once("connect", () => {
+          // Bun loses what arrives on a client socket before its first listener.
+          const early = target.pipe(new PassThrough());
           s.write(Buffer.from([5, 0, 0]));
           setTimeout(() => {
             s.write(Buffer.from([1, 127, 0, 0, 1, 1, 1]));
-            s.pipe(target).pipe(s);
+            s.pipe(target);
+            early.pipe(s);
           }, 20);
         });
       }
@@ -266,6 +270,17 @@ describe("BASED-TUNNEL: SOCKS5", () => {
     expect(await failure(roundTrip(tunnel(viaSocks({ socksPort: String(echo) }))))).toContain("failed.");
   });
 
+  test("a server that speaks first is heard, also when its words come with the proxy's answer", async () => {
+    const greeter = await listen(net.createServer((s) => void s.on("error", () => {}).write("welcome")));
+    for (const c of [viaSocks(), viaSsh()]) {
+      const s = tunnel(c).socket();
+      const heard = new Promise((resolve, reject) => s.once("data", (d) => resolve(String(d))).once("error", reject));
+      s.connect(greeter, "db.internal");
+      expect(await heard).toBe("welcome");
+      s.destroy();
+    }
+  });
+
   test("addresses are encoded by kind", () => {
     expect([...socksAddress("10.0.0.7")]).toEqual([1, 10, 0, 0, 7]);
     expect([...socksAddress("fe80::1")]).toEqual([4, 0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
@@ -305,6 +320,13 @@ describe.skipIf(!env.BASED_TEST_PG_HOST)("BASED-TUNNEL: Postgres, with TLS insid
     const c = cfg({ host: "db.internal", port: env.BASED_TEST_PG_PORT, username: env.BASED_TEST_PG_USER, tls: env.BASED_TEST_PG_TLS ?? "require", ...settings() });
     expect(await first({ ...c, database: env.BASED_TEST_PG_DB! }, env.BASED_TEST_PG_PASSWORD ?? "", "SELECT 42")).toBeGreaterThanOrEqual(2);
     expect(new Set(forwarded)).toEqual(new Set([`db.internal:${env.BASED_TEST_PG_PORT}`]));
+  });
+});
+
+describe.skipIf(!env.BASED_TEST_MYSQL_HOST)("BASED-TUNNEL: MySQL, with TLS inside the tunnel", () => {
+  test.each(modes)("%s", async (_name, settings) => {
+    const c = { ...cfg({ host: "db.internal", port: env.BASED_TEST_MYSQL_PORT, username: env.BASED_TEST_MYSQL_USER, tls: env.BASED_TEST_MYSQL_TLS ?? "require", ...settings() }), engine: "mysql", authType: "mysql-password" };
+    expect(await first({ ...c, database: env.BASED_TEST_MYSQL_DB! } as ConnectionConfig, env.BASED_TEST_MYSQL_PASSWORD ?? "", "SELECT 42")).toBeGreaterThanOrEqual(2);
   });
 });
 

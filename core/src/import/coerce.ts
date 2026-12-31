@@ -5,7 +5,7 @@
 // runCommands' NVarChar implicit conversion (the established pattern for dates/uniqueidentifier).
 import type { TableColumn, WireValue } from "../db/types";
 
-const NUMERIC_TYPES = /^(int|integer|bigint|smallint|mediumint|tinyint|int2|int8|decimal|numeric|number|float|double|double precision|real|money|smallmoney)$/;
+const NUMERIC_TYPES = /^(int|integer|bigint|smallint|mediumint|tinyint|int2|int8|decimal|numeric|number|float|double|double precision|real|year|money|smallmoney)( unsigned)?$/;
 
 export type CoerceResult = { value: WireValue } | { error: string };
 
@@ -25,8 +25,8 @@ export function coerceCsv(col: TableColumn, raw: string, opts: { nullEmpty: bool
   if (NUMERIC_TYPES.test(col.type)) {
     const n = Number(raw.trim());
     if (!Number.isFinite(n)) return { error: `Column "${col.name}" (${col.type}): "${raw}" is not a number` };
-    // A 64-bit integer goes as text, because a JS number would change its last digits.
-    return { value: Number.isInteger(n) && !Number.isSafeInteger(n) ? raw.trim() : n };
+    // A JS number would change the last digits of a long value, so that one goes as text.
+    return { value: raw.replace(/\D/g, "").length > 15 ? raw.trim() : n };
   }
 
   if (col.type === "bit") {
