@@ -1,0 +1,41 @@
+# Traces: BASED-PUSH-CI. The Rust shell build stays in build-macos.yml and release.yml.
+name: ci
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typecheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Refuse keys and env files
+        run: bun run check:secrets
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run build:ui
+
+  tests:
+    # Windows has a credential store without setup; the Fedora build needs a Secret Service for it.
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: bun run test

@@ -4563,6 +4563,29 @@ warning when the `TAP_PUSH_TOKEN` secret is absent, so a missing tap never block
 green, the release page shows all four packages with install notes, and `Casks/based.rb` in the tap
 points at the new version with the DMG's real SHA-256.
 
+### BASED-PUSH-CI: Checks on every pull request and push to main
+**Applies to:** based (repo)
+**Test category:** manual
+
+`.github/workflows/ci.yml` runs on each pull request and each push to `main`: the secret guard
+(BASED-SECRET-GUARD), the typecheck of all packages, the UI build, and the full test suite on
+Windows. It uses the same Bun version as `release.yml`. Tests that need a live database skip
+themselves.
+
+**Verification procedure:** open a pull request → the `typecheck` and `tests` jobs run and report on it.
+
+### BASED-SECRET-GUARD: Keys and env files are never committed
+**Applies to:** based (repo)
+**Test category:** unit
+
+`scripts/check-secrets.ts` fails when a tracked path is an env file (`.env`, `.env.*`) or a key file
+(`*.p8`, `*.pem`, `*.key`, `*_rsa_key*`). CI runs it on every tracked file. With `--staged` it checks
+only staged files, for the optional pre-commit hook in `.githooks/`. It checks names, not contents.
+
+**Acceptance criteria (`unit.secretGuard.test.ts`):**
+- `.env`, `core/.env.local`, `based_rsa_key.p8`, `certs/server.pem` → refused, in any letter case and with either path separator
+- `core/src/env.ts`, `docs/keys.md` → accepted
+
 ### BASED-SQL-ASSOC-WIN: .sql "Open with" registration
 **Applies to:** based (installer)
 **Test category:** manual

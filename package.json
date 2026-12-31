@@ -28,6 +28,7 @@
     "package:linux": "bun run scripts/package-linux.ts",
     "shell": "bun run --cwd shell-tauri dev",
     "test": "bun run --cwd specs test",
+    "check:secrets": "bun scripts/check-secrets.ts",
     "typecheck": "bun run --cwd sql typecheck && bun run --cwd core typecheck && bun run --cwd ui typecheck && bun run --cwd shell-tauri typecheck"
   },
   "overrides": {
