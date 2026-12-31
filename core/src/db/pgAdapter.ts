@@ -10,6 +10,8 @@ import { anyWord, decodeVector, fuse, opclassMetric, parsePreview, previewSql, t
 import { DEFAULT_ROW_CAP } from "./rowcap";
 import type { ScriptAction, ScriptInput } from "./scripter";
 import { runSearch, type SearchRecord } from "./searchPipeline";
+import { readPlainIndex } from "./createTable";
+import { designFromDetails } from "./tableDesign";
 import { executeOnce, ServerSession } from "./serverSession";
 import type {
   CommandResult,
@@ -18,6 +20,7 @@ import type {
   DatabaseAdapter,
   DbCommand,
   DbObject,
+  TableDesign,
   EngineCapabilities,
   ExecuteOptions,
   QueryChunk,
@@ -132,6 +135,7 @@ export class PgAdapter implements DatabaseAdapter {
     takeByKey: false,
     transactions: true,
     indexIntrospect: true,
+    tableDesign: true,
   };
   readonly dialect: SqlDialect = POSTGRES_DIALECT;
   readonly database: string;
@@ -635,6 +639,30 @@ export class PgAdapter implements DatabaseAdapter {
       name,
       columns: columns.map((c) => ({ name: c.name, type: c.full_type, nullable: c.nullable, identity: c.identity, generated: c.generated, expr: c.expr, collation: c.collation, serial: !!c.sequence && !c.identity })),
       ...extra,
+    };
+  }
+
+  // Traces: BASED-TABLE-DESIGN
+  async getTableDesign(schema: string, name: string): Promise<TableDesign> {
+    const [details, ddl, indexes] = await Promise.all([
+      this.getTableDetails(schema, name),
+      this.tableDdl(schema, name),
+      this.query<{ name: string; def: string }>(`SELECT c.relname AS name, pg_get_indexdef(i.indexrelid) AS def FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = ${RELATION}`, [schema, name]),
+    ]);
+    const design = designFromDetails(details, (_c, i) => ddl.columns[i]!.type);
+    return {
+      ...design,
+      columns: design.columns.map((c, i) => {
+        const { serial, collation, expr } = ddl.columns[i]!;
+        const owned = serial && !!expr?.startsWith("nextval(");
+        return { ...c, default: owned ? "" : c.default, keep: owned ? "serial" : undefined, textKeep: collation ? `COLLATE ${collation}` : undefined };
+      }),
+      indexes: design.indexes.map((x) => {
+        const def = indexes.find((d) => d.name === x.name)?.def ?? "";
+        const plain = x.constraint ? null : readPlainIndex(def, "postgres");
+        return { ...x, columns: plain ? x.columns : [], locked: plain ? null : x.constraint ? x.locked : def };
+      }),
+      notes: ddl.constraints.filter((k) => k.type === "c" || k.type === "x").map((k) => `${k.name}: ${k.def}`),
     };
   }
 

@@ -1043,6 +1043,50 @@ A table/view tab's "SQL" tab (mssql connections only) is a full query-tab experi
 
 ---
 
+## Table designer
+
+### BASED-TABLE-DESIGN: Create and change a table in a form
+**Applies to:** based (core, ui)
+**Test category:** integration
+
+On SQL Server, PostgreSQL, MySQL, MariaDB, and SQLite (`capabilities.tableDesign`), a form shows a table's
+columns, primary key, indexes, and foreign keys. From the changes in the form, based writes the SQL for this
+engine. The form never changes the database by itself: it shows the SQL, and the user opens it or runs it in a
+query tab.
+
+**Acceptance criteria:**
+- A table made from the form's SQL loads back into the form with the same content.
+- The same is true after each change: type, name, NULL, default, auto number, primary key, indexes, foreign
+  keys, new and removed columns, and the name of the table. The rows stay.
+- A table without changes gives no SQL.
+- A new column name is a rename. The column's data stays.
+- What the form does not show survives a change: CHECK rules, collations, character sets, comments,
+  `ON UPDATE`, constraint names, clustered and nonclustered keys, computed columns, triggers, and views.
+- An index with a filter, an expression, included columns, or a part of a column shows its definition. The user
+  can keep it or remove it.
+- SQLite cannot change a type, a rule, or a key in place. There, the script makes a new table from the original
+  text, copies the rows, and brings back the indexes, the triggers, and the last auto number.
+- The script runs in one transaction. MySQL and MariaDB commit each statement, and the script says so.
+- A change that cannot work gives a sentence with the reason, and no SQL.
+
+### BASED-TABLE-DESIGN-UI: The table designer tab
+**Applies to:** based (ui)
+**Test category:** manual
+
+"+" beside Tables and "New table…" open an empty form in a tab. ✎ on a table's tab and "Edit table…" in the
+explorer's menu open the form for that table. LanceDB keeps its own dialog. Changes in the form persist with the
+tab. Before based hands over the SQL, it reads the table again. If the table changed in the meantime, the form
+says so and gives no SQL.
+
+**Verification procedure:**
+1. On SQLite, press "+" beside Tables. Add columns, an index, and a foreign key → the SQL at the bottom follows
+2. Press "Run in query tab" → the script runs in its own tab, and the explorer shows the table
+3. Press ✎ on the table's tab, then rename a column and change its type → the SQL copies the rows to a new table
+4. Restart based → the form still has the changes, and the tab shows a dot
+5. Add a column to the table in a query tab, then press "Run in query tab" in the form → a message, no script
+6. Press "Discard changes" → the form shows the table as it is now
+7. On SQL Server or PostgreSQL, make a new table → the form offers the schemas
+
 ## ER diagram (mssql only)
 
 ### BASED-RELATIONS: Bulk relations introspection

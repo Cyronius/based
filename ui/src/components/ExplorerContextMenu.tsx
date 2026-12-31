@@ -25,6 +25,7 @@ export function ExplorerContextMenu({
   const openRoutineTab = useStore((s) => s.openRoutineTab);
   const scriptObjects = useStore((s) => s.scriptObjects);
   const openDiagramTab = useStore((s) => s.openDiagramTab);
+  const openDesignTab = useStore((s) => s.openDesignTab);
   const capabilities = useStore((s) => s.capabilities);
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ top: y, left: x });
@@ -99,6 +100,7 @@ export function ExplorerContextMenu({
             item("Open SQL", () => void openTableTab(single.schema, single.name, single.type as "table" | "view", "sql"))}
         </>
       )}
+      {single && type === "table" && capabilities?.tableDesign && item("Edit table…", () => openDesignTab(single.schema, single.name))}
       {single && !isTableLike && item("Open details", () => void openRoutineTab(single.schema, single.name, single.type as "procedure" | "function"))}
       {single && type === "table" && capabilities?.relations && item("View diagram", () => openDiagramTab(single.schema))}
 

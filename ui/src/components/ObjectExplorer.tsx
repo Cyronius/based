@@ -29,7 +29,7 @@ export function ObjectExplorer() {
   const activeConnectionId = useStore((s) => s.activeConnectionId);
   const connections = useStore((s) => s.connections);
   const engines = useStore((s) => s.engines);
-  const setNewTableOpen = useStore((s) => s.setNewTableOpen);
+  const newTable = useStore((s) => s.newTable);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
   // Traces: BASED-UI-SCRIPT-AS — selection is type-homogeneous: plain click selects one, ctrl
@@ -202,7 +202,7 @@ export function ObjectExplorer() {
         const isCollapsed = collapsed[g.type] ?? false;
         // Traces: BASED-LANCE-CREATE-TABLE-UI — the "+" beside Tables opens the New Table dialog.
         // It sits next to (not inside) the collapse toggle: buttons don't nest.
-        const canAdd = g.type === "table" && !!capabilities?.createTable && status === "connected";
+        const canAdd = g.type === "table" && (!!capabilities?.createTable || !!capabilities?.tableDesign) && status === "connected";
         return (
           <section key={g.type}>
             <div className="flex items-center pr-1 hover:bg-ink-900 group">
@@ -226,7 +226,7 @@ export function ObjectExplorer() {
                   title="New table"
                   aria-label="New table"
                   className="shrink-0 text-faint opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-brass"
-                  onClick={() => setNewTableOpen(true)}
+                  onClick={newTable}
                 >
                   +
                 </IconButton>

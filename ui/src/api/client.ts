@@ -24,6 +24,7 @@ import type {
   ScriptAction,
   SearchRows,
   TableColumn,
+  TableDesign,
   TableDetails,
   TableIndex,
   TableChangeSet,
@@ -403,6 +404,16 @@ export function postScript(
   action: ScriptAction,
 ): Promise<{ sql: string; errors: Array<{ schema: string; name: string; message: string }> }> {
   return api("/api/session/script", { method: "POST", body: JSON.stringify({ objects, action }) });
+}
+
+// Traces: BASED-TABLE-DESIGN
+export function fetchTableDesign(schema: string, table: string): Promise<TableDesign> {
+  return api(`/api/session/table-design?schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(table)}`);
+}
+
+/** The script for the change; nothing runs. `problem` says why there is none. */
+export function fetchDesignSql(before: TableDesign | null, after: TableDesign): Promise<{ sql: string; problem: string | null }> {
+  return api("/api/session/table-design", { method: "POST", body: JSON.stringify({ before, after }) });
 }
 
 /** Bulk tables + FK edges for the ER diagram (BASED-RELATIONS). Empty schema = whole database. */

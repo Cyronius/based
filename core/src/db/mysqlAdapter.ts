@@ -7,6 +7,7 @@ import type { SecretProvider } from "./entra";
 import { MysqlConnection, mysqlMessage, mysqlValue, RAW_CAST, type MysqlField } from "./mysqlConnection";
 import { DEFAULT_ROW_CAP } from "./rowcap";
 import type { ScriptAction, ScriptInput } from "./scripter";
+import { mysqlDesign } from "./tableDesign";
 import { executeOnce, ServerSession } from "./serverSession";
 import type { Tunnel } from "./tunnel";
 import type {
@@ -16,6 +17,7 @@ import type {
   DatabaseAdapter,
   DbCommand,
   DbObject,
+  TableDesign,
   EngineCapabilities,
   ExecuteOptions,
   QueryChunk,
@@ -104,6 +106,7 @@ export class MysqlAdapter implements DatabaseAdapter {
     takeByKey: false,
     transactions: true,
     indexIntrospect: true,
+    tableDesign: true,
   };
   readonly dialect: SqlDialect = MYSQL_DIALECT;
   readonly database: string;
@@ -405,6 +408,12 @@ export class MysqlAdapter implements DatabaseAdapter {
     const text = Object.entries(row ?? {}).find(([key]) => /^(Create |SQL Original)/i.test(key))?.[1];
     if (!text) throw new Error(`This account has no permission to read the text of ${name}.`);
     return text;
+  }
+
+  // Traces: BASED-TABLE-DESIGN
+  async getTableDesign(_schema: string, name: string): Promise<TableDesign> {
+    const [text, details] = await Promise.all([this.showCreate("TABLE", name), this.getTableDetails("", name)]);
+    return mysqlDesign(name, text, details.foreignKeys);
   }
 
   private routineTypes(name: string): Promise<RoutineType[]> {
