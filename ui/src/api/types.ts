@@ -44,7 +44,7 @@ export interface FieldSpec {
   help?: string;
   default?: string | boolean;
   options?: Array<{ value: string; label: string }>;
-  fileKind?: "sqlite" | "cert" | "key";
+  fileKind?: "sqlite" | "cert" | "key" | "faiss" | "metadata";
   section?: "tunnel" | "search";
   visibleWhen?: { field: string; equals: string[] };
 }
@@ -214,6 +214,7 @@ export interface WindowState {
 export interface EngineCapabilities {
   sql: boolean;
   search: boolean;
+  searchModes?: SearchMode[];
   textSearchNeedsIndex?: boolean;
   write: boolean;
   /** Table creation (BASED-LANCE-CREATE-TABLE) — narrower than `write`: local LanceDB creates

@@ -1008,7 +1008,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
     }
     // Traces: BASED-DIALOG-OPEN-FILE
     if (path === "/api/dialog/open-file" && method === "POST") {
-      const body = (await req.json()) as { kind?: "sql" | "csv" | "xlsx" | "sqlite" | "cert" | "key" };
+      const body = (await req.json()) as { kind?: Parameters<typeof filterFor>[0] };
       const path_ = await dialogs.openFile(filterFor(body.kind ?? "csv"));
       return json({ path: path_ });
     }

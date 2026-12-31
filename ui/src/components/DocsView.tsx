@@ -92,7 +92,7 @@ const VIM_COMMANDS: Array<[ReactNode, ReactNode]> = [
 ];
 
 const SEARCH_MODES_HELP: Array<[ReactNode, ReactNode]> = [
-  ["Keyword", "Full-text search. Rows that use your words rank first. LanceDB needs a full-text index. PostgreSQL works without one, but is slower then."],
+  ["Keyword", "Full-text search. Rows that use your words rank first. LanceDB needs a full-text index. PostgreSQL works without one, but is slower then. FAISS has no keyword search."],
   ["Vector", "Finds rows whose embedding is closest in meaning to your text. Needs an embedding profile (Settings → Search) to turn the text into a vector."],
   ["Hybrid", "Runs Keyword and Vector and merges the two rankings. Needs a vector column, and what Keyword needs."],
 ];
@@ -159,7 +159,7 @@ export function DocsView() {
         </section>
 
         <section id="help-search" className="mt-11 scroll-mt-6">
-          <h1 className="font-display font-semibold text-xl text-paper mb-3">Searching a LanceDB table</h1>
+          <h1 className="font-display font-semibold text-xl text-paper mb-3">Searching a table</h1>
           <p className="text-paper-dim mb-1">
             In a table's Data tab, press <Kbd>{accel("F")}</Kbd> or click Search rows…, pick a mode, and type.
           </p>

@@ -11,6 +11,7 @@ import type {
   EmbeddingProfile,
   EmbeddingProfileInput,
   EngineProfile,
+  FieldSpec,
   LabelClustersRequest,
   LabelClustersResponse,
   SearchRequest,
@@ -159,7 +160,7 @@ export async function streamQuery(
 
 // --- CSV import (BASED-IMPORT-CSV-UI) ---
 
-export function openFileDialogApi(kind: "csv" | "sql" | "xlsx" | "sqlite" | "cert" | "key"): Promise<{ path: string | null }> {
+export function openFileDialogApi(kind: "csv" | "sql" | "xlsx" | NonNullable<FieldSpec["fileKind"]>): Promise<{ path: string | null }> {
   return api<{ path: string | null }>("/api/dialog/open-file", { method: "POST", body: JSON.stringify({ kind }) });
 }
 

@@ -6,7 +6,7 @@
 
 [Website](https://cyronius.github.io/based/) · [Download](https://github.com/Cyronius/based/releases/latest)
 
-SQL Server, PostgreSQL, MySQL, SQLite, Snowflake, and LanceDB — vector, hybrid, and keyword search included — one workbench,
+SQL Server, PostgreSQL, MySQL, SQLite, Snowflake, LanceDB, and FAISS — vector, hybrid, and keyword search included — one workbench,
 running entirely on your machine.
 
 [![Latest release](https://img.shields.io/github/v/release/Cyronius/based?style=flat-square)](https://github.com/Cyronius/based/releases/latest)
@@ -121,7 +121,7 @@ listens on loopback behind a per-launch token; there is no telemetry. See
 
 ### See your embeddings
 
-A LanceDB or pgvector table with a vector column gets an **Atlas**: full-precision vectors streamed in a
+A LanceDB, pgvector, or FAISS table with a vector column gets an **Atlas**: full-precision vectors streamed in a
 zero-copy binary format, reduced through PCA and UMAP in a web worker, and rendered with deck.gl in
 2D or 3D. The layout streams as it converges, so you watch the galaxy condense out of noise. Lasso a
 region into a grid, find nearest neighbours by cosine similarity, let the model name the clusters.
@@ -233,7 +233,7 @@ Everything below is real, shipped behavior — each item traces to a numbered re
 procedure. That file is the authoritative feature list; this section is the readable version of it.
 
 <details>
-<summary><b>Connecting — SQL Server, PostgreSQL, MySQL, SQLite, Snowflake, and LanceDB</b></summary>
+<summary><b>Connecting — SQL Server, PostgreSQL, MySQL, SQLite, Snowflake, LanceDB, and FAISS</b></summary>
 
 **SQL Server / Azure SQL**, over an in-process `tedious` driver (no sidecar process), with four
 authentication modes:
@@ -256,6 +256,10 @@ when the connection is.
   a schema (`folder.table`), and cross-folder joins work through the local SQL engine.
 - **Cloud** (`db://slug`) — API key stored the same way as a SQL Server secret, never in the
   connection record.
+
+**FAISS**: choose an index file. A FAISS index holds only vectors and IDs, so you can add a metadata file
+(Parquet, CSV, TSV, JSON, JSONL, or SQLite) with the text and other columns. The connection is read-only.
+based does not open pickle files, such as LangChain's `index.pkl`, because they can run code.
 
 **PostgreSQL**, with a username and password. Encryption is on and checks the certificate by default;
 you can give a CA certificate file, accept any certificate, or turn encryption off for a local server.
@@ -357,7 +361,7 @@ default):
   unsaved edits to a re-sort was judged unacceptable.
 - **SQL** — a real query tab, prepopulated with `SELECT * FROM [schema].[table]`, that autoruns once
   and caches its result across sub-view switches.
-- **Embeddings** — only on LanceDB and pgvector tables with a vector column; see the Atlas section below.
+- **Embeddings** — only on LanceDB, pgvector, and FAISS tables with a vector column; see the Atlas section below.
 
 A **Script ▾** dropdown gives SSMS-style templates — create / drop / drop-create / alter (modules
 only) / SELECT / INSERT — opened into a new tab, never executed automatically. The object explorer
@@ -408,7 +412,7 @@ what the connection can actually do:
 | `count_rows` | Cheap row counts, used before paging or before proposing a delete |
 | `get_indexes` | Index and key metadata for a table |
 | `run_query` | Read-only SQL (T-SQL, Snowflake SQL, or DuckDB, depending on engine) — mutations are rejected outright |
-| `vector_search` / `text_search` / `hybrid_search` | LanceDB and pgvector search, with the full tuning surface |
+| `vector_search` / `text_search` / `hybrid_search` | LanceDB and pgvector search, with the full tuning surface; FAISS has `vector_search` |
 | `script_object` | Generates CREATE/DROP/ALTER/SELECT/INSERT DDL as text — never executes it |
 | `sample_rows` / `export_data` | Quick previews; write a CSV/XLSX to Downloads |
 | `get_connection_info` | The whole capability picture in one call, so limits are known, not discovered |
@@ -441,7 +445,7 @@ the agent builds from real query results rather than guessing at row counts.
 </details>
 
 <details>
-<summary><b>LanceDB and pgvector search & reranking</b></summary>
+<summary><b>LanceDB, pgvector, and FAISS search & reranking</b></summary>
 
 Vector, full-text, and hybrid search run through one unified pipeline, in three modes, over two
 surfaces.
@@ -457,6 +461,9 @@ the table has such an index.
 
 **On PostgreSQL**, vector search uses your HNSW or IVFFlat index, also one on a cast to `halfvec`.
 Keyword search uses PostgreSQL full-text search and needs no index. Hybrid merges the two.
+
+**On FAISS**, there is vector search only. It is exact when the file holds the vectors (Flat, HNSW, IVF Flat).
+A compressed index (PQ, SQ) needs a DuckDB extension, which downloads on the first search.
 
 **On `vector_search` / `hybrid_search` and the local `POST /api/session/search` route**: the
 rest of the Lance tuning surface, which most tools don't expose anywhere — distance metric
@@ -496,7 +503,7 @@ answers from what comes back — no separate RAG pipeline to build.
 <details open>
 <summary><b>The Embeddings Atlas</b></summary>
 
-Any LanceDB or pgvector table with a vector column gets a fourth sub-view: a full visualization of its embedding
+Any LanceDB, pgvector, or FAISS table with a vector column gets a fourth sub-view: a full visualization of its embedding
 space.
 
 Vectors are streamed from the server in a **zero-copy binary wire format** —
@@ -614,8 +621,8 @@ weeks old, not years. Specifically:
 - **macOS (Apple Silicon) is experimental.** It builds, ships as an unsigned `.dmg` and a
   Homebrew cask, and works — but it is a preview, not a finished port. Intel Macs are out.
 - **Linux x86_64** has an RPM for Fedora 43+ and a pacman package for Arch Linux and Omarchy.
-- **SQL Server / Azure SQL, PostgreSQL, MySQL / MariaDB, SQLite, Snowflake, and LanceDB.** The engine registry is built for more —
-  adding an engine is a descriptor plus an adapter — but these six are what's implemented.
+- **SQL Server / Azure SQL, PostgreSQL, MySQL / MariaDB, SQLite, Snowflake, LanceDB, and FAISS.** The engine registry is built for more —
+  adding an engine is a descriptor plus an adapter — but these are what's implemented.
 - **The installer is unsigned** — see the SmartScreen note above.
 - **No auto-update.** Watch releases, or check the version in the status bar against the latest.
 - Expect rough edges, and please [file them](https://github.com/Cyronius/based/issues).

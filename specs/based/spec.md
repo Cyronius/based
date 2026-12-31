@@ -2880,7 +2880,7 @@ switching between two existing connections does not drag it along.
 
 Content, at minimum: the keyboard-shortcut table from BASED-UI-SHORTCUTS, a vim-mode section
 (how to enable the keymap, `:w` / `:q` / `:wq`, and the note that app shortcuts keep working in
-every vim mode — see BASED-EDITOR-VIM), "Searching a LanceDB table" (the three modes, each Tuning
+every vim mode — see BASED-EDITOR-VIM), "Searching a table" (the three modes, each Tuning
 control, and what the score columns mean), and "Embeddings map" (what the map, colors, names and
 toolbar controls do). `openDocsTab(section)` opens or focuses the tab and scrolls it to that section;
 the ? buttons in the search row and the Embeddings toolbar use it.
@@ -2895,7 +2895,7 @@ the ? buttons in the search row and the Embeddings toolbar use it.
    still open and stays active
 4. The shortcut list matches the BASED-UI-SHORTCUTS table; the vim section matches
    BASED-EDITOR-VIM; no uppercase labels; the page recolors with the app on a theme switch
-5. In a LanceDB Data tab's search row, click ? → the help tab opens at "Searching a LanceDB table";
+5. In a LanceDB Data tab's search row, click ? → the help tab opens at "Searching a table";
    on the Embeddings toolbar, ? opens it at "Embeddings map"
 
 ---
@@ -3824,6 +3824,60 @@ profiles (`BASED-LANCE-CONN-DEFAULT-PROFILES`).
 **Acceptance criteria:**
 - `vector_search`, `text_search`, `hybrid_search`, and `list_search_profiles` exist only with the extension
 - A failed search returns the server's reason
+
+## FAISS
+
+### BASED-FAISS-ENGINE: FAISS index files as read-only connections
+**Applies to:** based (core, ui)
+**Test category:** unit + integration
+
+A connection of engine `faiss` opens one index file and, optionally, one metadata file. It shows one table with
+the name of the file. No part of the app changes either file. The connection test reads both files, and its
+message gives the kind of the index, the number of vectors, and their size.
+
+**Acceptance criteria:**
+- The table has `faiss_id`, the metadata columns, and a `vector` column with its size and metric
+- `capabilities.write` is false, and a `DELETE` on the table fails
+- The connection test names a missing file, a file that is not an index, and an ID column that does not exist
+- A pickle file is refused as index and as metadata, and is not read
+
+### BASED-FAISS-FILE: The index file format
+**Applies to:** based (core)
+**Test category:** unit
+
+based reads Flat, HNSW Flat, and IVF Flat indexes, with or without an ID map, without the FAISS library. From
+a compressed index (PQ, SQ) it reads the kind, size, metric, and IDs, and the
+vector cells are empty. A file that is cut or not an index gives
+an error and no partial data.
+
+**Acceptance criteria:**
+- For each such index, the five nearest IDs and distances are those that the FAISS library gives
+- The first and the last vector are exactly the vectors that were added, also when the file has another order
+
+### BASED-FAISS-ROWS: Metadata for the vectors
+**Applies to:** based (core)
+**Test category:** integration
+
+The metadata file is Parquet, CSV, TSV, JSON, JSONL, or SQLite. Its ID column joins to the FAISS ID. Without
+an ID column, row n of the file belongs to ID n, from 0. SQL, filters, sort, and exports work on the rows.
+
+**Acceptance criteria:**
+- The table has exactly one row for each vector, also when the file has an ID two times or lacks one
+- A SQLite file with more than one table needs a table name, and the error lists the tables
+
+### BASED-FAISS-SEARCH: Vector search in an index file
+**Applies to:** based (core, ui)
+**Test category:** integration
+
+FAISS has vector search through the pipeline of `BASED-LANCE-SEARCH-UNIFIED`, and no keyword or hybrid
+search. The metric is the index's own unless the request names one. With the inner product, the score column
+is `_score`, where more is better. The search is exact where the file holds the vectors. A compressed index
+uses the `faiss` extension of DuckDB and only its own metric. `where` is one DuckDB condition over the rows.
+
+**Acceptance criteria:**
+- A filter limits the rows before they are ranked, so five matches give five results
+- A filter with a second statement is refused, and that statement does not run
+- The search bar and the agent offer vector search only
 
 ## MySQL and MariaDB
 

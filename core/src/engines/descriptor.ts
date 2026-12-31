@@ -52,7 +52,7 @@ export interface FieldSpec {
   default?: string | boolean;
   options?: Array<{ value: string; label: string }>;
   /** Which file types the Browse button of a "file" field offers. */
-  fileKind?: "sqlite" | "cert" | "key";
+  fileKind?: "sqlite" | "cert" | "key" | "faiss" | "metadata";
   /** Fields that few connections need. They come after the sign-in, each section below a line. */
   section?: "tunnel" | "search";
   /** Show this field only when another visible field holds one of these values (e.g. region only on

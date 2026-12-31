@@ -695,7 +695,11 @@ export function TableDataGrid({
   // Traces: BASED-LANCE-SEARCH-UI — offer only the modes this table can run. Unknown (indexes not
   // loaded, no page yet) leaves a mode on; the server error still explains a miss.
   const needsTextIndex = capabilities?.textSearchNeedsIndex === true;
-  const hasFts = needsTextIndex
+  const engineModes = capabilities?.searchModes;
+  const modes = engineModes ? SEARCH_MODES.filter((m) => engineModes.includes(m.id)) : SEARCH_MODES;
+  const hasFts = engineModes?.includes("text") === false
+    ? false
+    : needsTextIndex
     ? tab.indexes == null ? null : tab.indexes.some((i) => /INVERTED|FTS/i.test(i.typeDesc))
     : page ? page.columns.some((c) => !c.isVector && /text|char|tsvector/i.test(c.type)) : null;
   const vectorIndexes = tab.indexes?.filter((i) => i.distanceType).map((i) => i.typeDesc) ?? [];
@@ -841,7 +845,7 @@ export function TableDataGrid({
                 className="shrink-0 flex items-center gap-1 px-2 h-[26px] rounded border border-brass-soft/60 bg-brass/10 text-brass hover:bg-brass/20"
                 title={`Search mode: ${currentMode.label}`}
                 label={`Search mode: ${currentMode.short}`}
-                items={SEARCH_MODES.map((m) => {
+                items={modes.map((m) => {
                   const blocked = modeBlock(m.id);
                   return {
                     label: m.short,

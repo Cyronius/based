@@ -11,7 +11,8 @@
     "./snowflake": "./src/db/snowflakeAdapter.ts",
     "./sqlite": "./src/db/sqliteAdapter.ts",
     "./postgres": "./src/db/pgAdapter.ts",
-    "./mysql": "./src/db/mysqlAdapter.ts"
+    "./mysql": "./src/db/mysqlAdapter.ts",
+    "./faiss": "./src/db/faissAdapter.ts"
   },
   "scripts": {
     "dev": "bun run --watch src/dev.ts",

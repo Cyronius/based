@@ -664,7 +664,7 @@ export const useStore = create<AppState>((set, get) => {
         ? tableTab.schema
           ? `SELECT * FROM ${q(tableTab.schema)}.main.${q(tableTab.table)}`
           : `SELECT * FROM ${q(tableTab.table)}`
-        : `SELECT * FROM ${q(tableTab.schema)}.${q(tableTab.table)}`;
+        : `SELECT * FROM ${tableTab.schema ? `${q(tableTab.schema)}.` : ""}${q(tableTab.table)}`;
     const linked: QueryTabState = {
       ...freshQueryTab(`SQL: ${tableTab.title}`),
       content,

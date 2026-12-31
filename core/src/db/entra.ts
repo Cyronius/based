@@ -49,6 +49,7 @@ export function createCredential(cfg: ConnectionConfig, getSecret: SecretProvide
     case "sqlite-file":
     case "postgres-password":
     case "mysql-password":
+    case "faiss-file":
       return null;
   }
 }

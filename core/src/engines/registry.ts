@@ -16,6 +16,7 @@ import type { EngineDescriptor, EngineProfile } from "./descriptor";
 import { MSSQL_ENGINE } from "./mssql";
 import { LANCEDB_ENGINE } from "./lancedb";
 import { MYSQL_ENGINE } from "./mysql";
+import { FAISS_ENGINE } from "./faiss";
 import { POSTGRES_ENGINE } from "./postgres";
 import { SNOWFLAKE_ENGINE } from "./snowflake";
 import { SQLITE_ENGINE } from "./sqlite";
@@ -27,6 +28,7 @@ export const ENGINES: Record<DbEngine, EngineDescriptor> = {
   sqlite: SQLITE_ENGINE,
   postgres: POSTGRES_ENGINE,
   mysql: MYSQL_ENGINE,
+  faiss: FAISS_ENGINE,
 };
 
 /** Every engine id, in registration order. */

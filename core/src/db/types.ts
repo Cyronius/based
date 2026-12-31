@@ -20,11 +20,12 @@ export type AuthType =
   | "snowflake-oauth"
   | "sqlite-file"
   | "postgres-password"
-  | "mysql-password";
+  | "mysql-password"
+  | "faiss-file";
 
 /** Which database engine a connection targets. Absent on legacy configs → treated as "mssql"
  *  (see engineOf in adapterFactory). Never read cfg.engine directly; always go through engineOf. */
-export type DbEngine = "mssql" | "lancedb" | "snowflake" | "sqlite" | "postgres" | "mysql";
+export type DbEngine = "mssql" | "lancedb" | "snowflake" | "sqlite" | "postgres" | "mysql" | "faiss";
 
 // Traces: BASED-AGENT-SURFACE-VARIANT — the engine alone doesn't determine what a connection can
 // do: the three LanceDB shapes differ on SQL, on folder qualification, and on what a table name
@@ -38,7 +39,8 @@ export type ConnectionVariant =
   | "snowflake"
   | "sqlite"
   | "postgres"
-  | "mysql";
+  | "mysql"
+  | "faiss";
 
 export interface ConnectionConfig {
   id: string;
@@ -491,6 +493,8 @@ export interface EngineCapabilities {
   sql: boolean;
   /** Vector / keyword / hybrid search via search(). */
   search: boolean;
+  /** The searches this engine can run. Default: all three. */
+  searchModes?: SearchMode[];
   /** Keyword search cannot run without a full-text index. */
   textSearchNeedsIndex?: boolean;
   /** Row writes via runCommands() / the editable grid. */

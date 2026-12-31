@@ -2,7 +2,7 @@
 //         BASED-SEARCH-PARAM-NAMES, BASED-PGVECTOR-AGENT
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
-import type { SearchParams, SearchRows } from "../../db/types";
+import type { SearchMode, SearchParams, SearchRows } from "../../db/types";
 import { resolveEmbeddingProfile, resolveRerankerProfile } from "../../db/searchProfileResolve";
 import { auditRead, SEARCH_PIPELINE_ORDER, TOOL_PREVIEW_ROWS, type ToolDeps } from "./shared";
 import { boundRows } from "../toolPayload";
@@ -10,6 +10,8 @@ import { boundRows } from "../toolPayload";
 /** The parts of the search tools that differ between engines. */
 export interface SearchProse {
   product: string;
+  /** The searches that the engine has. Default: all three. */
+  modes?: SearchMode[];
   /** The parameter that places a table, when the engine has one. */
   namespace: { key: "folder" | "schema"; description: string } | null;
   where: string;
@@ -187,7 +189,7 @@ export function searchTools(deps: ToolDeps, prose: SearchProse) {
         auditRead(deps, `vector_search(${args.table}, k=${args.k ?? 10})`, "error", Math.round(performance.now() - t0), msg);
         return {
           error: msg,
-          hint: "If the connection has no embedding profile, call list_search_profiles and pass an embeddingProfileId, supply a raw `vector`, or use text_search. If the table has several vector columns, name one with `vectorColumn`.",
+          hint: `If the connection has no embedding profile, call list_search_profiles and pass an embeddingProfileId, supply a raw \`vector\`${prose.modes ? "" : ", or use text_search"}. If the table has several vector columns, name one with \`vectorColumn\`.`,
         };
       }
     },
@@ -273,10 +275,11 @@ export function searchTools(deps: ToolDeps, prose: SearchProse) {
     },
   });
 
+  const has = (mode: SearchMode) => !prose.modes || prose.modes.includes(mode);
   return {
     vector_search: vectorSearch,
-    text_search: textSearch,
-    hybrid_search: hybridSearch,
+    ...(has("text") ? { text_search: textSearch } : {}),
+    ...(has("hybrid") ? { hybrid_search: hybridSearch } : {}),
     list_search_profiles: listSearchProfiles,
   };
 }
