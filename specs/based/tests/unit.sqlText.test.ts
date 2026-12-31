@@ -19,6 +19,49 @@ const CASES: Array<[string, boolean]> = [
   ["SELECT 1; DROP TABLE t", false],
   ["", false],
   ["-- only a comment", false],
+  // Comment and quote marks inside other literals must not hide the next statement.
+  ["SELECT '--' ; DELETE FROM t", false],
+  ["SELECT '/*' ; DELETE FROM t ; SELECT '*/'", false],
+  ["SELECT [a'b] FROM t; DELETE FROM t; SELECT 'x'", false],
+  ["SELECT \"a'b\" FROM t; DELETE FROM t; SELECT 'x'", false],
+  ["SELECT 1 /* ' */; DELETE FROM t; SELECT 'x'", false],
+  ["SELECT 1 -- it's\n; DELETE FROM t; SELECT 'x'", false],
+  // Snowflake: backslash escapes, $$ strings, and // comments.
+  ["SELECT 'a\\''; DELETE FROM t; SELECT ''", false],
+  ["SELECT $$it's$$; DELETE FROM t; SELECT 'x'", false],
+  ["SELECT 1 // it's\n; DELETE FROM t; SELECT 'x'", false],
+  // DuckDB: E'' strings, their continuation on a new line, and $tag$ strings.
+  ["SELECT E'\\'', 'a\\'; DELETE FROM t --'", false],
+  ["SELECT E'a'\n'b\\'' // 1; DELETE FROM t --'", false],
+  ["SELECT $q$ ' $q$; DELETE FROM t; SELECT 'x'", false],
+  // SQL Server: GO splits a batch even inside a string or comment.
+  ["SELECT '\nGO\nDELETE FROM t\nGO\n'", false],
+  ["SELECT 1 /*\nGO\nDELETE FROM t\nGO\n*/", false],
+  ["SELECT 1\nGO\nsp_rename 'a', 'b'", false],
+  ["SELECT 1\nGO\n[sp_rename] 'a', 'b'", false],
+  ["SELECT 1DELETE FROM t", false],
+  ["SELECT 0xINSERT t VALUES (1)", false],
+  ["SELECT 1 AS a KILL 53", false],
+  ["SELECT 1 AS a ROLLBACK", false],
+  // Text that engines read differently, or that never closes, is refused.
+  ["SELECT 'open", false],
+  ["SELECT 1 /* open", false],
+  ["SELECT 1 /* a /* b */ ' */; DELETE FROM t --'", false],
+  ["SELECT 1 -- a\rDELETE FROM t", false],
+  // Every statement must be a read.
+  ["SELECT 1; COPY t TO 'x.csv'", false],
+  ["SELECT 1; CALL p()", false],
+  // Ordinary reads stay allowed.
+  ["SELECT 1; SELECT 2;", true],
+  [";WITH c AS (SELECT 1 AS x) SELECT x FROM c", true],
+  ["SELECT 1\r\nGO\r\nSELECT 2\r\nGO\r\n-- end", true],
+  ["SELECT 'it''s -- fine /* here' AS [a b], \"c d\" FROM t -- don't", true],
+  ["SELECT 1.5, 1e5, 1E+3, 0xFF, .5 FROM t1 WHERE d > '2024-01-01'", true],
+  ["SELECT v:a.b[0]::string, $1 FROM t", true],
+  ["SELECT $$raw 'text'$$ AS s", true],
+  ["SELECT list[1:2], ['a', 'b'] FROM t", true],
+  ["SELECT 'https://x.y/z' AS url, N'é — ok' AS n, naïve FROM t", true],
+  ["SELECT @deleteCount, last_update FROM #updates", true],
 ];
 
 describe("BASED-UI-READONLY-MIRROR: ui isReadOnly mirrors core classify", () => {

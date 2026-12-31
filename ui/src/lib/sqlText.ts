@@ -1,13 +1,12 @@
 // Traces: BASED-UI-READONLY-MIRROR, BASED-TAB-AUTONAME-DERIVE, BASED-RUN-SCOPE
-// SQL text helpers for the webview. The strippers and isReadOnly mirror core/src/db/classify.ts
+// SQL text helpers for the webview. The stripper and isReadOnly mirror core/src/db/classify.ts
 // (the webview never imports Bun-flavored core modules — see ui/src/api/types.ts).
 
-export function stripSqlComments(sql: string): string {
-  return sql.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/--[^\n\r]*/g, " ");
-}
-
-export function stripStringLiterals(sql: string): string {
-  return sql.replace(/'(?:[^']|'')*'/g, "''").replace(/"(?:[^"]|"")*"/g, '""');
+// One pass, so a `--` inside a string or a quote inside a comment cannot hide the SQL after it.
+export function stripCommentsAndStrings(sql: string): string {
+  return sql.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|\[(?:[^\]]|\]\])*\]|\/\*[\s\S]*?\*\/|--[^\n\r]*/g, (m) =>
+    m[0] === "'" ? "''" : m[0] === '"' ? '""' : m[0] === "[" ? m : " ",
+  );
 }
 
 export type Tok = { ident: boolean; v: string };
@@ -24,26 +23,92 @@ export function tokenize(sql: string): Tok[] {
   return toks;
 }
 
-const MUTATING = [
+// `INTO` catches `SELECT … INTO`; COMMIT and ROLLBACK could end the user's own transaction.
+const MUTATING = new Set([
   "INSERT", "UPDATE", "DELETE", "MERGE", "UPSERT", "INTO",
-  "DROP", "CREATE", "ALTER", "TRUNCATE", "RENAME",
+  "DROP", "CREATE", "ALTER", "TRUNCATE", "RENAME", "TRIGGER",
   "EXEC", "EXECUTE",
   "GRANT", "REVOKE", "DENY",
   "BACKUP", "RESTORE", "BULK", "WRITETEXT", "UPDATETEXT",
-];
-const MUTATING_RE = new RegExp(`\\b(${MUTATING.join("|")})\\b`, "i");
+  "COMMIT", "ROLLBACK", "KILL", "SHUTDOWN", "DBCC", "RECONFIGURE",
+]);
 
-function firstKeyword(sql: string): string {
-  const cleaned = stripStringLiterals(stripSqlComments(sql)).replace(/^[\s(;]+/, "");
-  const m = cleaned.match(/^([A-Za-z_][A-Za-z0-9_]*)/);
-  return m ? m[1]!.toUpperCase() : "";
+const LINE_END = String.raw`\r\n\u0085\u2028\u2029`;
+const DOUBLE_QUOTED = String.raw`"[^"]*(?:""[^"]*)*"`;
+const PLAIN_STRING = String.raw`'[^']*(?:''[^']*)*'`;
+const ESCAPED_STRING = String.raw`'(?:[^'\\]|\\[\s\S]|'')*'`;
+const DOLLAR_TAG = String.raw`\$(?:[A-Za-z_\u0080-\u{10ffff}][\w\u0080-\u{10ffff}]*)?\$`;
+
+// Fails closed on unclosed or nested literals, and on a word glued to a number (T-SQL runs `1DELETE`).
+function reading(o: { line: string; literals: string[]; unclosed: string; nameChars: string }): RegExp {
+  const name = String.raw`\p{L}\p{M}\p{N}_$` + o.nameChars;
+  return new RegExp(
+    [
+      String.raw`(?<skip>[ \t\n]+|\r\n|(?:${o.line})[^${LINE_END}]*|\/\*(?:(?!\/\*|\*\/)[\s\S])*\*\/)`,
+      `(?<literal>${o.literals.join("|")})`,
+      String.raw`(?<refuse>${o.unclosed}|["']|\/\*)`,
+      String.raw`(?<word>[\p{L}_${o.nameChars}][${name}]*)`,
+      String.raw`(?<number>(?:0[xX][0-9a-fA-F]*|[\d_]+(?:\.[\d_]*)?(?:[eE](?:\d+|[+\-]\d+))?)(?![${name}.]))`,
+      String.raw`(?<glued>\d|[^\x20-\x7e])`,
+      String.raw`(?<other>[\s\S])`,
+    ].join("|"),
+    "gu",
+  );
 }
 
-/** Same rule as core's classifier: a pure read leads with SELECT/WITH and has no mutating keyword. */
+const TSQL = reading({ line: "--", literals: [PLAIN_STRING, DOUBLE_QUOTED, String.raw`\[[^\]]*(?:\]\][^\]]*)*\]`], unclosed: String.raw`\[`, nameChars: "@#" });
+const SNOWFLAKE = reading({ line: String.raw`--|\/\/`, literals: [ESCAPED_STRING, DOUBLE_QUOTED, String.raw`\$\$[\s\S]*?\$\$`], unclosed: String.raw`\$\$`, nameChars: "" });
+// An E'' string can continue as a second quoted part, which keeps the escapes; that form is refused.
+const DUCKDB = reading({
+  line: "--",
+  literals: [
+    String.raw`[eE]${ESCAPED_STRING}(?!(?:\s|--[^\n]*(?:\n|$)|\/\*(?:(?!\*\/)[\s\S])*\*\/)*')`,
+    PLAIN_STRING,
+    DOUBLE_QUOTED,
+    String.raw`(?<tag>${DOLLAR_TAG})[\s\S]*?\k<tag>`,
+  ],
+  unclosed: String.raw`[eE]'|${DOLLAR_TAG}`,
+  nameChars: "",
+});
+
+// The number of statements when each one is a pure read; -1 otherwise.
+function countReads(sql: string, engine: RegExp): number {
+  let count = 0;
+  let atStart = true;
+  for (const { groups, 0: text } of sql.matchAll(engine)) {
+    const g = groups!;
+    if (g.skip !== undefined) continue;
+    if (g.refuse !== undefined || g.glued !== undefined) return -1;
+    if (text === ";") {
+      atStart = true;
+      continue;
+    }
+    const word = g.word?.toUpperCase();
+    if (atStart) {
+      if (text === "(") continue;
+      if (word !== "SELECT" && word !== "WITH") return -1;
+      atStart = false;
+      count++;
+    } else if (word !== undefined && MUTATING.has(word)) return -1;
+  }
+  return count;
+}
+
+// Mirrors core/src/db/batch.ts, which decides what SQL Server receives.
+function splitBatches(sql: string): string[] {
+  const batches: string[][] = [[]];
+  for (const line of sql.split(/\r?\n/)) {
+    if (/^\s*go\s*(?:--.*)?$/i.test(line)) batches.push([]);
+    else batches.at(-1)!.push(line);
+  }
+  return batches.map((lines) => lines.join("\n"));
+}
+
+// The engine is not known here, so the text must be a pure read under every engine's quoting rules.
 export function isReadOnly(sql: string): boolean {
-  const first = firstKeyword(sql);
-  if (first !== "SELECT" && first !== "WITH") return false;
-  return !MUTATING_RE.test(stripStringLiterals(stripSqlComments(sql)));
+  if (countReads(sql, SNOWFLAKE) < 1 || countReads(sql, DUCKDB) < 1) return false;
+  // SQL Server receives each GO batch on its own, even when the GO line is inside a string.
+  return splitBatches(sql).every((batch) => countReads(batch, TSQL) >= 0);
 }
 
 const GO_LINE = /^[ \t]*go[ \t]*(?:--[^\n\r]*)?$/i;
@@ -123,7 +188,7 @@ function statementSpans(sql: string): Array<{ start: number; end: number }> {
 }
 
 function isBlank(text: string): boolean {
-  return stripSqlComments(text).trim() === "";
+  return stripCommentsAndStrings(text).trim() === "";
 }
 
 /** The statement the cursor at `offset` belongs to, trimmed of surrounding whitespace, or null when
@@ -240,7 +305,7 @@ export function describeStatements(sql: string): StatementInfo[] {
       seg = [];
       kind = "";
     };
-    for (const t of tokenize(stripStringLiterals(stripSqlComments(text)))) {
+    for (const t of tokenize(stripCommentsAndStrings(text))) {
       if (t.v === "(" && !t.ident) depth++;
       else if (t.v === ")" && !t.ident) depth = Math.max(0, depth - 1);
       const w = word(t);

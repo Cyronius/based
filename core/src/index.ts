@@ -40,7 +40,7 @@ export { AiProfileStore, type AiProfile, type AiProfileInput } from "./storage/a
 export { resolveEmbeddingProfile, resolveRerankerProfile } from "./db/searchProfileResolve";
 export { embedQuery } from "./db/embeddings";
 export { rerank, parseCohereRerankResults, scoreFromTopLogprobs, type RerankResult } from "./db/reranker";
-export { isReadOnly, firstKeyword, stripSqlComments, stripStringLiterals } from "./db/classify";
+export { isReadOnly, firstKeyword, stripCommentsAndStrings } from "./db/classify";
 export { wrapBatch, skipsWrap } from "./db/planWrap";
 export {
   scriptObject,

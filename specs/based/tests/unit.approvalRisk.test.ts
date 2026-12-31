@@ -21,6 +21,14 @@ describe("BASED-APPROVAL-RISK describeStatements", () => {
     expect(describeStatements("DELETE FROM t /* WHERE */")[0]!.noWhere).toBe(true);
   });
 
+  test("a comment marker inside a string hides nothing after it", () => {
+    expect(describeStatements("UPDATE t SET note = '--' WHERE id = 1")).toEqual([{ kind: "UPDATE", table: "t", noWhere: false }]);
+    expect(describeStatements("SELECT '--' DELETE FROM t").map((s) => [s.kind, s.noWhere])).toEqual([
+      ["SELECT", false],
+      ["DELETE", true],
+    ]);
+  });
+
   test("a CTE-led DELETE takes the verb after the CTE list", () => {
     expect(describeStatements("WITH c AS (SELECT id FROM u WHERE x = 1) DELETE FROM t WHERE id IN (SELECT id FROM c)")).toEqual([
       { kind: "DELETE", table: "t", noWhere: false },

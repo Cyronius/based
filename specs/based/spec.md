@@ -1024,6 +1024,10 @@ The agent `run_query` tool executes only read-only statements. A pure classifier
 
 **Acceptance criteria:**
 - `SELECT`/leading-CTE → read-only; `INSERT`/`UPDATE`/`DELETE`/`DROP`/`TRUNCATE`/`EXEC`/`MERGE`/`SELECT…INTO` → not (case/whitespace/comment/string-literal insensitive)
+- Every statement leads with `SELECT` or `WITH`, not only the first one: `SELECT 1; CALL p()` → not
+- A comment or quote mark inside a string, a quoted name, or a comment never hides the SQL after it: `SELECT '--' ; DELETE FROM t` → not. This holds under the quote and comment rules of SQL Server, Snowflake, and DuckDB
+- SQL Server text is judged per `GO` batch, split the same way as the adapter splits it
+- Text that never closes a quote or comment, nests a comment, or joins a word to a number (`1DELETE`) → not
 - `run_query` on a mutating statement returns `{ refused: true }` and never calls the adapter
 
 ### BASED-AGENT-SCHEMA-CTX: Schema-only context tools
@@ -2631,14 +2635,14 @@ The MSSQL persona shall instruct the model to make the first line of every ```sq
 **Test category:** unit
 
 `ui/src/lib/sqlText.ts` `isReadOnly` mirrors `core/src/db/classify.ts` `isReadOnly` (the webview
-never imports core): read-only only when the text leads with `SELECT`/`WITH` and contains no
-mutating keyword after comments and string literals are removed. The chat Run gate
+never imports core): the same scanner and rules as BASED-AGENT-RUNQUERY. The chat Run gate
 (`BASED-CHAT-SQL-RUN-GATE`) depends on it, and a disagreement would be silent.
 
 **Acceptance criteria:** on one shared case table, both functions return the same value:
 - `SELECT …`, `(SELECT 1)`, a CTE followed by `SELECT` → true
 - CTE followed by `DELETE`, `SELECT … INTO`, `EXEC`, `UPDATE`, `SELECT 1; DROP TABLE t` → false
 - Mutating words only inside a string literal or a comment → true
+- `SELECT '--' ; DELETE FROM t`, and the same trick with each engine's quotes and comments → false
 - Empty text, comment-only text → false
 
 Unit coverage: `unit.sqlText.test.ts`.

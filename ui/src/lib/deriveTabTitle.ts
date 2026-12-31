@@ -2,7 +2,7 @@
 // Derives a query-tab title ("verb object", e.g. "select Customers") from SQL text by
 // tokenizing, not parsing: T-SQL AST parsers reject too much valid input (APPLY, hints,
 // temp tables) to be the primary path, and a fallback heuristic would be needed anyway.
-import { stripSqlComments, stripStringLiterals, tokenize, type Tok } from "./sqlText";
+import { stripCommentsAndStrings, tokenize, type Tok } from "./sqlText";
 
 function isName(t: Tok | undefined): boolean {
   return !!t && (t.ident || /^[A-Za-z_@#$]/.test(t.v));
@@ -65,7 +65,7 @@ const OBJECT_TYPE_WORDS = new Set([
  * found, or null when the text has no leading keyword (empty / comments only).
  */
 export function deriveTabTitle(sql: string): string | null {
-  let toks = tokenize(stripStringLiterals(stripSqlComments(sql)));
+  let toks = tokenize(stripCommentsAndStrings(sql));
 
   // Leading statement separators / grouping parens don't start a statement.
   let start = 0;
