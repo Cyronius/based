@@ -276,6 +276,7 @@ export interface AppState {
   dialog: DialogState;
   /** New Table dialog visibility (BASED-LANCE-CREATE-TABLE-UI). */
   newTableOpen: boolean;
+  goToOpen: boolean;
   rightRailOpen: boolean;
   banner: string | null;
   /** BASED-CONN-SWITCH-FAILURE: the last connect that failed, shown with Retry / Edit actions. */
@@ -386,6 +387,7 @@ export interface AppState {
   newWindow(): Promise<void>;
   setDialog(dialog: DialogState): void;
   setNewTableOpen(open: boolean): void;
+  setGoToOpen(open: boolean): void;
   toggleRightRail(): void;
   setBanner(banner: string | null): void;
   dismissConnectFailure(): void;
@@ -841,6 +843,7 @@ export const useStore = create<AppState>((set, get) => {
     capiThreads: {},
     dialog: { mode: "closed" },
     newTableOpen: false,
+    goToOpen: false,
     rightRailOpen: false,
     docsSection: null,
     banner: null,
@@ -1646,6 +1649,9 @@ export const useStore = create<AppState>((set, get) => {
       set({ dialog });
     },
 
+    setGoToOpen(goToOpen) {
+      set({ goToOpen: goToOpen && !!get().activeConnectionId });
+    },
     setNewTableOpen(newTableOpen) {
       set({ newTableOpen });
     },

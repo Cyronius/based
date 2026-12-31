@@ -54,6 +54,7 @@ const SHORTCUTS: Array<[ReactNode, ReactNode]> = [
       Open a <Mono>.sql</Mono> file
     </>,
   ],
+  [<Kbd>{accel("P")}</Kbd>, "Go to a table, view, procedure, or function by name"],
   [<Kbd>{accel("T")}</Kbd>, "New query tab"],
   [<Kbd>{accel("W")}</Kbd>, "Close the active tab"],
   [<Kbd>{accel("Shift+T")}</Kbd>, "Reopen the last closed tab (or the whole batch from Close All)"],

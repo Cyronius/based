@@ -16,6 +16,7 @@ import { RightRail } from "./components/RightRail";
 import { toggleCapi } from "./railLayout";
 import { StatusBar } from "./components/StatusBar";
 import { ConnectionDialog } from "./components/ConnectionDialog";
+import { GoToObjectDialog } from "./components/GoToObjectDialog";
 import { NewTableDialog } from "./components/NewTableDialog";
 import { CloseConfirmDialog } from "./components/CloseConfirmDialog";
 import { TransactionConfirmDialog } from "./components/TransactionConfirmDialog";
@@ -257,9 +258,18 @@ export function App() {
       // Scrolling up is a negative deltaY and means bigger text.
       state.setFontScale(state.fontScale - steps * FONT_SCALE_STEP);
     };
+    // Capture phase, because vim mode uses Ctrl+P itself.
+    const onGoTo = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "p" || !isAccel(e) || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!document.querySelector('[role="dialog"]')) useStore.getState().setGoToOpen(true);
+    };
+    window.addEventListener("keydown", onGoTo, true);
     window.addEventListener("keydown", onKey);
     window.addEventListener("wheel", onWheel, { passive: false, capture: true });
     return () => {
+      window.removeEventListener("keydown", onGoTo, true);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("wheel", onWheel, { capture: true });
     };
@@ -316,6 +326,7 @@ export function App() {
       <StatusBar />
       {dialog.mode !== "closed" && <ConnectionDialog />}
       <NewTableDialog />
+      <GoToObjectDialog />
       <CloseConfirmDialog />
       <TransactionConfirmDialog />
       <HostKeyDialog />
