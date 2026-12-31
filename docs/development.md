@@ -61,7 +61,15 @@ bun run dev:ui         # Vite alone on 5183
 bun run build:ui       # -> ui/dist
 bun run shell          # Tauri window + core child over ui/dist
 bun run typecheck      # core, ui, shell-tauri
+bun run check:secrets  # refuse tracked keys and env files
 bun test               # specs
+```
+
+CI runs all of these and `build:ui` on every pull request and every push to main. To check for keys
+and env files before each commit too, run this once per clone:
+
+```sh
+git config core.hooksPath .githooks
 ```
 
 ## Tests
