@@ -7,6 +7,7 @@ import type {
   AuditEntry,
   DbCommandPreview,
   HistoryEntry,
+  HostKeyInfo,
   EmbeddingProfile,
   EmbeddingProfileInput,
   EngineProfile,
@@ -72,9 +73,11 @@ export async function api<T>(path: string, init?: RequestInit, retry = true): Pr
   if (!res.ok) {
     let message = `${res.status} ${res.statusText}`;
     let code: string | undefined;
+    let hostKey: HostKeyInfo | undefined;
     try {
-      const body = (await res.json()) as { error?: string };
+      const body = (await res.json()) as { error?: string; hostKey?: HostKeyInfo };
       if (body.error) message = code = body.error;
+      hostKey = body.hostKey;
     } catch {
       // non-JSON error body
     }
@@ -82,9 +85,24 @@ export async function api<T>(path: string, init?: RequestInit, retry = true): Pr
       if (retry && sessionHealer && (await sessionHealer())) return api<T>(path, init, false);
       message = "Lost the server session and couldn't reconnect.";
     }
+    if (hostKey) throw new HostKeyError(message, hostKey);
     throw new Error(message);
   }
   return (await res.json()) as T;
+}
+
+/** The SSH server sent a key that the user has not trusted yet. */
+export class HostKeyError extends Error {
+  constructor(
+    message: string,
+    readonly hostKey: HostKeyInfo,
+  ) {
+    super(message);
+  }
+}
+
+export function trustHostKeyApi({ host, port, key }: HostKeyInfo): Promise<unknown> {
+  return api("/api/ssh/host-keys", { method: "POST", body: JSON.stringify({ host, port, key }) });
 }
 
 /** The server restarted, so the transaction that the tab shows is gone. Nothing was run. */
@@ -141,7 +159,7 @@ export async function streamQuery(
 
 // --- CSV import (BASED-IMPORT-CSV-UI) ---
 
-export function openFileDialogApi(kind: "csv" | "sql" | "xlsx" | "sqlite" | "cert"): Promise<{ path: string | null }> {
+export function openFileDialogApi(kind: "csv" | "sql" | "xlsx" | "sqlite" | "cert" | "key"): Promise<{ path: string | null }> {
   return api<{ path: string | null }>("/api/dialog/open-file", { method: "POST", body: JSON.stringify({ kind }) });
 }
 

@@ -1,3 +1,4 @@
+import type { Socket } from "node:net";
 import sql from "mssql";
 import type { TokenCredential } from "@azure/identity";
 import { settingBool, settingStr } from "./connectionSettings";
@@ -38,6 +39,7 @@ import type {
   TableTrigger,
   TestResult,
 } from "./types";
+import type { Tunnel } from "./tunnel";
 
 // Traces: BASED-INDEX-INTROSPECT — the index catalog query and its row assembler, shared by
 // getTableDetails (as one recordset of its multi-set batch) and the standalone getIndexes. One
@@ -117,12 +119,14 @@ export class MssqlAdapter implements DatabaseAdapter {
   private statusCb: ((status: ConnectionStatus, detail?: string) => void) | null = null;
   private reconnectingInBackground = false;
   private readonly rowCap: number;
+  private readonly tunnel: Tunnel | null;
 
   constructor(
     private readonly cfg: ConnectionConfig,
     private readonly getSecret: SecretProvider,
-    opts?: { database?: string; rowCap?: number },
+    opts?: { database?: string; rowCap?: number; tunnel?: Tunnel | null },
   ) {
+    this.tunnel = opts?.tunnel ?? null;
     this.database = opts?.database ?? cfg.database;
     this.rowCap = opts?.rowCap ?? DEFAULT_ROW_CAP;
   }
@@ -149,8 +153,9 @@ export class MssqlAdapter implements DatabaseAdapter {
         trustServerCertificate: settingBool(this.cfg, "trustServerCertificate", false),
         enableArithAbort: true,
         useUTC: false,
+        ...(this.tunnel ? { connector: this.connector(host, port) } : {}),
       },
-    };
+    } as sql.config;
     if (this.cfg.authType === "sql-login") {
       const password = this.getSecret(this.cfg.id);
       const username = settingStr(this.cfg, "username");
@@ -169,6 +174,20 @@ export class MssqlAdapter implements DatabaseAdapter {
     pool.on("error", onError);
     await pool.connect();
     return pool;
+  }
+
+  /** tedious passes the target, which differs from ours after an Azure SQL redirect. */
+  private connector(host: string, port: number) {
+    return (target?: { host: string; port: number }) =>
+      new Promise<Socket>((resolve, reject) => {
+        const socket = this.tunnel!.socket();
+        socket.once("error", reject);
+        socket.once("connect", () => {
+          socket.off("error", reject);
+          resolve(socket);
+        });
+        socket.connect(target?.port ?? port, target?.host ?? host);
+      });
   }
 
   private async buildPool(): Promise<sql.ConnectionPool> {
@@ -249,6 +268,7 @@ export class MssqlAdapter implements DatabaseAdapter {
     const pool = this.pool;
     this.pool = null;
     if (pool) await pool.close().catch(() => {});
+    this.tunnel?.close();
     this.emitStatus("disconnected");
   }
 

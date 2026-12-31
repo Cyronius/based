@@ -83,6 +83,8 @@ engine ids, and `createAdapterFor` resolves a connection to its adapter through 
 - **PostgreSQL** — `pg`, with `pg-cursor` so results stream. A small pool serves the explorer and the
   grid; each query tab has its own connection (`core/src/db/serverSession.ts`). Values stay in the
   server's text form, so no digit or time zone is lost. Agent queries run in a read-only transaction.
+- **Tunnels** — `core/src/db/tunnel.ts` (`ssh2`, and a small SOCKS5 client). `socket()` gives a driver a
+  real socket whose `connect` goes through the tunnel, so TLS and the drivers need no special case.
 - **SQLite** — `bun:sqlite`, in child processes (`core/src/db/sqliteChild.ts`). `bun:sqlite` blocks
   its thread and has no interrupt, so a query in core itself would freeze every window. One process
   serves the explorer and the grid, and each query tab has its own. Cancel asks the process to stop,
@@ -190,10 +192,11 @@ animates from noise into structure. Same table plus same seed gives a byte-ident
 to `%LOCALAPPDATA%\Programs\based`, no UAC, and non-destructive `.sql` registration — based is added
 to the Open With list and Default Apps without displacing whatever already owns the extension.
 
-The core bundle needs three custom Bun bundler plugins to get native modules into a working
+The core bundle needs four custom Bun bundler plugins to get native modules into a working
 bundle (`shell-tauri/bundle-core.ts`): `@napi-rs/keyring` clobbers the bundle-global `require`,
 libsql's binding load is a template-string `require` the bundler can't follow, and
-`@duckdb/node-bindings` resolves *every* platform branch instead of the host's. DuckDB's `.node` is
+`@duckdb/node-bindings` resolves *every* platform branch instead of the host's, and `ssh2` has two
+optional native helpers that are not built. DuckDB's `.node` is
 also only a shim against a companion `duckdb.dll`, copied beside it explicitly by a separate build
 step. Each of those was a real failure that only appeared in a packaged build; the comments in that
 file are worth reading before changing it.

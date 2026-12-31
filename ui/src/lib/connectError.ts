@@ -8,6 +8,7 @@ export interface ConnectErrorText {
 }
 
 const RULES: Array<[RegExp, (m: RegExpMatchArray) => string]> = [
+  [/The (SSH tunnel to|SOCKS5 proxy) (\S+) failed/, (m) => `The ${m[1]} ${m[2]} failed`],
   [/Folder not found: "([^"]*)"/, (m) => `Folder not found: ${m[1]}`],
   [/Failed to connect to (\S+?)(?: - |\s|$)/i, (m) => `Server not reachable at ${m[1]}`],
   [/getaddrinfo ENOTFOUND (\S+)/i, (m) => `Server name not found: ${m[1]}`],

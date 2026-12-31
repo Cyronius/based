@@ -260,6 +260,10 @@ when the connection is.
 **PostgreSQL**, with a username and password. Encryption is on and checks the certificate by default;
 you can give a CA certificate file, accept any certificate, or turn encryption off for a local server.
 
+**SSH tunnel or SOCKS5 proxy**: SQL Server and PostgreSQL connections can go through either one. SSH
+signs in with a password, a private key file, or your SSH agent. based shows the server's key fingerprint
+the first time and warns you if the key changes.
+
 **SQLite**: choose a database file. based can also create a new file. Each query tab is its own
 connection to the file, so transactions, temporary tables, and `PRAGMA` settings stay in the tab, and
 Cancel always stops a query. A table without a primary key is edited by its `rowid`.

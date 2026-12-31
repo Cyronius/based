@@ -32,6 +32,8 @@ import {
   closeTabSessionsApi,
   tabTransactionApi,
   TransactionLostError,
+  HostKeyError,
+  trustHostKeyApi,
 } from "./api/client";
 import { applyTheme, themeHint, applyFontScale, fontScaleHint, clampFontScale } from "./theme";
 import { disposeModel, getModel, setRunMarkers } from "./editorModels";
@@ -43,6 +45,7 @@ import { heldTransactions } from "./lib/tabTransactions";
 import { resultSlots, type SlotError } from "./lib/resultSlots";
 import { activeDialect, profileFor, quoteIdent } from "./lib/engineProfile";
 import type {
+  HostKeyInfo,
   AiProfile,
   AiProfileInput,
   ColumnInfo,
@@ -274,6 +277,8 @@ export interface AppState {
   banner: string | null;
   /** BASED-CONN-SWITCH-FAILURE: the last connect that failed, shown with Retry / Edit actions. */
   connectFailure: { connectionId: string; message: string } | null;
+  hostKeyPrompt: { info: HostKeyInfo; retry: () => void } | null;
+  answerHostKey(trust: boolean): Promise<void>;
   theme: string;
   rowPageSize: number;
   fontScale: number;
@@ -837,6 +842,7 @@ export const useStore = create<AppState>((set, get) => {
     docsSection: null,
     banner: null,
     connectFailure: null,
+    hostKeyPrompt: null,
     theme: themeHint(),
     rowPageSize: 500,
     fontScale: fontScaleHint(),
@@ -1078,6 +1084,20 @@ export const useStore = create<AppState>((set, get) => {
         // BASED-CONN-SWITCH-FAILURE: the server kept the previous session, so the window stays on it.
         const message = err instanceof Error ? err.message : String(err);
         set({ status: outgoingId ? previousStatus : "disconnected", connectFailure: { connectionId, message } });
+        if (err instanceof HostKeyError) set({ hostKeyPrompt: { info: err.hostKey, retry: () => void get().connect(connectionId, database, opts) } });
+      }
+    },
+
+    // Traces: BASED-TUNNEL-HOST-KEY
+    async answerHostKey(trust) {
+      const prompt = get().hostKeyPrompt;
+      set({ hostKeyPrompt: null });
+      if (!prompt || !trust) return;
+      try {
+        await trustHostKeyApi(prompt.info);
+        prompt.retry();
+      } catch (err) {
+        set({ banner: err instanceof Error ? err.message : String(err) });
       }
     },
 

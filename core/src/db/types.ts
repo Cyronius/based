@@ -70,6 +70,20 @@ export interface ConnectionConfig {
 export interface ConnectionInput extends Omit<ConnectionConfig, "id" | "createdAt" | "updatedAt"> {
   id?: string;
   secret?: string;
+  /** The SSH password, key passphrase, or proxy password; stored apart from the settings like `secret`. */
+  tunnelSecret?: string;
+}
+
+/** Traces: BASED-TUNNEL-HOST-KEY */
+export interface HostKeyInfo {
+  host: string;
+  port: number;
+  type: string;
+  fingerprint: string;
+  /** The key in base64: what the user trusts, and what later connections compare. */
+  key: string;
+  /** The fingerprint that was trusted before, when the key changed. */
+  known: string | null;
 }
 
 export type DbObjectType = "table" | "view" | "procedure" | "function";
@@ -323,6 +337,7 @@ export interface TestResult {
   error?: string;
   serverVersion?: string;
   identity?: string;
+  hostKey?: HostKeyInfo;
 }
 
 /** A search result set: column metadata plus rows (vector cells summarized as {$:"vec"}). Score

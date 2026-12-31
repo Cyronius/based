@@ -3,6 +3,7 @@ import { POSTGRES_PERSONA, postgresBriefing } from "../agent/tools/postgres";
 import { POSTGRES_DIALECT } from "../db/dialect";
 import { POSTGRES_KEYWORDS } from "../lsp/keywords";
 import type { EngineDescriptor } from "./descriptor";
+import { TUNNEL_FIELDS } from "./tunnelFields";
 
 export const POSTGRES_ENGINE: EngineDescriptor = {
   profile: {
@@ -33,6 +34,7 @@ export const POSTGRES_ENGINE: EngineDescriptor = {
         help: "Needed when the server's certificate comes from a private authority, for example on Amazon RDS.",
         visibleWhen: { field: "tls", equals: ["verify"] },
       },
+      ...TUNNEL_FIELDS,
     ],
     authModes: [{ id: "postgres-password", label: "Password", secretLabel: "Password" }],
     namespace: { key: "schema", label: "Schema", default: "public", objectNoun: "table", objectNounPlural: "tables", grouping: "typed" },
@@ -61,7 +63,7 @@ export const POSTGRES_ENGINE: EngineDescriptor = {
   dialect: POSTGRES_DIALECT,
   loadAdapter: async (cfg, getSecret, opts) => {
     const { PgAdapter } = await import("../db/pgAdapter");
-    return new PgAdapter(cfg, getSecret, { database: opts?.database });
+    return new PgAdapter(cfg, getSecret, { database: opts?.database, tunnel: opts?.tunnel });
   },
   briefing: postgresBriefing,
   persona: POSTGRES_PERSONA,

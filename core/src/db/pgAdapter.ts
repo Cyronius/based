@@ -33,6 +33,7 @@ import type {
   TableSort,
   TestResult,
 } from "./types";
+import type { Tunnel } from "./tunnel";
 
 const USER_SCHEMA = `n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'`;
 /** Functions that an extension brought are not the user's objects, and there can be hundreds. */
@@ -119,6 +120,7 @@ export class PgAdapter implements DatabaseAdapter {
   readonly dialect: SqlDialect = POSTGRES_DIALECT;
   readonly database: string;
   private readonly rowCap: number;
+  private readonly tunnel: Tunnel | null;
   private pool: Promise<pg.Pool> | null = null;
   private config: Promise<pg.ClientConfig> | null = null;
   private readonly types = new Map<number, string>();
@@ -131,8 +133,9 @@ export class PgAdapter implements DatabaseAdapter {
   constructor(
     private readonly cfg: ConnectionConfig,
     private readonly getSecret: SecretProvider,
-    opts?: { database?: string; rowCap?: number },
+    opts?: { database?: string; rowCap?: number; tunnel?: Tunnel | null },
   ) {
+    this.tunnel = opts?.tunnel ?? null;
     this.database = opts?.database || cfg.database || "postgres";
     this.rowCap = opts?.rowCap ?? DEFAULT_ROW_CAP;
   }
@@ -159,6 +162,7 @@ export class PgAdapter implements DatabaseAdapter {
         application_name: "based",
         connectionTimeoutMillis: 15_000,
         keepAlive: true,
+        ...(this.tunnel ? { stream: () => this.tunnel!.socket() } : {}),
       };
     })();
     return this.config;
@@ -194,6 +198,7 @@ export class PgAdapter implements DatabaseAdapter {
     this.pool = null;
     this.config = null;
     await pool?.end().catch(() => {});
+    this.tunnel?.close();
     this.emit("disconnected");
   }
 

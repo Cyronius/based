@@ -12,7 +12,7 @@ import { Dialog } from "./Dialog";
 import type { ConnectionInput, EngineProfile, FieldSpec, TestResult } from "../api/types";
 
 /** ConnectionConfig keys that stay top-level; every other FieldSpec key addresses `settings`. */
-const TOP_LEVEL_KEYS = new Set(["name", "database", "defaultEmbeddingProfileId", "defaultRerankerProfileId"]);
+const TOP_LEVEL_KEYS = new Set(["name", "database", "tunnelSecret", "defaultEmbeddingProfileId", "defaultRerankerProfileId"]);
 
 function readField(form: ConnectionInput, key: string): unknown {
   if (TOP_LEVEL_KEYS.has(key)) return (form as unknown as Record<string, unknown>)[key];
@@ -26,11 +26,13 @@ function writeField(form: ConnectionInput, key: string, value: unknown): Connect
 
 /** A field is shown when it has no `visibleWhen`, or when the named field currently holds one of
  *  the listed values. `authType` is the only cross-cutting one today, but the rule is general. */
-function isVisible(form: ConnectionInput, spec: FieldSpec): boolean {
+function isVisible(form: ConnectionInput, spec: FieldSpec, fields: FieldSpec[]): boolean {
   if (!spec.visibleWhen) return true;
-  const current =
-    spec.visibleWhen.field === "authType" ? form.authType : String(readField(form, spec.visibleWhen.field) ?? "");
-  return spec.visibleWhen.equals.includes(String(current));
+  const { field, equals } = spec.visibleWhen;
+  if (field === "authType") return equals.includes(form.authType);
+  const parent = fields.find((f) => f.key === field);
+  if (parent && !isVisible(form, parent, fields)) return false;
+  return equals.includes(String(readField(form, field) ?? parent?.default ?? ""));
 }
 
 /** Seed a form for an engine: its FieldSpec defaults, plus the first auth mode. */
@@ -90,7 +92,7 @@ export function ConnectionDialog() {
   );
   const authMode = profile?.authModes.find((m) => m.id === form.authType) ?? profile?.authModes[0];
   const visibleFields = useMemo(
-    () => (profile ? profile.fields.filter((f) => isVisible(form, f)) : []),
+    () => (profile ? profile.fields.filter((f) => isVisible(form, f, profile.fields)) : []),
     [profile, form],
   );
 
@@ -120,6 +122,7 @@ export function ConnectionDialog() {
   function payload(): ConnectionInput {
     const p = { ...form };
     if (!p.secret) delete p.secret; // blank on edit = keep the stored secret
+    if (!p.tunnelSecret) delete p.tunnelSecret;
     return p;
   }
 
@@ -142,7 +145,9 @@ export function ConnectionDialog() {
     setTestResult(null);
     setError(null);
     try {
-      setTestResult(await testConnection(payload()));
+      const result = await testConnection(payload());
+      setTestResult(result);
+      if (result.hostKey) useStore.setState({ hostKeyPrompt: { info: result.hostKey, retry: () => void onTest() } });
     } catch (err) {
       setTestResult({ ok: false, error: err instanceof Error ? err.message : String(err) });
     }
@@ -153,7 +158,7 @@ export function ConnectionDialog() {
   function missingRequired(): string | null {
     if (!form.name.trim()) return "Name is required.";
     for (const f of visibleFields) {
-      if (!f.required) continue;
+      if (!f.required || (editing && f.kind === "password")) continue;
       const value = readField(form, f.key);
       if (typeof value === "string" ? !value.trim() : value == null) return `${f.label} is required.`;
     }
@@ -243,7 +248,11 @@ export function ConnectionDialog() {
       <div key={spec.key}>
         <label className={label}>
           {spec.label}
-          {!spec.required && <span className="normal-case tracking-normal"> (optional)</span>}
+          {editing && spec.kind === "password" ? (
+            <span className="normal-case tracking-normal"> (blank = keep stored)</span>
+          ) : (
+            !spec.required && <span className="normal-case tracking-normal"> (optional)</span>
+          )}
         </label>
         <div className={browsable ? "flex gap-2" : undefined}>
           <input
@@ -270,7 +279,8 @@ export function ConnectionDialog() {
   }
 
   const checkboxes = visibleFields.filter((f) => f.kind === "checkbox");
-  const inputs = visibleFields.filter((f) => f.kind !== "checkbox");
+  const inputs = visibleFields.filter((f) => f.kind !== "checkbox" && f.section !== "tunnel");
+  const tunnelInputs = visibleFields.filter((f) => f.section === "tunnel");
 
   return (
     <Dialog title={editing ? "Edit connection" : "New connection"} onClose={() => setDialog({ mode: "closed" })} closeOnBackdrop={false}>
@@ -346,6 +356,8 @@ export function ConnectionDialog() {
           )}
 
           {checkboxes.length > 0 && <div className="flex gap-4 pt-1">{checkboxes.map(renderField)}</div>}
+
+          {tunnelInputs.length > 0 && <div className="pt-3 border-t border-line-soft space-y-3">{tunnelInputs.map(renderField)}</div>}
 
           {testResult && (
             <div

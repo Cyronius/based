@@ -30,6 +30,7 @@ import {
 } from "./secrets";
 import { dotted } from "./db/dialect";
 import { createAdapter, engineOf, testConnection } from "./db/adapterFactory";
+import { allTunnelAccounts, HostKeyError, SqliteHostKeyStore, tunnelAccount } from "./db/tunnelConfig";
 import { ENGINE_IDS, defaultCapabilitiesFor, descriptorFor, engineProfiles } from "./engines/registry";
 import { encodeVectorSample } from "./db/vectorWire";
 import { labelClusters, type LabelCluster } from "./agent/labelClusters";
@@ -128,6 +129,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
   const token = opts.token ?? crypto.randomUUID().replace(/-/g, "");
   const db: Database = openDb(opts.dbPath);
   const connections = new ConnectionStore(db);
+  const hostKeys = new SqliteHostKeyStore(db);
   const tabs = new TabStore(db);
   const windowState = new WindowStateStore(db);
   const history = new HistoryStore(db);
@@ -255,7 +257,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
     const cfg = connections.get(connectionId);
     if (!cfg) throw new Error(`Unknown connection: ${connectionId}`);
     const nextDatabase = database ?? cfg.database;
-    const adapter = await createAdapter(cfg, getSecret, { database: nextDatabase });
+    const adapter = await createAdapter(cfg, getSecret, { database: nextDatabase, hostKeys });
     // Only the session's current adapter may speak for it; a candidate or a replaced one stays quiet.
     adapter.onStatus((status, detail) => {
       if (session.adapter === adapter) setStatus(sid, status, detail);
@@ -343,6 +345,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
         return await route(req, url, path);
       } catch (err) {
         if (err instanceof SessionLostError) return json({ error: "session-lost" }, 409);
+        if (err instanceof HostKeyError) return json({ error: err.message, hostKey: err.hostKey }, 400);
         return json({ error: err instanceof Error ? err.message : String(err) }, 500);
       }
     },
@@ -366,6 +369,8 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       const input = (await req.json()) as ConnectionInput;
       const saved = connections.save(input);
       if (input.secret) setSecret(saved.id, input.secret);
+      const tunnel = tunnelAccount(saved);
+      if (input.tunnelSecret && tunnel) setSecret(tunnel, input.tunnelSecret);
       return json(saved);
     }
     if (path === "/api/connections/test" && method === "POST") {
@@ -377,13 +382,20 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
         updatedAt: "",
       };
       delete (cfg as { secret?: string }).secret;
-      return json(await testConnection(cfg, getSecret, input.secret));
+      delete (cfg as { tunnelSecret?: string }).tunnelSecret;
+      return json(await testConnection(cfg, getSecret, { transientSecret: input.secret, transientTunnelSecret: input.tunnelSecret, hostKeys }));
+    }
+    // Traces: BASED-TUNNEL-HOST-KEY — the exact key that the user saw, not whatever the host sends next.
+    if (path === "/api/ssh/host-keys" && method === "POST") {
+      const { host, port, key } = (await req.json()) as { host: string; port: number; key: string };
+      hostKeys.trust(host, port, key);
+      return json({ ok: true });
     }
     const connMatch = path.match(/^\/api\/connections\/([^/]+)$/);
     if (connMatch && method === "DELETE") {
       const id = connMatch[1]!;
       connections.delete(id);
-      deleteSecret(id);
+      for (const account of [id, ...allTunnelAccounts(id)]) deleteSecret(account);
       windowState.deleteByConnection(id);
       // Traces: BASED-CHAT-HISTORY-PICKER — chat history is per-connection, so the connection's
       // deletion is what finally sweeps its conversations (previously they leaked in agent.db
@@ -996,7 +1008,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
     }
     // Traces: BASED-DIALOG-OPEN-FILE
     if (path === "/api/dialog/open-file" && method === "POST") {
-      const body = (await req.json()) as { kind?: "sql" | "csv" | "xlsx" | "sqlite" | "cert" };
+      const body = (await req.json()) as { kind?: "sql" | "csv" | "xlsx" | "sqlite" | "cert" | "key" };
       const path_ = await dialogs.openFile(filterFor(body.kind ?? "csv"));
       return json({ path: path_ });
     }

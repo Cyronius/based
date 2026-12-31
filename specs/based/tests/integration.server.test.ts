@@ -72,6 +72,23 @@ describe("connections API (BASED-CONN-STORE + BASED-SECRET-STORE via API)", () =
   });
 });
 
+describe("BASED-TUNNEL: the tunnel's secret via the API", () => {
+  test("it goes to the credential store under its own name, and delete removes it", async () => {
+    const input = {
+      name: "tunnel-api", engine: "postgres", authType: "postgres-password", database: "d", secret: "db-pw", tunnelSecret: "ssh-pw",
+      settings: { host: "h", username: "u", tunnel: "ssh", sshHost: "s", sshUser: "u" },
+    };
+    const saved = await (await api("/api/connections", { method: "POST", body: JSON.stringify(input) })).json() as ConnectionConfig;
+    const account = `${saved.id}:tunnel:ssh-password`;
+    const stored = [getSecret(saved.id), getSecret(account)];
+    const listed = await (await api("/api/connections")).text();
+    await api(`/api/connections/${saved.id}`, { method: "DELETE" });
+    expect(stored).toEqual(["db-pw", "ssh-pw"]);
+    expect(listed).not.toContain("ssh-pw");
+    expect([getSecret(saved.id), getSecret(account)]).toEqual([null, null]);
+  });
+});
+
 describe("tabs API (BASED-TABSTORE via API)", () => {
   test("bulk upsert + list + delete", async () => {
     const tabs = [

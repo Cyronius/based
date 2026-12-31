@@ -44,7 +44,8 @@ export interface FieldSpec {
   help?: string;
   default?: string | boolean;
   options?: Array<{ value: string; label: string }>;
-  fileKind?: "sqlite" | "cert";
+  fileKind?: "sqlite" | "cert" | "key";
+  section?: "tunnel";
   visibleWhen?: { field: string; equals: string[] };
 }
 
@@ -89,6 +90,17 @@ export function engineOf(c: { engine?: DbEngine }): DbEngine {
 export interface ConnectionInput extends Omit<ConnectionConfig, "id" | "createdAt" | "updatedAt"> {
   id?: string;
   secret?: string;
+  tunnelSecret?: string;
+}
+
+/** Traces: BASED-TUNNEL-HOST-KEY */
+export interface HostKeyInfo {
+  host: string;
+  port: number;
+  type: string;
+  fingerprint: string;
+  key: string;
+  known: string | null;
 }
 
 export type DbObjectType = "table" | "view" | "procedure" | "function";
@@ -172,6 +184,7 @@ export interface TestResult {
   error?: string;
   serverVersion?: string;
   identity?: string;
+  hostKey?: HostKeyInfo;
 }
 
 export type TabKind = "query" | "table" | "routine" | "diagram" | "docs";

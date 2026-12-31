@@ -10,6 +10,8 @@
 // the dynamic import inside each one is not evaluated here.
 import type { ConnectionConfig, DatabaseAdapter, DbEngine, EngineCapabilities } from "../db/types";
 import type { SecretProvider } from "../db/entra";
+import { type HostKeyStore, tunnelAccount, usesTunnel } from "../db/tunnelConfig";
+import type { Tunnel } from "../db/tunnel";
 import type { EngineDescriptor, EngineProfile } from "./descriptor";
 import { MSSQL_ENGINE } from "./mssql";
 import { LANCEDB_ENGINE } from "./lancedb";
@@ -56,14 +58,29 @@ export function defaultCapabilitiesFor(engine: DbEngine): EngineCapabilities {
   return descriptorFor(engine).profile.defaultCapabilities;
 }
 
-/** Build the adapter for a connection. `transientSecret` (used by the test path) overrides the
- *  stored secret for this instance only — never persisted. */
-export function createAdapterFor(
-  cfg: ConnectionConfig,
-  getSecret: SecretProvider,
-  opts?: { database?: string; transientSecret?: string },
-): Promise<DatabaseAdapter> {
-  const secretProvider: SecretProvider =
-    opts?.transientSecret != null ? () => opts.transientSecret ?? null : getSecret;
-  return descriptorForConfig(cfg).loadAdapter(cfg, secretProvider, { database: opts?.database });
+export interface AdapterOptions {
+  database?: string;
+  /** The test path's secrets: they replace the stored ones for this adapter and are never saved. */
+  transientSecret?: string;
+  transientTunnelSecret?: string;
+  hostKeys?: HostKeyStore;
+}
+
+export async function createAdapterFor(cfg: ConnectionConfig, getSecret: SecretProvider, opts?: AdapterOptions): Promise<DatabaseAdapter> {
+  const secretProvider: SecretProvider = (account) =>
+    (account === tunnelAccount(cfg) ? opts?.transientTunnelSecret : opts?.transientSecret) ?? getSecret(account);
+  const descriptor = descriptorForConfig(cfg);
+  const load = (tunnel: Tunnel | null) => descriptor.loadAdapter(cfg, secretProvider, { database: opts?.database, tunnel });
+  // A setting that this engine's form does not offer must not have an effect.
+  if (!usesTunnel(cfg) || !descriptor.profile.fields.some((f) => f.key === "tunnel")) return load(null);
+
+  const { createTunnel } = await import("../db/tunnel");
+  const tunnel = createTunnel(cfg, secretProvider, opts?.hostKeys ?? { get: () => null, trust: () => {} });
+  try {
+    await tunnel?.ready();
+    return await load(tunnel);
+  } catch (err) {
+    tunnel?.close();
+    throw err;
+  }
 }

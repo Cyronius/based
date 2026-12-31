@@ -3772,6 +3772,49 @@ names its argument types.
 **Acceptance criteria:**
 - After DROP, the CREATE scripts of three related tables run without an error
 
+## Tunnels
+
+### BASED-TUNNEL: SSH tunnels and SOCKS5 proxies
+**Applies to:** based (core, ui)
+**Test category:** integration
+
+A SQL Server or PostgreSQL connection can go through an SSH tunnel or a SOCKS5 proxy. The form shows
+these fields after the database sign-in. SSH sign-in is by password, private key file (with an optional
+passphrase), or SSH agent. The far side resolves the database's host name. Encryption to the database
+stays on inside the tunnel, and the certificate check still uses the database's own host name. Every
+connection that based opens for the database (explorer, grid, and tabs) goes through the tunnel, and it
+connects again after a drop. An Azure SQL redirect also goes through the tunnel.
+
+The tunnel's secret goes to the OS credential store, with one entry per kind of secret, so an SSH
+password never goes to a proxy. Drivers reach the tunnel over a loopback port that takes one connection,
+from based only. Microsoft Entra sign-in does not go through the tunnel. An engine whose form has no
+tunnel fields ignores tunnel settings.
+
+**Acceptance criteria:**
+- Password, question-style password, key with passphrase, and agent sign-in each carry data
+- Several sockets share one SSH connection, and 2 MB arrives unchanged
+- A wrong password, no secret, an unreachable SSH server, an unreachable database, and a proxy refusal each give their own message
+- After the SSH connection drops, the next database connection opens a new one
+- `SELECT 42` runs in a tab on PostgreSQL (with TLS) and on SQL Server through both kinds
+- `tunnelSecret` is not in the stored connection, and a connection delete removes it
+- An import of `@based/core` does not load the SSH client
+
+### BASED-TUNNEL-HOST-KEY: The user confirms an SSH server's key
+**Applies to:** based (core, ui)
+**Test category:** integration (core) + manual (ui)
+
+based shall not sign in to an SSH server until the user has trusted its host key. A new key shows its
+type and SHA-256 fingerprint, with "Trust and connect". A changed key shows both fingerprints and a
+warning. Trust applies to the exact key that the user saw. Cancel leaves the connection closed.
+
+**Acceptance criteria:**
+- An unknown or changed key fails with the key's details, before any sign-in
+- After trust, the same key connects without a question
+- The connection test asks in the same way
+
+**Verification (manual, ui):** save a connection with an SSH tunnel to a new server. Compare the
+fingerprint with `ssh-keygen -lf` on the server's public key. Trust it: the connection opens.
+
 ## Lance SQL + LSP (Phase 4)
 
 Local LanceDB connections get a real SQL query tab — an embedded DuckDB (`@duckdb/node-api`) with the `lance` **core extension** scanning the connection's `.lance` storage directly via `ATTACH … (TYPE lance)` (pushdown, no materialization through JS; also exposes `lance_vector_search(path, column, vector, k, …)`/`lance_fts()` as SQL functions). Both editors gain real Language-Server-Protocol intelligence over a WebSocket transport: an in-house DuckDB language server (no LSP exists anywhere for the DuckDB/DataFusion dialect) and, for SQL Server, the external `sqls` server. Engine-specific native deps (`mssql`, `@lancedb/lancedb`, `@duckdb/node-api`) load lazily at connection time.

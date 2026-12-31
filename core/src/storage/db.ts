@@ -45,6 +45,13 @@ export function openDb(path?: string): Database {
       id TEXT PRIMARY KEY,
       json TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS ssh_host_keys (
+      host TEXT NOT NULL,
+      port INTEGER NOT NULL,
+      key TEXT NOT NULL,
+      trusted_at TEXT NOT NULL,
+      PRIMARY KEY (host, port)
+    );
     CREATE TABLE IF NOT EXISTS tabs (
       id TEXT PRIMARY KEY,
       connection_id TEXT NOT NULL,

@@ -5,6 +5,7 @@ import { TSQL_DIALECT } from "../db/dialect";
 import { MSSQL_PERSONA, mssqlBriefing } from "../agent/tools/mssql";
 import { TSQL_KEYWORDS } from "../lsp/keywords";
 import type { EngineDescriptor } from "./descriptor";
+import { TUNNEL_FIELDS } from "./tunnelFields";
 
 export const MSSQL_ENGINE: EngineDescriptor = {
   profile: {
@@ -33,6 +34,7 @@ export const MSSQL_ENGINE: EngineDescriptor = {
       },
       { key: "encrypt", label: "Encrypt connection", kind: "checkbox", default: true },
       { key: "trustServerCertificate", label: "Trust server certificate", kind: "checkbox", default: false },
+      ...TUNNEL_FIELDS,
     ],
     authModes: [
       { id: "entra-interactive", label: "Microsoft Entra (interactive)", secretLabel: null },
@@ -73,7 +75,7 @@ export const MSSQL_ENGINE: EngineDescriptor = {
   dialect: TSQL_DIALECT,
   loadAdapter: async (cfg, getSecret, opts) => {
     const { MssqlAdapter } = await import("../db/mssqlAdapter");
-    return new MssqlAdapter(cfg, getSecret, { database: opts?.database });
+    return new MssqlAdapter(cfg, getSecret, { database: opts?.database, tunnel: opts?.tunnel });
   },
   briefing: mssqlBriefing,
   persona: MSSQL_PERSONA,

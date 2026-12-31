@@ -18,7 +18,7 @@ export interface FileFilter {
   extensions: string[];
 }
 
-export function filterFor(kind: "sql" | "csv" | "xlsx" | "md" | "sqlite" | "cert"): FileFilter[] {
+export function filterFor(kind: "sql" | "csv" | "xlsx" | "md" | "sqlite" | "cert" | "key"): FileFilter[] {
   const typed: FileFilter =
     kind === "sql"
       ? { name: "SQL files", extensions: ["sql"] }
@@ -31,7 +31,8 @@ export function filterFor(kind: "sql" | "csv" | "xlsx" | "md" | "sqlite" | "cert
         : kind === "md"
           ? { name: "Markdown files", extensions: ["md"] }
           : { name: "Excel workbook", extensions: ["xlsx"] };
-  return [typed, { name: "All files", extensions: ["*"] }];
+  const all = { name: "All files", extensions: ["*"] };
+  return kind === "key" ? [all] : [typed, all];
 }
 
 /** What rides the SSE stream to the shell (an `id` is stamped on at send time). */

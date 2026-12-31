@@ -12,6 +12,7 @@
 //
 // Adapter and LSP construction are behind loaders so this module never pulls a native stack
 // (BASED-LAZY-ENGINES): importing the registry must stay free.
+import type { Tunnel } from "../db/tunnel";
 import type { DialectId } from "@based/sql";
 import type { SqlDialect } from "../db/dialect";
 import type { SecretProvider } from "../db/entra";
@@ -51,8 +52,10 @@ export interface FieldSpec {
   default?: string | boolean;
   options?: Array<{ value: string; label: string }>;
   /** Which file types the Browse button of a "file" field offers. */
-  fileKind?: "sqlite" | "cert";
-  /** Show this field only when another field holds one of these values (e.g. region only on
+  fileKind?: "sqlite" | "cert" | "key";
+  /** "tunnel" fields come after the database sign-in. */
+  section?: "tunnel";
+  /** Show this field only when another visible field holds one of these values (e.g. region only on
    *  lancedb-cloud). Absent = always visible. */
   visibleWhen?: { field: string; equals: string[] };
 }
@@ -160,7 +163,7 @@ export interface EngineDescriptor {
   loadAdapter: (
     cfg: ConnectionConfig,
     getSecret: SecretProvider,
-    opts?: { database?: string },
+    opts?: { database?: string; tunnel?: Tunnel | null },
   ) => Promise<DatabaseAdapter>;
   /** Generated facts about a live connection. Injected between the core instructions and the
    *  persona and NEVER user-editable — a fact that can be forked into a fixed string is a fact that
