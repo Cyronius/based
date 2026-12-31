@@ -2373,6 +2373,30 @@ Concurrent triggers collapse to a single in-flight resume attempt. If the backof
 4. Bring the server back up, click Reconnect → status returns to "connected", tabs preserved.
 5. Fresh boot with no connection ever made → Reconnect button never appears.
 
+### BASED-SAVED-QUERIES: Saved queries
+**Applies to:** based (core, ui)
+**Test category:** integration + manual
+
+A saved query is a name, its SQL, and a scope: one connection or all connections. They live in based's own database on
+this computer.
+
+- The left rail has a **Saved** tab with a search over names and SQL. A click opens the query in a new tab with
+  its name; **Insert** puts it at the cursor. It does not run by itself.
+- `+` in the tab, or **Save Query…** in the editor's menu, saves the selection, or the whole tab when nothing is selected.
+- The editor's completion offers saved queries by name, after the names of the database, and inserts the SQL.
+- When a connection is deleted, its saved queries stay and become visible for all connections.
+
+**Acceptance criteria:**
+- A query for connection A shows for A and not for B; one for all connections shows for both, sorted by name
+- An edit can change the name, the SQL, and the scope
+- An empty name or empty SQL → an error, and nothing is saved
+- Delete connection A → its queries show for B
+
+**Verification procedure:**
+1. Select one of two statements, right-click → **Save Query…** → the dialog has the selected text; save it as "ann"
+2. Type `ann` in the editor → the completion list has it with "saved query"; Enter inserts the SQL
+3. Open the **Saved** tab, search for a word of the SQL, click the row → a new tab with the name "ann"
+
 ### BASED-HISTORY-UI: Query history panel
 **Applies to:** based (ui)
 **Test category:** manual

@@ -6,6 +6,7 @@
 import * as monaco from "monaco-editor";
 import { flushDocument, getLspClient, uriForTab } from "./manager";
 import { allModels } from "../editorModels";
+import { useStore } from "../store";
 
 interface LspRange {
   start: { line: number; character: number };
@@ -104,6 +105,26 @@ export function registerLspProviders(): void {
       } catch {
         return { suggestions: [] };
       }
+    },
+  });
+
+  // Traces: BASED-SAVED-QUERIES
+  monaco.languages.registerCompletionItemProvider("sql", {
+    provideCompletionItems(model, position) {
+      const word = model.getWordUntilPosition(position);
+      const before = model.getValueInRange({ startLineNumber: position.lineNumber, startColumn: 1, endLineNumber: position.lineNumber, endColumn: word.startColumn });
+      if (!uriOf(model) || !word.word || before.endsWith(".")) return { suggestions: [] };
+      const range = { startLineNumber: position.lineNumber, startColumn: word.startColumn, endLineNumber: position.lineNumber, endColumn: position.column };
+      return {
+        suggestions: useStore.getState().savedQueries.map((q) => ({
+          label: { label: q.name, description: "saved query" },
+          kind: monaco.languages.CompletionItemKind.Snippet,
+          documentation: q.sql,
+          insertText: q.sql,
+          sortText: `~${q.name}`,
+          range,
+        })),
+      };
     },
   });
 

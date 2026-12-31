@@ -4,7 +4,7 @@ import { getModel } from "../editorModels";
 import { useStore } from "../store";
 import { monoFont, syncMonacoTheme } from "../theme";
 import { attachVim, VIM_STATUS_NODE_ID, type VimAttachment } from "../vimMode";
-import { registerEditor, runFromEditor } from "../editorRun";
+import { registerEditor, runFromEditor, textForSaving } from "../editorRun";
 
 export function EditorPane({ tabId, initialContent }: { tabId: string; initialContent: string }) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -52,6 +52,14 @@ export function EditorPane({ tabId, initialContent }: { tabId: string; initialCo
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void useStore.getState().saveTab(tabId));
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyS, () => void useStore.getState().saveTab(tabId, { as: true }));
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyO, () => void useStore.getState().openSqlFile());
+
+    editor.addAction({
+      id: "based.saveQuery",
+      label: "Save Query…",
+      contextMenuGroupId: "9_cutcopypaste",
+      contextMenuOrder: 9,
+      run: () => useStore.setState((s) => ({ savedQueryDialog: { sql: textForSaving(), connectionId: s.activeConnectionId } })),
+    });
 
     // BASED-UI-A11Y-KEYBOARD: take focus only when a user action asked for this tab's editor.
     const takeFocus = (want: string | null) => {

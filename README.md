@@ -320,6 +320,9 @@ doesn't kill the rest), multiple result sets per run each with their own grid an
 mid-query (toolbar button or Ctrl+Break), and real SQL Server error text with line numbers, never a
 generic failure. A `Query 3` tab renames itself to something like `select Customers` on its first
 successful run, derived from the SQL by a simple tokenizer (deliberately not a full parser).
+
+Saved queries: right-click in the editor and choose **Save Query…** to keep a query under a name, for one connection
+or for all. Find it in the **Saved** tab of the left rail, or type its name in the editor.
 </details>
 
 <details>
