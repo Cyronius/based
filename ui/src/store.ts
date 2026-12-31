@@ -325,6 +325,7 @@ export interface AppState {
   transferSource: Array<{ schema: string; name: string }> | null;
   setTransferSource(tables: Array<{ schema: string; name: string }> | null): void;
   startTransfer(request: TransferRequest, to: string): Promise<void>;
+  goToOpen: boolean;
   rightRailOpen: boolean;
   banner: string | null;
   /** BASED-CONN-SWITCH-FAILURE: the last connect that failed, shown with Retry / Edit actions. */
@@ -443,6 +444,7 @@ export interface AppState {
   setNewTableOpen(open: boolean): void;
   /** The form that this engine has: the designer tab, or the LanceDB dialog. */
   newTable(): void;
+  setGoToOpen(open: boolean): void;
   toggleRightRail(): void;
   setBanner(banner: string | null): void;
   dismissConnectFailure(): void;
@@ -946,6 +948,7 @@ export const useStore = create<AppState>((set, get) => {
     dialog: { mode: "closed" },
     newTableOpen: false,
     transferSource: null,
+    goToOpen: false,
     rightRailOpen: false,
     docsSection: null,
     banner: null,
@@ -1868,6 +1871,9 @@ export const useStore = create<AppState>((set, get) => {
       get().openDesignTab(usual ? schemaFilter || (schemas.includes(usual) ? usual : (schemas[0] ?? usual)) : "", null);
     },
 
+    setGoToOpen(goToOpen) {
+      set({ goToOpen: goToOpen && !!get().activeConnectionId });
+    },
     setNewTableOpen(newTableOpen) {
       set({ newTableOpen });
     },

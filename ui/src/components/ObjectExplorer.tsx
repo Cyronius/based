@@ -1,17 +1,20 @@
 // Traces: BASED-UI-EXPLORER (manual), BASED-UI-SCRIPT-AS (multi-select + Script as),
-//         BASED-EXPLORER-ACTION (settings-driven double-click)
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+//         BASED-EXPLORER-ACTION (settings-driven double-click), BASED-EXPLORER-FILTER
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useStore } from "../store";
 import type { DbObject, DbObjectType } from "../api/types";
 import { profileFor } from "../lib/engineProfile";
+import { matchesFilter } from "../lib/objectMatch";
+import { OBJECT_GLYPHS, openObject } from "../lib/openObject";
+import { accel } from "../platform";
 import { ExplorerContextMenu } from "./ExplorerContextMenu";
 import { IconButton } from "./IconButton";
 
-const GROUPS: Array<{ type: DbObjectType; label: string; glyph: string }> = [
-  { type: "table", label: "Tables", glyph: "▦" },
-  { type: "view", label: "Views", glyph: "◫" },
-  { type: "procedure", label: "Stored Procedures", glyph: "≡" },
-  { type: "function", label: "Functions", glyph: "λ" },
+const GROUPS: Array<{ type: DbObjectType; label: string }> = [
+  { type: "table", label: "Tables" },
+  { type: "view", label: "Views" },
+  { type: "procedure", label: "Stored Procedures" },
+  { type: "function", label: "Functions" },
 ];
 
 const keyOf = (o: DbObject) => `${o.type}:${o.schema}.${o.name}`;
@@ -19,12 +22,7 @@ const keyOf = (o: DbObject) => `${o.type}:${o.schema}.${o.name}`;
 export function ObjectExplorer() {
   const objects = useStore((s) => s.objects);
   const schemaFilter = useStore((s) => s.schemaFilter);
-  const openTableTab = useStore((s) => s.openTableTab);
-  const openRoutineTab = useStore((s) => s.openRoutineTab);
-  const scriptObjects = useStore((s) => s.scriptObjects);
   const capabilities = useStore((s) => s.capabilities);
-  const explorerTableAction = useStore((s) => s.explorerTableAction);
-  const explorerRoutineAction = useStore((s) => s.explorerRoutineAction);
   const status = useStore((s) => s.status);
   const activeConnectionId = useStore((s) => s.activeConnectionId);
   const connections = useStore((s) => s.connections);
@@ -50,13 +48,21 @@ export function ObjectExplorer() {
     ? GROUPS.filter((g) => !noRoutines || g.type === "table" || g.type === "view")
     : GROUPS.filter((g) => g.type === "table");
 
+  const [filter, setFilter] = useState("");
+  const filtering = filter.trim() !== "";
+  useEffect(() => setFilter(""), [activeConnectionId]);
+  const inSchema = useMemo(
+    () => (namespaced && schemaFilter ? objects.filter((o) => o.schema === schemaFilter) : objects),
+    [objects, schemaFilter, namespaced],
+  );
   const grouped = useMemo(() => {
-    const filtered = namespaced && schemaFilter ? objects.filter((o) => o.schema === schemaFilter) : objects;
     const map = new Map<DbObjectType, DbObject[]>();
     for (const g of groups) map.set(g.type, []);
-    for (const o of filtered) map.get(o.type)?.push(o);
+    for (const o of inSchema) if (matchesFilter(o, filter)) map.get(o.type)?.push(o);
     return map;
-  }, [objects, schemaFilter, namespaced, groups]);
+  }, [inSchema, filter, groups]);
+  // A match in a collapsed group must not stay hidden.
+  const isCollapsedGroup = (type: DbObjectType) => !filtering && (collapsed[type] ?? false);
 
   const displayName = (o: DbObject) =>
     namespaced ? (schemaFilter ? o.name : `${o.schema}.${o.name}`) : o.schema ? `${o.schema}/${o.name}` : o.name;
@@ -99,27 +105,6 @@ export function ObjectExplorer() {
     setMenu({ x: e.clientX, y: e.clientY });
   }
 
-  // Traces: BASED-EXPLORER-ACTION — settings-driven default, degraded to what the engine supports.
-  function handleDoubleClick(o: DbObject) {
-    if (o.type === "table" || o.type === "view") {
-      let action = explorerTableAction;
-      if (action === "sql" && !capabilities?.sql) action = "details";
-      if (action === "script-create" && !capabilities?.script) action = "details";
-      if (action === "script-create") {
-        void scriptObjects([{ schema: o.schema, name: o.name, type: o.type }], "create");
-        return;
-      }
-      void openTableTab(o.schema, o.name, o.type, action);
-      return;
-    }
-    const action = capabilities?.script ? explorerRoutineAction : "details";
-    if (action === "script-create") {
-      void scriptObjects([{ schema: o.schema, name: o.name, type: o.type }], "create");
-      return;
-    }
-    void openRoutineTab(o.schema, o.name, o.type);
-  }
-
   // Traces: BASED-UI-A11Y-KEYBOARD — the explorer is a tree with one tab stop (roving tabindex).
   const treeRef = useRef<HTMLDivElement>(null);
   const [focusKey, setFocusKey] = useState<string | null>(null);
@@ -127,8 +112,9 @@ export function ObjectExplorer() {
   type Node = { key: string; group: DbObjectType; obj: DbObject | null; index: number; label: string };
   const nodes: Node[] = [];
   for (const g of groups) {
+    if (filtering && !grouped.get(g.type)?.length) continue;
     nodes.push({ key: `group:${g.type}`, group: g.type, obj: null, index: -1, label: g.label });
-    if (!(collapsed[g.type] ?? false)) {
+    if (!isCollapsedGroup(g.type)) {
       (grouped.get(g.type) ?? []).forEach((o, index) => nodes.push({ key: keyOf(o), group: g.type, obj: o, index, label: displayName(o) }));
     }
   }
@@ -142,7 +128,7 @@ export function ObjectExplorer() {
     const at = nodes.findIndex((n) => n.key === tabStop);
     const node = nodes[at];
     if (!node) return;
-    const groupCollapsed = collapsed[node.group] ?? false;
+    const groupCollapsed = isCollapsedGroup(node.group);
     const move = (i: number) => {
       const n = nodes[Math.max(0, Math.min(nodes.length - 1, i))];
       if (n) focusNode(n.key);
@@ -159,7 +145,7 @@ export function ObjectExplorer() {
       if (!node.obj && !groupCollapsed) setCollapsed({ ...collapsed, [node.group]: true });
       else if (node.obj) focusNode(`group:${node.group}`);
     } else if (e.key === "Enter") {
-      if (node.obj) handleDoubleClick(node.obj);
+      if (node.obj) openObject(node.obj);
       else setCollapsed({ ...collapsed, [node.group]: !groupCollapsed });
     } else if (e.key === " " && node.obj) {
       setSelected(new Set([node.key]));
@@ -188,81 +174,108 @@ export function ObjectExplorer() {
     return <div className="p-4 text-faint text-[length:var(--fs-base)] italic">No connection.</div>;
   }
 
+  const firstMatch = nodes.find((n) => n.obj);
   return (
-    <div
-      ref={treeRef}
-      role="tree"
-      aria-label="Database objects"
-      aria-multiselectable="true"
-      className="h-full overflow-y-auto py-1"
-      onKeyDown={onTreeKey}
-    >
-      {groups.map((g) => {
-        const items = grouped.get(g.type) ?? [];
-        const isCollapsed = collapsed[g.type] ?? false;
-        // Traces: BASED-LANCE-CREATE-TABLE-UI — the "+" beside Tables opens the New Table dialog.
-        // It sits next to (not inside) the collapse toggle: buttons don't nest.
-        const canAdd = g.type === "table" && (!!capabilities?.createTable || !!capabilities?.tableDesign) && status === "connected";
-        return (
-          <section key={g.type}>
-            <div className="flex items-center pr-1 hover:bg-ink-900 group">
-              <button
-                data-node={`group:${g.type}`}
-                role="treeitem"
-                aria-level={1}
-                aria-expanded={!isCollapsed}
-                tabIndex={tabStop === `group:${g.type}` ? 0 : -1}
-                className="flex-1 min-w-0 flex items-center gap-2 px-3 py-1.5 focus-visible:outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-brass)]"
-                onFocus={() => setFocusKey(`group:${g.type}`)}
-                onClick={() => setCollapsed({ ...collapsed, [g.type]: !isCollapsed })}
-              >
-                <span className={`text-faint text-[length:var(--fs-xs)] transition-transform ${isCollapsed ? "" : "rotate-90"}`}>▶</span>
-                <span className="ledger-label group-hover:text-muted">{g.label}</span>
-                <span className="ml-auto text-[length:var(--fs-xs)] font-mono text-faint">{items.length}</span>
-              </button>
-              {canAdd && (
-                <IconButton
-                  size="sm"
-                  title="New table"
-                  aria-label="New table"
-                  className="shrink-0 text-faint opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-brass"
-                  onClick={newTable}
+    <div className="h-full flex flex-col">
+      <div className="relative px-3 py-1.5 shrink-0">
+        <input
+          className="w-full pl-2 pr-8 py-1 rounded border border-line bg-ink-900 text-paper text-[length:var(--fs-sm)] focus:outline-none focus:border-brass-soft"
+          placeholder="Filter objects…"
+          aria-label="Filter objects"
+          title={`Filter this list by name. Go to any object: ${accel("P")}`}
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && filter) setFilter("");
+            else if (e.key === "ArrowDown" && nodes[0]) focusNode((filtering && firstMatch ? firstMatch : nodes[0]).key);
+            else if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && filtering && firstMatch?.obj) openObject(firstMatch.obj);
+            else return;
+            e.preventDefault();
+          }}
+        />
+        {filter && (
+          <IconButton size="sm" title="Clear filter" aria-label="Clear filter" className="absolute right-3 top-1/2 -translate-y-1/2 text-faint hover:text-paper" onClick={() => setFilter("")}>
+            ✕
+          </IconButton>
+        )}
+      </div>
+      {filtering && !firstMatch && <div className="px-4 py-2 text-faint text-[length:var(--fs-base)] italic">No object has this name.</div>}
+      <div
+        ref={treeRef}
+        role="tree"
+        aria-label="Database objects"
+        aria-multiselectable="true"
+        className="flex-1 min-h-0 overflow-y-auto pb-1"
+        onKeyDown={onTreeKey}
+      >
+        {groups.map((g) => {
+          const items = grouped.get(g.type) ?? [];
+          const isCollapsed = isCollapsedGroup(g.type);
+          if (filtering && items.length === 0) return null;
+          // Traces: BASED-LANCE-CREATE-TABLE-UI — the "+" beside Tables opens the New Table dialog.
+          // It sits next to (not inside) the collapse toggle: buttons don't nest.
+          const canAdd = g.type === "table" && (!!capabilities?.createTable || !!capabilities?.tableDesign) && status === "connected";
+          return (
+            <section key={g.type}>
+              <div className="flex items-center pr-1 hover:bg-ink-900 group">
+                <button
+                  data-node={`group:${g.type}`}
+                  role="treeitem"
+                  aria-level={1}
+                  aria-expanded={!isCollapsed}
+                  tabIndex={tabStop === `group:${g.type}` ? 0 : -1}
+                  className="flex-1 min-w-0 flex items-center gap-2 px-3 py-1.5 focus-visible:outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-brass)]"
+                  onFocus={() => setFocusKey(`group:${g.type}`)}
+                  onClick={() => setCollapsed({ ...collapsed, [g.type]: !isCollapsed })}
                 >
-                  +
-                </IconButton>
-              )}
-            </div>
-            {!isCollapsed &&
-              items.map((o, index) => {
-                const isSelected = selected.has(keyOf(o));
-                return (
-                  <div
-                    key={`${o.schema}.${o.name}`}
-                    data-node={keyOf(o)}
-                    role="treeitem"
-                    aria-level={2}
-                    aria-selected={isSelected}
-                    tabIndex={tabStop === keyOf(o) ? 0 : -1}
-                    onFocus={() => setFocusKey(keyOf(o))}
-                    className={`flex items-center gap-2 pl-8 pr-3 py-[3px] text-[length:var(--fs-base)] select-none cursor-pointer focus-visible:outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-brass)] ${
-                      isSelected ? "bg-ink-850 text-paper" : "text-paper-dim hover:bg-ink-900 hover:text-paper"
-                    }`}
-                    title={`${displayName(o)} — double-click to open`}
-                    onClick={(e) => handleClick(e, o, index)}
-                    onContextMenu={(e) => handleContextMenu(e, o, index)}
-                    onDoubleClick={() => handleDoubleClick(o)}
+                  <span className={`text-faint text-[length:var(--fs-xs)] transition-transform ${isCollapsed ? "" : "rotate-90"}`}>▶</span>
+                  <span className="ledger-label group-hover:text-muted">{g.label}</span>
+                  <span className="ml-auto text-[length:var(--fs-xs)] font-mono text-faint">{items.length}</span>
+                </button>
+                {canAdd && (
+                  <IconButton
+                    size="sm"
+                    title="New table"
+                    aria-label="New table"
+                    className="shrink-0 text-faint opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-brass"
+                    onClick={newTable}
                   >
-                    <span className="text-faint text-[length:var(--fs-sm)] w-3 text-center">{g.glyph}</span>
-                    <span className="truncate font-mono text-[length:var(--fs-sm)]">{displayName(o)}</span>
-                  </div>
-                );
-              })}
-          </section>
-        );
-      })}
-      {menu && selectedObjects.length > 0 && (
-        <ExplorerContextMenu objects={selectedObjects} x={menu.x} y={menu.y} onClose={() => setMenu(null)} />
-      )}
+                    +
+                  </IconButton>
+                )}
+              </div>
+              {!isCollapsed &&
+                items.map((o, index) => {
+                  const isSelected = selected.has(keyOf(o));
+                  return (
+                    <div
+                      key={`${o.schema}.${o.name}`}
+                      data-node={keyOf(o)}
+                      role="treeitem"
+                      aria-level={2}
+                      aria-selected={isSelected}
+                      tabIndex={tabStop === keyOf(o) ? 0 : -1}
+                      onFocus={() => setFocusKey(keyOf(o))}
+                      className={`flex items-center gap-2 pl-8 pr-3 py-[3px] text-[length:var(--fs-base)] select-none cursor-pointer focus-visible:outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-brass)] ${
+                        isSelected ? "bg-ink-850 text-paper" : "text-paper-dim hover:bg-ink-900 hover:text-paper"
+                      }`}
+                      title={`${displayName(o)} — double-click to open`}
+                      onClick={(e) => handleClick(e, o, index)}
+                      onContextMenu={(e) => handleContextMenu(e, o, index)}
+                      onDoubleClick={() => openObject(o)}
+                    >
+                      <span className="text-faint text-[length:var(--fs-sm)] w-3 text-center">{OBJECT_GLYPHS[g.type]}</span>
+                      <span className="truncate font-mono text-[length:var(--fs-sm)]">{displayName(o)}</span>
+                    </div>
+                  );
+                })}
+            </section>
+          );
+        })}
+        {menu && selectedObjects.length > 0 && (
+          <ExplorerContextMenu objects={selectedObjects} x={menu.x} y={menu.y} onClose={() => setMenu(null)} />
+        )}
+      </div>
     </div>
   );
 }

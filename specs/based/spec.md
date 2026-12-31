@@ -2020,6 +2020,37 @@ The explorer is a `tree` with one tab stop (roving tabindex): ↑/↓/Home/End m
 
 **Verification procedure:** connect to dev DB → four groups with counts; collapse/expand works; double-click a table → details tab shows its columns with PK marked; double-click a stored procedure or function → routine tab shows its parameters and definition text (previously not double-clickable at all). Keyboard only: Tab into the tree → arrows move, typing "ord" jumps to the first object starting with it, Enter opens it, Shift+F10 opens the menu.
 
+### BASED-EXPLORER-FILTER: Filter the object explorer by name
+**Applies to:** based (ui)
+**Test category:** unit (the match) + manual
+
+A field above the tree keeps only the objects whose `schema.name` has every typed word. While it has text,
+groups without a match are hidden and collapsed groups show their matches. Enter opens the first match, ↓ moves
+into the tree, and Esc clears the field. A new connection starts with an empty field. The schema filter still applies.
+
+**Acceptance criteria:**
+- "sales order" keeps `sales.OrderLines`, in any case and word order
+- `[`, `%`, and other special characters are plain text
+- "Script as" applies only to rows that are visible
+
+**Verification procedure:** collapse Tables → type part of a table name → the table shows, with the count of
+matches → ↓ then Enter opens it → Esc in the field brings back the collapsed group.
+
+### BASED-GO-TO-OBJECT: Go to an object by name
+**Applies to:** based (ui)
+**Test category:** unit (the order) + manual
+
+Ctrl+P (⌘P on macOS) opens a dialog that finds any table, view, procedure, or function of the current database,
+also one that the schema filter hides. It shows at most 50 objects, best match first: the exact name, names that start with
+the text, a schema that starts with it, words that start with it, other places, then the first letters of the
+words. Enter opens the object with the action of `BASED-EXPLORER-ACTION`.
+
+**Acceptance criteria:**
+- "orders" puts `Orders` before `PreOrders`; "sales.ord" finds `sales.Orders`; "uog" finds `usp_order_get`
+
+**Verification procedure:** in the editor (also in vim mode), press Ctrl+P → type → ↓ and Enter open the
+second match, and the editor text does not change. Without a connection, Ctrl+P does nothing.
+
 ### BASED-UI-SCRIPT-AS: Explorer multi-select + Script as
 **Applies to:** based (ui)
 **Test category:** manual
@@ -3018,6 +3049,7 @@ Pause/Break key so cancel is the macOS-conventional ⌘. instead.
 | Ctrl+S | ⌘S | Save tab to `.sql` (overwrites in place when file-backed) |
 | Ctrl+Shift+S | ⇧⌘S | Save to a new `.sql` file |
 | Ctrl+O | ⌘O | Open a `.sql` file |
+| Ctrl+P | ⌘P | Go to an object by name (BASED-GO-TO-OBJECT) |
 | Ctrl+T | ⌘T | New query tab |
 | Ctrl+W | ⌘W | Close the active tab (⌘W deliberately shadows the OS close-window meaning — tabs behave like browser tabs; the menu's Close Window is ⇧⌘W) |
 | Ctrl+Shift+T | ⇧⌘T | Reopen the last closed batch of tabs (BASED-TAB-REOPEN) |
