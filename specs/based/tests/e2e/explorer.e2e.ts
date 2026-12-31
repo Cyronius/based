@@ -1,4 +1,4 @@
-// Traces: BASED-UI-EXPLORER, BASED-EXPLORER-FILTER, BASED-EXPLORER-CATALOG, BASED-DIAGRAM-UI
+// Traces: BASED-UI-EXPLORER, BASED-EXPLORER-REFRESH, BASED-EXPLORER-FILTER, BASED-EXPLORER-CATALOG, BASED-DIAGRAM-UI
 import { expect, test } from "./fixtures";
 
 test.beforeEach(async ({ core, app }) => {
@@ -71,4 +71,22 @@ test("the diagram shows the tables and their links", async ({ app }) => {
   const diagram = app.main.getByRole("application");
   await expect(diagram.getByRole("group").filter({ hasText: "orders" }).first()).toBeVisible();
   await expect(diagram.locator(".react-flow__edge")).toHaveCount(2);
+});
+
+test("the explorer follows CREATE, ALTER, and DROP in a query", async ({ app }) => {
+  await app.run("create table bills(id integer primary key)");
+  await expect(app.object("bills")).toBeVisible();
+  await app.run("alter table bills rename to invoices");
+  await expect(app.object("invoices")).toBeVisible();
+  await expect(app.object("bills")).toBeHidden();
+  await app.run("drop table invoices; select nope");
+  await expect(app.object("invoices")).toBeHidden();
+});
+
+test("the explorer waits for the commit of an open transaction", async ({ app }) => {
+  await app.run("begin; create table bills(id integer primary key)");
+  await expect(app.main.getByText("Transaction open", { exact: true })).toBeVisible();
+  await expect(app.object("bills")).toBeHidden();
+  await app.button("Commit").click();
+  await expect(app.object("bills")).toBeVisible();
 });

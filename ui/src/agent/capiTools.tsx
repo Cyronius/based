@@ -17,7 +17,7 @@ import type { EngineCapabilities, MutationResult, TableColumn } from "../api/typ
 import { capiToolDefs, filterToolsByCapabilities } from "./capiToolDefs";
 import { useStore, type QueryTabState } from "../store";
 import { buildTabContext, serializeResultRows } from "./tabContext";
-import { describeStatements, isDestructive, type StatementInfo } from "@based/sql";
+import { changesObjects, describeStatements, isDestructive, type StatementInfo } from "@based/sql";
 import { activeDialect, activeProfile } from "../lib/engineProfile";
 
 let pendingResolve: ((v: string) => void) | null = null;
@@ -164,6 +164,7 @@ function ApprovalCard({ args }: { args: { sql?: string; reason?: string } }) {
     setPhase("running");
     try {
       const res = await runAgentMutation(sql);
+      if (changesObjects(sql, dialect)) void useStore.getState().refreshObjects().catch(() => {});
       const text = summarize(res);
       setFailed(res.status === "error");
       setOutcome(text);
