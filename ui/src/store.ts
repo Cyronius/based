@@ -316,7 +316,8 @@ export interface AppState {
   saveAiProfile(input: AiProfileInput): Promise<AiProfile>;
   deleteAiProfile(id: string): Promise<void>;
   setActiveAiProfile(id: string): Promise<void>;
-  connect(connectionId: string, database?: string): Promise<void>;
+  /** `resume` keeps the tabs of the window. */
+  connect(connectionId: string, database?: string, opts?: { resume?: boolean }): Promise<void>;
   disconnect(): Promise<void>;
   setDatabase(database: string): Promise<void>;
   setSchemaFilter(schema: string): void;
@@ -969,7 +970,7 @@ export const useStore = create<AppState>((set, get) => {
       set({ activeAiProfileId: s.activeAiProfileId });
     },
 
-    async connect(connectionId, database) {
+    async connect(connectionId, database, opts) {
       const outgoingId = get().activeConnectionId;
       const previousStatus = get().status;
       // Traces: BASED-HELP-DOCS — a help tab opened with no connection had nowhere to persist to,
@@ -1000,6 +1001,19 @@ export const useStore = create<AppState>((set, get) => {
           method: "POST",
           body: JSON.stringify({ connectionId, database }),
         });
+        // BASED-UI-SESSION-RESUME: the window never left this connection, so its tabs are the current ones.
+        if (opts?.resume) {
+          set({
+            status: "connected",
+            database: res.database,
+            databases: res.databases,
+            schemas: res.schemas,
+            objects: res.objects,
+            capabilities: res.capabilities,
+          });
+          persistTabsSoon();
+          return;
+        }
         // BASED-CONN-SWITCH-CACHE: a connection already visited this session (in this window)
         // restores instantly from the in-memory cache instead of refetching/discarding its tabs.
         const cached = database === undefined ? connectionCache.get(connectionId) : undefined;
@@ -1107,7 +1121,7 @@ export const useStore = create<AppState>((set, get) => {
       resumePromise = (async () => {
         try {
           for (let attempt = 1; attempt <= RESUME_MAX_ATTEMPTS; attempt++) {
-            await get().connect(activeConnectionId, database ?? undefined);
+            await get().connect(activeConnectionId, database ?? undefined, { resume: true });
             if (get().status === "connected") return true;
             if (attempt < RESUME_MAX_ATTEMPTS) {
               set({ status: "reconnecting", statusDetail: "server connection lost" });
@@ -1324,7 +1338,6 @@ export const useStore = create<AppState>((set, get) => {
 
     activateTab(id) {
       set({ activeTabId: id });
-      void saveWindowState({ activeTabId: id }).catch(() => {});
     },
 
     reorderTab(draggedId, targetId, position) {
@@ -1696,6 +1709,15 @@ export const useStore = create<AppState>((set, get) => {
 // bounded-backoff resume the SSE trigger uses, then reporting whether the session came back so the
 // client can retry the failed request.
 setSessionHealer(() => useStore.getState().resumeSession());
+
+// Traces: BASED-WINDOW-RESTORE — here, because a tab becomes active in many ways besides a click.
+let activeTabTimer: ReturnType<typeof setTimeout> | undefined;
+useStore.subscribe((s, before) => {
+  if (s.activeTabId === before.activeTabId || !s.activeTabId) return;
+  // The delay skips the first tab, which a restored window shows before its last active one.
+  clearTimeout(activeTabTimer);
+  activeTabTimer = setTimeout(() => void saveWindowState({ activeTabId: useStore.getState().activeTabId }).catch(() => {}), 100);
+});
 
 export function activeQueryTab(state: AppState): QueryTabState | null {
   const tab = state.tabs.find((t) => t.id === state.activeTabId);
