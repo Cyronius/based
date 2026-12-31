@@ -183,6 +183,84 @@ A running execution shall be cancellable; cancellation ends the stream promptly 
 - Cancel during `WAITFOR DELAY '00:00:30'` completes the execution as cancelled in < 5 s
 - A subsequent `SELECT 1` on the same adapter succeeds
 
+### BASED-TAB-SESSION: One database session per query tab
+**Applies to:** based (core, ui)
+**Test category:** unit + integration
+
+On an engine with `capabilities.transactions`, each query tab shall have its own database
+connection. It opens on the tab's first run and serves every later run, so temporary tables, `SET`
+options, and transactions carry over to the next run and stay out of other tabs. The exception is
+`SET STATISTICS`, which based sets for each batch (BASED-EXEC-PLAN, BASED-CLIENT-STATS).
+
+- A tab runs one text at a time; a second run is refused.
+- An idle session with no open transaction closes after 30 minutes. An idle connection keeps an
+  Azure SQL serverless database awake, which costs money.
+- A session whose connection was lost opens a new one on the next run and says that temporary tables
+  and `SET` options are gone. If a transaction was open, BASED-TAB-TRANSACTION applies instead.
+- Closing the tab, switching the connection or database, and closing the window close the session.
+- A run with no tab (the agent, an export) uses the shared pool. If it leaves a transaction open,
+  based rolls it back and reports an error, because the next caller gets the same connection.
+
+**Acceptance criteria (unit — `unit.mssqlSession.test.ts`):**
+- Two runs in one tab → one connection
+- Connection lost, no open transaction → the next run succeeds on a new connection, with a notice
+- A second run, Commit, or Rollback during a run → refused
+- Close → the connection closes and the session opens no other
+
+**Acceptance criteria (integration — `integration.mssql.test.ts`, live server):**
+- `#t` made in tab A → the next run in A reads it, and tab B gets an error
+- `BEGIN TRAN; SELECT 1` with no tab → error, and the next pooled run sees `@@TRANCOUNT` 0
+
+### BASED-TAB-TRANSACTION: Auto-commit, manual commit, Commit, and Roll back
+**Applies to:** based (core, ui)
+**Test category:** unit + integration + manual
+
+Auto-commit is the default. In manual mode the first statement opens a transaction, and only Commit
+or Roll back ends it. The mode belongs to the tab and is not saved. The tab reports the state that the
+server gives, so a `BEGIN TRAN` typed in the editor shows as open too.
+
+- While a transaction is open, the tab strip marks the tab, the toolbar shows "Transaction open",
+  and the mode cannot change.
+- Commit and Roll back end every nesting level.
+- **A lost connection never retries work from an open transaction.** The next run or Commit fails,
+  says that the server rolled the transaction back, and sends nothing. This also applies when core
+  restarted: the run request carries the state that the tab shows, and core answers
+  `409 transaction-lost`.
+- When an error ends the transaction (a deadlock, `XACT_ABORT`), the run says so.
+
+**Acceptance criteria:**
+- `BEGIN TRAN` → `{ mode: "auto", open: true }`; Roll back → open `false`, and the change is gone
+- Manual mode → the server gets `SET IMPLICIT_TRANSACTIONS ON` before the first statement
+- Mode change with an open transaction → refused
+- Connection lost with an open transaction → the next run is an error and opens no connection; Commit
+  is an error; the run after that succeeds
+- API: `POST /api/session/tab-transaction` `{ tabId, action }` returns the new state
+
+### BASED-TAB-TRANSACTION-CLOSE: Ask before an open transaction is lost
+**Applies to:** based (core, ui, shell-tauri)
+**Test category:** unit + integration + manual
+
+Before an action ends the session of a tab with an open transaction, based shall ask. The actions are:
+close tabs, switch connection, switch database, delete the active connection, and close the window.
+The question has no setting, because the loss cannot be undone. In the app, the answers are Cancel,
+Roll back, and Commit; the action continues only after a successful Commit. A manual-mode run in
+progress counts as open. For a window, the shell asks core for the count
+(`GET /api/session/open-transactions`) and shows a native dialog with "Close and roll back" and
+Cancel. No answer from core within 1 second closes the window.
+
+**Acceptance criteria (unit — `unit.tabTransactions.test.ts`):**
+- Only query tabs with an open transaction, or a manual run in progress, are held
+- Closing a subset looks only at that subset
+
+**Verification procedure (manual):**
+1. SQL Server tab → click Auto-commit → run an `UPDATE` → the tab shows the mark and "Transaction open"
+2. Close the tab → Cancel keeps it → close again → "Commit and close tab" → another tab reads the change
+3. Open a transaction → switch database → the same question appears
+4. Open a transaction → close the window → the native dialog appears → Cancel keeps the window
+   → "Close and roll back" closes it, and the change is gone
+
+**Known limit:** Quit from the macOS menu does not ask.
+
 ### BASED-ERROR-TEXT: Real SQL error text
 **Applies to:** based (core)
 **Test category:** integration
@@ -3170,7 +3248,7 @@ The connection dialog gains an Engine selector (SQL Server / LanceDB); LanceDB s
 **Applies to:** based (core, ui)
 **Test category:** manual
 
-`GET /api/session/state` and `POST /api/session/connect`'s responses both carry `capabilities: EngineCapabilities | null` — the live adapter's full capability object, or `null` when disconnected. Alongside `{sql, search, write, orderedBrowse, script, relations}` it carries the fields BASED-AGENT-SURFACE-VARIANT generates the agent surface from (`engine`, `variant`, `containers`, `wherePredicate`, `structuredFilters`, `countRows`, `takeByKey`, `indexIntrospect`), so the UI, the server routes, and the agent all gate on one object rather than three parallel notions of what an engine can do. The frontend store keeps a `capabilities` field set from every connect response and resets it to `null` on disconnect; `TableDetailsView`'s SQL-tab gate and index panel, `TableDataGrid`'s Browse/Search toggle, `TabStrip`'s "+" new-query button, the store's `newQueryTab` guard and its index/row-count fetches, and the frontend agent tool map (`capiToolsFor`) all read it instead of hand-rolling `engineOf(conn) === "mssql"`. (Capabilities may be **dynamic per config**: the Lance adapter reports `sql: true` locally and `false` on Cloud.)
+`GET /api/session/state` and `POST /api/session/connect`'s responses both carry `capabilities: EngineCapabilities | null` — the live adapter's full capability object, or `null` when disconnected. Alongside `{sql, search, write, orderedBrowse, script, relations}` it carries the fields BASED-AGENT-SURFACE-VARIANT generates the agent surface from (`engine`, `variant`, `containers`, `wherePredicate`, `structuredFilters`, `countRows`, `takeByKey`, `transactions`, `indexIntrospect`), so the UI, the server routes, and the agent all gate on one object rather than three parallel notions of what an engine can do. The frontend store keeps a `capabilities` field set from every connect response and resets it to `null` on disconnect; `TableDetailsView`'s SQL-tab gate and index panel, `TableDataGrid`'s Browse/Search toggle, `TabStrip`'s "+" new-query button, the store's `newQueryTab` guard and its index/row-count fetches, and the frontend agent tool map (`capiToolsFor`) all read it instead of hand-rolling `engineOf(conn) === "mssql"`. (Capabilities may be **dynamic per config**: the Lance adapter reports `sql: true` locally and `false` on Cloud.)
 
 **Verification procedure:**
 1. Connect to a SQL Server connection → the SQL tab is visible, no Search toggle appears in the Data tab

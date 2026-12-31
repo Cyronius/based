@@ -176,6 +176,9 @@ export function TabStrip() {
                   <CapiMark />
                 </span>
               )}
+              {t.kind === "query" && t.transaction.open && (
+                <span className="size-2 rounded-full border-2 border-brass shrink-0" title="Transaction open" role="img" aria-label="Transaction open" />
+              )}
               {running && <span className="size-1.5 rounded-full bg-brass pulse-soft shrink-0" />}
               <span className="truncate text-[length:var(--fs-base)]">
                 {label}

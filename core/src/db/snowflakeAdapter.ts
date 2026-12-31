@@ -158,6 +158,7 @@ export class SnowflakeAdapter implements DatabaseAdapter {
     structuredFilters: true,
     countRows: true,
     takeByKey: false,
+    transactions: false,
     indexIntrospect: false,
   };
   readonly dialect: SqlDialect = SNOWFLAKE_DIALECT;

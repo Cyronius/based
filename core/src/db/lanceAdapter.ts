@@ -87,6 +87,7 @@ export class LanceDbAdapter implements DatabaseAdapter {
       structuredFilters: false,
       countRows: true,
       takeByKey: true,
+      transactions: false,
       indexIntrospect: true,
     };
   }

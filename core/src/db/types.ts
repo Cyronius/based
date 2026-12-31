@@ -140,7 +140,21 @@ export type QueryChunk =
     }
   | { type: "cancelled" }
   /** `statementCount`: how many statements (or GO batches) the text held, when the engine split it. */
-  | { type: "done"; durationMs: number; status: "ok" | "error" | "cancelled"; statementCount?: number };
+  | {
+      type: "done";
+      durationMs: number;
+      status: "ok" | "error" | "cancelled";
+      statementCount?: number;
+      /** How the run left the tab's session (BASED-TAB-TRANSACTION); absent when the run had no session. */
+      transaction?: TransactionState;
+    };
+
+/** "manual": the first statement opens a transaction, and only Commit or Rollback ends it. */
+export type TransactionMode = "auto" | "manual";
+export interface TransactionState {
+  mode: TransactionMode;
+  open: boolean;
+}
 
 /** Per-run overrides for execute(). `capturePlan`/`captureStats` wrap the batch with
  *  SET STATISTICS XML/IO/TIME ON; `rowCap` overrides the adapter's default row cap
@@ -156,6 +170,19 @@ export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "re
 export interface QueryExecution {
   cancel(): void;
   completion: Promise<{ status: "ok" | "error" | "cancelled"; durationMs: number }>;
+}
+
+/** One query tab's own database session (BASED-TAB-SESSION). Opens on the first run. */
+export interface QuerySession {
+  readonly transaction: TransactionState;
+  /** Throws when a run is still active. */
+  execute(sql: string, onChunk: (chunk: QueryChunk) => void, opts?: ExecuteOptions): QueryExecution;
+  /** Throws when a transaction is open. */
+  setMode(mode: TransactionMode): Promise<TransactionState>;
+  commit(): Promise<TransactionState>;
+  rollback(): Promise<TransactionState>;
+  /** Cancels a run and drops the connection, which rolls back an open transaction. */
+  close(): Promise<void>;
 }
 
 /** A parameterized command for the transactional write path. `value` is the JSON-safe wire form;
@@ -472,6 +499,8 @@ export interface EngineCapabilities {
   countRows: boolean;
   /** takeRows() (fetch by key values) is implemented. */
   takeByKey: boolean;
+  /** openSession() is implemented: each query tab has its own session and can hold a transaction. */
+  transactions: boolean;
   /** getIndexes() is implemented — what makes "IVF or HNSW?" a lookup instead of a guess. */
   indexIntrospect: boolean;
 }
@@ -533,6 +562,8 @@ export interface DatabaseAdapter {
   runCommands(commands: DbCommand[]): Promise<CommandResult>;
   /** Stream a query. On an engine without `sql` capability this emits an error chunk rather than running. */
   execute(sql: string, onChunk: (chunk: QueryChunk) => void, opts?: ExecuteOptions): QueryExecution;
+  /** A session for one query tab. Present when `capabilities.transactions` is true. */
+  openSession?(): QuerySession;
   /** Unified vector/keyword/hybrid search, with based-side prefiltering, optional external
    *  reranking, and floor/delta score filtering. Present when capabilities.search is true. */
   search?(params: LanceSearchParams): Promise<SearchRows>;

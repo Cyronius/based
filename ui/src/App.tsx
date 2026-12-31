@@ -18,6 +18,7 @@ import { StatusBar } from "./components/StatusBar";
 import { ConnectionDialog } from "./components/ConnectionDialog";
 import { NewTableDialog } from "./components/NewTableDialog";
 import { CloseConfirmDialog } from "./components/CloseConfirmDialog";
+import { TransactionConfirmDialog } from "./components/TransactionConfirmDialog";
 import { ConnectFailureBanner } from "./components/ConnectFailureBanner";
 import { runFromEditor } from "./editorRun";
 import { IconButton } from "./components/IconButton";
@@ -315,6 +316,7 @@ export function App() {
       {dialog.mode !== "closed" && <ConnectionDialog />}
       <NewTableDialog />
       <CloseConfirmDialog />
+      <TransactionConfirmDialog />
     </div>
   );
 }

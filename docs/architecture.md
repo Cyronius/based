@@ -56,6 +56,10 @@ with the AI occupying the right-hand margin — the column that would otherwise 
   carry Details / Data / SQL / Embeddings sub-views.
 - **Right rail** — the agent thread, plus optional tool-driven panels.
 
+On SQL Server each query tab has its own database session (`core/src/db/mssqlSession.ts`), so an open
+transaction or a `#temp` table never reaches another tab, the explorer, or the agent. Those share a
+pool, and nothing may stay behind on it.
+
 Tabs persist across restarts per connection (a replace, not an append, so restore never accumulates
 stale tabs). Switching back to an already-visited connection restores its tabs from an in-memory
 cache with no server round-trip.

@@ -1,16 +1,14 @@
 import sql from "mssql";
 import type { TokenCredential } from "@azure/identity";
-import { splitBatchesWithLines } from "./batch";
 import { settingBool, settingStr } from "./connectionSettings";
 import { TSQL_DIALECT, type SqlDialect } from "./dialect";
 import { createCredential, mintSqlToken, type SecretProvider } from "./entra";
-import { skipsWrap, wrapBatch } from "./planWrap";
+import { errMessage, giveBack, isDead, MssqlSession, pin, runBatches } from "./mssqlSession";
 import { isRetryableError, withReconnect } from "./retry";
-import { DEFAULT_ROW_CAP, RowCollector } from "./rowcap";
+import { DEFAULT_ROW_CAP } from "./rowcap";
 import { serializeRow, serializeValue } from "./serialize";
 import { quoteIdent, qualified } from "./tableEdit";
 import type {
-  ColumnInfo,
   CommandResult,
   ConnectionConfig,
   ConnectionStatus,
@@ -22,6 +20,7 @@ import type {
   ExecuteOptions,
   QueryChunk,
   QueryExecution,
+  QuerySession,
   RelationsForeignKey,
   RelationsGraph,
   RelationsTable,
@@ -39,10 +38,6 @@ import type {
   TableTrigger,
   TestResult,
 } from "./types";
-
-/** SQL Server names the extra result set SET STATISTICS XML ON emits with this exact literal —
- *  stable across every server version and Azure SQL. Single column, one nvarchar(max) XML row. */
-const SHOWPLAN_COLUMN = "Microsoft SQL Server 2005 XML Showplan";
 
 // Traces: BASED-INDEX-INTROSPECT — the index catalog query and its row assembler, shared by
 // getTableDetails (as one recordset of its multi-set batch) and the standalone getIndexes. One
@@ -87,20 +82,6 @@ function assembleIndexes(rows: Array<Record<string, unknown>>): TableIndex[] {
 const TOKEN_REFRESH_AGE_MS = 45 * 60_000;
 const IDLE_PING_AGE_MS = 15 * 60_000;
 
-function errMessage(err: unknown): string {
-  if (!err) return "Unknown error";
-  const e = err as { message?: string; originalError?: { message?: string } };
-  const outer = e.message ?? String(err);
-  const inner = e.originalError?.message;
-  return inner && !outer.includes(inner) ? `${outer} — ${inner}` : outer;
-}
-
-function typeName(col: unknown): string {
-  const t = (col as { type?: { declaration?: { type?: string }; name?: string } | string })?.type;
-  if (typeof t === "string") return t.toLowerCase();
-  return String(t?.declaration?.type ?? t?.name ?? "").toLowerCase();
-}
-
 function parseServer(server: string): { host: string; port: number } {
   const [host, port] = server.split(",").map((s) => s.trim());
   return { host: host ?? server, port: port ? Number(port) : 1433 };
@@ -124,6 +105,7 @@ export class MssqlAdapter implements DatabaseAdapter {
     structuredFilters: true,
     countRows: true,
     takeByKey: false,
+    transactions: true,
     indexIntrospect: true,
   };
   readonly dialect: SqlDialect = TSQL_DIALECT;
@@ -153,7 +135,7 @@ export class MssqlAdapter implements DatabaseAdapter {
     this.statusCb?.(status, detail);
   }
 
-  private async buildPool(): Promise<sql.ConnectionPool> {
+  private async openPool(max: number, onError: () => void = () => {}): Promise<sql.ConnectionPool> {
     const { host, port } = parseServer(settingStr(this.cfg, "server") ?? "");
     const config: sql.config = {
       server: host,
@@ -161,7 +143,7 @@ export class MssqlAdapter implements DatabaseAdapter {
       database: this.database,
       connectionTimeout: 20_000,
       requestTimeout: 600_000,
-      pool: { max: 4, min: 0, idleTimeoutMillis: 60_000 },
+      pool: { max, min: 0, idleTimeoutMillis: 60_000 },
       options: {
         encrypt: settingBool(this.cfg, "encrypt", true),
         trustServerCertificate: settingBool(this.cfg, "trustServerCertificate", false),
@@ -178,21 +160,27 @@ export class MssqlAdapter implements DatabaseAdapter {
     } else {
       this.credential ??= createCredential(this.cfg, this.getSecret);
       const token = await mintSqlToken(this.credential!);
-      this.tokenMintedAt = Date.now();
       (config as unknown as Record<string, unknown>).authentication = {
         type: "azure-active-directory-access-token",
         options: { token },
       };
     }
     const pool = new sql.ConnectionPool(config);
-    pool.on("error", () => {
+    pool.on("error", onError);
+    await pool.connect();
+    return pool;
+  }
+
+  private async buildPool(): Promise<sql.ConnectionPool> {
+    const mintedAt = Date.now();
+    const pool = await this.openPool(4, () => {
       // Pool-level socket errors while idle (no operation in flight to trigger withPool's retry
       // path): proactively rebuild in the background so the connection is already healthy by the
       // time the user's next action runs, instead of only reacting to it.
       this.emitStatus("reconnecting", "connection lost");
       void this.backgroundReconnect();
     });
-    await pool.connect();
+    this.tokenMintedAt = mintedAt;
     return pool;
   }
 
@@ -802,128 +790,58 @@ export class MssqlAdapter implements DatabaseAdapter {
     });
   }
 
+  /** For callers with no tab: the agent, exports, and probes. Nothing may stay behind on the pooled
+   *  connection, because the next caller gets the same one. */
   execute(sqlText: string, onChunk: (chunk: QueryChunk) => void, opts: ExecuteOptions = {}): QueryExecution {
-    const batches = splitBatchesWithLines(sqlText);
-    let cancelled = false;
-    let errored = false;
-    let currentRequest: sql.Request | null = null;
-    const start = performance.now();
-
-    const completion = (async () => {
-      try {
-        const pool = await this.withPool(async (p) => {
-          if (Date.now() - this.lastActivity > IDLE_PING_AGE_MS) await p.request().query("SELECT 1");
-          return p;
-        });
-        for (const [i, batch] of batches.entries()) {
-          if (cancelled) break;
-          const batchNo = batches.length > 1 ? i + 1 : undefined;
-          const res = await this.runBatchStream(pool, batch.text, batch.startLine, batchNo, onChunk, (req) => (currentRequest = req), opts);
-          if (res.errored) errored = true;
-          if (res.cancelled) cancelled = true;
-        }
-      } catch (err) {
-        errored = true;
-        onChunk({ type: "error", message: errMessage(err) });
-      }
-      this.lastActivity = Date.now();
-      const durationMs = Math.round(performance.now() - start);
-      const status = cancelled ? "cancelled" : errored ? "error" : "ok";
-      if (cancelled) onChunk({ type: "cancelled" });
-      onChunk({ type: "done", durationMs, status, statementCount: batches.length });
-      return { status, durationMs } as const;
-    })();
-
-    return {
-      cancel: () => {
-        cancelled = true;
+    return runBatches(
+      sqlText,
+      onChunk,
+      { ...opts, rowCap: opts.rowCap ?? this.rowCap },
+      () =>
+        this.withPool(async (pool) => {
+          if (Date.now() - this.lastActivity > IDLE_PING_AGE_MS) await pool.request().query("SELECT 1");
+          return pin(pool, async (conn) => giveBack(pool, conn));
+        }),
+      async (pinned) => {
+        this.lastActivity = Date.now();
+        if (!pinned) return {};
         try {
-          currentRequest?.cancel();
-        } catch {
-          // request may already be complete
+          if (isDead(pinned.conn) || !pinned.conn.inTransaction) return {};
+          await new sql.Request(pinned.parent).batch("IF @@TRANCOUNT > 0 ROLLBACK");
+          return { error: "This run left a transaction open, so based rolled it back. Add a COMMIT to keep the changes." };
+        } catch (err) {
+          pinned.conn.close();
+          throw err;
+        } finally {
+          await pinned.release();
         }
       },
-      completion,
-    };
+    );
   }
 
-  private runBatchStream(
-    pool: sql.ConnectionPool,
-    batchSql: string,
-    batchStartLine: number,
-    batchNo: number | undefined,
-    onChunk: (chunk: QueryChunk) => void,
-    setRequest: (req: sql.Request) => void,
-    opts: ExecuteOptions,
-  ): Promise<{ errored: boolean; cancelled: boolean }> {
-    return new Promise((resolve) => {
-      const request = new sql.Request(pool);
-      request.stream = true;
-      (request as unknown as Record<string, unknown>).arrayRowMode = true;
-      setRequest(request);
-      let collector: RowCollector | null = null;
-      let planRows: string[] | null = null; // non-null while the current recordset is a showplan resultset
-      let errored = false;
-      let wasCancelled = false;
-
-      const endResultSet = () => {
-        if (planRows) {
-          onChunk({ type: "plan", format: "showplan-xml", xml: planRows.join("") });
-          planRows = null;
-          return;
-        }
-        if (!collector) return;
-        const { rowCount, truncated } = collector.finish();
-        onChunk({ type: "resultsetEnd", rowCount, truncated });
-        collector = null;
-      };
-
-      request.on("recordset", (cols: unknown) => {
-        endResultSet();
-        const arr = (Array.isArray(cols) ? cols : Object.values(cols as object)) as Array<{ name?: string }>;
-        if (arr.length === 1 && arr[0]?.name === SHOWPLAN_COLUMN) {
-          planRows = [];
-          return; // swallowed — never shown as a "Results N" grid tab
-        }
-        const columns: ColumnInfo[] = arr.map((c, i) => ({ name: c.name || `(col ${i + 1})`, type: typeName(c) }));
-        onChunk({ type: "resultset", columns });
-        collector = new RowCollector((rows) => onChunk({ type: "rows", rows }), opts.rowCap ?? this.rowCap);
-      });
-      request.on("row", (row: unknown) => {
-        const values = Array.isArray(row) ? row : Object.values(row as object);
-        if (planRows) {
-          planRows.push(String(values[0] ?? ""));
-          return;
-        }
-        collector?.push(serializeRow(values));
-      });
-      request.on("rowsaffected", (n: number) => {
-        onChunk({ type: "message", text: `(${n} row${n === 1 ? "" : "s"} affected)` });
-      });
-      request.on("info", (msg: { message: string }) => {
-        onChunk({ type: "message", text: msg.message });
-      });
-      request.on("error", (err: unknown) => {
-        const e = err as { code?: string; number?: number; lineNumber?: number };
-        if (e?.code === "ECANCEL") {
-          wasCancelled = true;
-          return;
-        }
-        errored = true;
-        const textLine = e?.lineNumber != null ? batchStartLine + e.lineNumber - 1 : undefined;
-        onChunk({ type: "error", message: errMessage(err), line: e?.lineNumber, textLine, code: e?.number, batch: batchNo });
-      });
-      request.on("done", () => {
-        endResultSet();
-        resolve({ errored, cancelled: wasCancelled });
-      });
-
-      if ((opts.capturePlan || opts.captureStats) && skipsWrap(batchSql)) {
-        onChunk({ type: "message", text: "Plan/stats capture skipped for this batch (CREATE must be the first statement)." });
-      }
-      const maybePromise = request.batch(wrapBatch(batchSql, opts)) as unknown as Promise<unknown> | undefined;
-      if (maybePromise && typeof maybePromise.catch === "function") maybePromise.catch(() => {});
-    });
+  // Traces: BASED-TAB-SESSION
+  openSession(): QuerySession {
+    return new MssqlSession(
+      () =>
+        withReconnect({
+          attempt: async () => {
+            const pool = await this.openPool(1);
+            const close = () => pool.close().catch(() => {});
+            try {
+              return await pin(pool, async (conn) => {
+                conn.close();
+                giveBack(pool, conn);
+                await close();
+              });
+            } catch (err) {
+              await close();
+              throw err;
+            }
+          },
+          rebuild: async () => {},
+          onReconnecting: () => {},
+        }),
+      this.rowCap,
+    );
   }
 }
-

@@ -152,7 +152,13 @@ export type QueryChunk =
       batch?: number;
     }
   | { type: "cancelled" }
-  | { type: "done"; durationMs: number; status: "ok" | "error" | "cancelled"; statementCount?: number };
+  | { type: "done"; durationMs: number; status: "ok" | "error" | "cancelled"; statementCount?: number; transaction?: TransactionState };
+
+// Traces: BASED-TAB-TRANSACTION — mirrors core/src/db/types.ts
+export interface TransactionState {
+  mode: "auto" | "manual";
+  open: boolean;
+}
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "reconnecting";
 
@@ -209,6 +215,7 @@ export interface EngineCapabilities {
   structuredFilters: boolean;
   countRows: boolean;
   takeByKey: boolean;
+  transactions: boolean;
   indexIntrospect: boolean;
 }
 

@@ -29,6 +29,9 @@ import {
   openSqlFileApi,
   newWindowApi,
   setSessionHealer,
+  closeTabSessionsApi,
+  tabTransactionApi,
+  TransactionLostError,
 } from "./api/client";
 import { applyTheme, themeHint, applyFontScale, fontScaleHint, clampFontScale } from "./theme";
 import { disposeModel, getModel, setRunMarkers } from "./editorModels";
@@ -36,6 +39,7 @@ import { newChatThreadId } from "./agent/threadIds";
 import { deriveTabTitle } from "./lib/deriveTabTitle";
 import { popClosed, pushClosed } from "./lib/closedTabs";
 import { gridPendingCount } from "./lib/gridPending";
+import { heldTransactions } from "./lib/tabTransactions";
 import { resultSlots, type SlotError } from "./lib/resultSlots";
 import { profileFor, quoteIdent } from "./lib/engineProfile";
 import type {
@@ -46,6 +50,7 @@ import type {
   ConnectionConfig,
   ConnectionInput,
   ConnectionStatus,
+  TransactionState,
   DbObject,
   EmbeddingProfile,
   EngineProfile,
@@ -118,6 +123,8 @@ export interface QueryTabState {
   runStartLine?: number;
   /** BASED-UI-QUERY-ERROR: errors from the last run, `line` already mapped to the editor. */
   queryErrors?: QueryError[];
+  /** BASED-TAB-TRANSACTION: as the server last reported it. Never persisted. */
+  transaction: TransactionState;
 }
 
 export interface QueryError extends SlotError {
@@ -303,7 +310,7 @@ export interface AppState {
   toggleCaptureStats(): void;
   loadConnections(): Promise<void>;
   saveConnection(input: ConnectionInput): Promise<ConnectionConfig>;
-  deleteConnection(id: string): Promise<void>;
+  deleteConnection(id: string, opts?: { force?: boolean }): Promise<void>;
   testConnection(input: ConnectionInput): Promise<TestResult>;
   loadEngines(): Promise<void>;
   loadEmbeddingProfiles(): Promise<void>;
@@ -316,9 +323,14 @@ export interface AppState {
   saveAiProfile(input: AiProfileInput): Promise<AiProfile>;
   deleteAiProfile(id: string): Promise<void>;
   setActiveAiProfile(id: string): Promise<void>;
-  connect(connectionId: string, database?: string): Promise<void>;
+  /** `force` skips the open-transaction question. */
+  connect(connectionId: string, database?: string, opts?: { force?: boolean }): Promise<void>;
   disconnect(): Promise<void>;
-  setDatabase(database: string): Promise<void>;
+  setTransactionMode(id: string, mode: TransactionState["mode"]): Promise<void>;
+  /** False when the server refused. */
+  endTransaction(id: string, action: "commit" | "rollback"): Promise<boolean>;
+  answerTransactionConfirm(answer: "commit" | "rollback" | "cancel"): Promise<void>;
+  setDatabase(database: string, opts?: { force?: boolean }): Promise<void>;
   setSchemaFilter(schema: string): void;
   refreshObjects(): Promise<void>;
   setStatus(status: ConnectionStatus, detail?: string | null): void;
@@ -337,13 +349,16 @@ export interface AppState {
   openRoutineTab(schema: string, name: string, routineType: "procedure" | "function"): Promise<string>;
   closeTab(id: string): void;
   /** `force` skips the opt-in unsaved-changes confirmation (BASED-TAB-CLOSE-CONFIRM). */
-  closeTabs(ids: string[], opts?: { force?: boolean }): void;
+  closeTabs(ids: string[], opts?: { force?: boolean; transactions?: boolean }): void;
   patchTableGrid(id: string, patch: Partial<TableGridSession>): void;
   /** BASED-TAB-REOPEN: restore the most recent batch of closed tabs for this connection. */
   reopenClosedTabs(): Promise<void>;
   /** True when this connection has a closed-tab batch to restore. */
   canReopenTabs(): boolean;
   cancelCloseConfirm(): void;
+  /** `action` finishes the buttons "Commit and …" and "Roll back and …".
+   *  BASED-TAB-TRANSACTION-CLOSE: an action that would roll back open transactions waits here. */
+  transactionConfirm: { tabs: { id: string; title: string }[]; action: string; proceed: () => void } | null;
   requestEditorFocus(id: string): void;
   activateTab(id: string): void;
   reorderTab(draggedId: string, targetId: string, position: "before" | "after"): void;
@@ -571,6 +586,23 @@ export const useStore = create<AppState>((set, get) => {
     void saveWindowState({ capiThreadId: threadId }).catch(() => {});
   }
 
+  // Traces: BASED-TAB-TRANSACTION-CLOSE — true when the action must wait for the user's answer.
+  function holdForTransactions(action: string, ids: Set<string> | null, proceed: () => void): boolean {
+    const held = heldTransactions(get().tabs, ids);
+    if (held.length === 0) return false;
+    set({ transactionConfirm: { tabs: held, action, proceed } });
+    return true;
+  }
+
+  function patchTransaction(id: string, transaction: TransactionState): void {
+    set({ tabs: updateTab(get().tabs, id, { transaction }) });
+  }
+
+  /** A new server session holds no transaction, whatever the tabs still show. */
+  function withoutTransactions(tabs: TabState[]): TabState[] {
+    return tabs.map((t) => (t.kind === "query" && t.transaction.open ? { ...t, transaction: { ...t.transaction, open: false } } : t));
+  }
+
   function freshQueryTab(title: string): QueryTabState {
     return {
       kind: "query",
@@ -587,6 +619,7 @@ export const useStore = create<AppState>((set, get) => {
       stats: null,
       plan: null,
       version: 0,
+      transaction: { mode: "auto", open: false },
     };
   }
 
@@ -812,6 +845,7 @@ export const useStore = create<AppState>((set, get) => {
     editorKeymap: "default",
     sqlFileOpenTarget: "current-window",
     confirmCloseUnsaved: false,
+    transactionConfirm: null,
     focusEditorFor: null,
     closeConfirm: null,
     settingsRequest: null,
@@ -903,7 +937,8 @@ export const useStore = create<AppState>((set, get) => {
       return saved;
     },
 
-    async deleteConnection(id) {
+    async deleteConnection(id, opts) {
+      if (!opts?.force && get().activeConnectionId === id && holdForTransactions("delete connection", null, () => void get().deleteConnection(id, { force: true }))) return;
       await api(`/api/connections/${id}`, { method: "DELETE" });
       connectionCache.delete(id);
       if (get().activeConnectionId === id) await get().disconnect();
@@ -969,7 +1004,8 @@ export const useStore = create<AppState>((set, get) => {
       set({ activeAiProfileId: s.activeAiProfileId });
     },
 
-    async connect(connectionId, database) {
+    async connect(connectionId, database, opts) {
+      if (!opts?.force && holdForTransactions("switch connection", null, () => void get().connect(connectionId, database, { force: true }))) return;
       const outgoingId = get().activeConnectionId;
       const previousStatus = get().status;
       // Traces: BASED-HELP-DOCS — a help tab opened with no connection had nowhere to persist to,
@@ -990,7 +1026,7 @@ export const useStore = create<AppState>((set, get) => {
           schemas: s.schemas,
           schemaFilter: s.schemaFilter,
           objects: s.objects,
-          tabs: s.tabs,
+          tabs: withoutTransactions(s.tabs),
           activeTabId: s.activeTabId,
         });
       }
@@ -1062,7 +1098,8 @@ export const useStore = create<AppState>((set, get) => {
       });
     },
 
-    async setDatabase(database) {
+    async setDatabase(database, opts) {
+      if (!opts?.force && holdForTransactions("switch database", null, () => void get().setDatabase(database, { force: true }))) return;
       const { activeConnectionId } = get();
       if (!activeConnectionId) return;
       set({ status: "connecting" });
@@ -1079,6 +1116,7 @@ export const useStore = create<AppState>((set, get) => {
           schemaFilter: "",
           objects: res.objects,
           capabilities: res.capabilities,
+          tabs: withoutTransactions(get().tabs),
         });
       } catch (err) {
         set({ status: "connected", banner: err instanceof Error ? err.message : String(err) });
@@ -1103,12 +1141,21 @@ export const useStore = create<AppState>((set, get) => {
       if (resumePromise) return resumePromise;
       const { activeConnectionId, database } = get();
       if (!activeConnectionId) return Promise.resolve(false);
+      const lost = heldTransactions(get().tabs, null);
       set({ status: "reconnecting", statusDetail: "server connection lost" });
       resumePromise = (async () => {
         try {
           for (let attempt = 1; attempt <= RESUME_MAX_ATTEMPTS; attempt++) {
-            await get().connect(activeConnectionId, database ?? undefined);
-            if (get().status === "connected") return true;
+            await get().connect(activeConnectionId, database ?? undefined, { force: true });
+            if (get().status === "connected") {
+              if (lost.length > 0) {
+                set({
+                  tabs: withoutTransactions(get().tabs),
+                  banner: `The session was lost, so the server rolled back the open transaction in ${lost.map((t) => t.title).join(", ")}.`,
+                });
+              }
+              return true;
+            }
             if (attempt < RESUME_MAX_ATTEMPTS) {
               set({ status: "reconnecting", statusDetail: "server connection lost" });
               await resumeDelay(attempt);
@@ -1238,6 +1285,10 @@ export const useStore = create<AppState>((set, get) => {
       const remaining = tabs.filter((t) => !idSet.has(t.id));
       if (remaining.length === tabs.length) return;
       const closing = tabs.filter((t) => idSet.has(t.id) && !(t.kind === "query" && t.parentTabId));
+      if (!opts?.transactions && holdForTransactions(ids.length > 1 ? "close tabs" : "close tab", idSet, () => get().closeTabs(ids, { ...opts, transactions: true }))) {
+        set({ closeConfirm: null });
+        return;
+      }
       if (!opts?.force && get().confirmCloseUnsaved) {
         const titles: string[] = [];
         for (const t of closing) {
@@ -1261,6 +1312,7 @@ export const useStore = create<AppState>((set, get) => {
         nextActive = remaining[Math.min(idx, remaining.length - 1)]?.id ?? null;
       }
       set({ tabs: remaining, activeTabId: nextActive });
+      if (get().capabilities?.transactions) void closeTabSessionsApi([...idSet]).catch(() => {});
       for (const t of tabs) {
         if (idSet.has(t.id) && t.kind === "query") disposeModel(t.id);
       }
@@ -1442,7 +1494,12 @@ export const useStore = create<AppState>((set, get) => {
                 patch({ output: [...t.output, { kind: "system", text: "Query cancelled." }] });
                 break;
               case "done": {
-                patch({ stats: { durationMs: chunk.durationMs, status: chunk.status }, running: false, queryId: null });
+                patch({
+                  stats: { durationMs: chunk.durationMs, status: chunk.status },
+                  running: false,
+                  queryId: null,
+                  ...(chunk.transaction ? { transaction: chunk.transaction } : {}),
+                });
                 // Traces: BASED-QUERY-BATCH-FAILURE — a failed run opens on its first failure, not on an earlier grid.
                 if (t.queryErrors?.length) {
                   const first = resultSlots(t.resultSets, t.queryErrors).findIndex((sl) => sl.kind === "error");
@@ -1459,7 +1516,7 @@ export const useStore = create<AppState>((set, get) => {
               }
             }
           },
-          { capturePlan, captureStats, rowCap: rowPageSize },
+          { tabId: id, transaction: tab.transaction, capturePlan, captureStats, rowCap: rowPageSize },
         );
       } catch (err) {
         const t = current();
@@ -1467,9 +1524,43 @@ export const useStore = create<AppState>((set, get) => {
           running: false,
           queryId: null,
           stats: { durationMs: 0, status: "error" },
+          ...(err instanceof TransactionLostError && t ? { transaction: { ...t.transaction, open: false } } : {}),
           output: [...(t?.output ?? []), { kind: "error", text: err instanceof Error ? err.message : String(err) }],
         });
       }
+    },
+
+    async setTransactionMode(id, mode) {
+      try {
+        patchTransaction(id, await tabTransactionApi(id, mode));
+      } catch (err) {
+        set({ banner: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    async endTransaction(id, action) {
+      try {
+        patchTransaction(id, await tabTransactionApi(id, action));
+        const tab = get().tabs.find((t) => t.id === id);
+        if (tab?.kind === "query") {
+          const text = action === "commit" ? "Transaction committed." : "Transaction rolled back.";
+          set({ tabs: updateTab(get().tabs, id, { output: [...tab.output, { kind: "system", text }] }) });
+        }
+        return true;
+      } catch (err) {
+        set({ banner: err instanceof Error ? err.message : String(err) });
+        return false;
+      }
+    },
+
+    async answerTransactionConfirm(answer) {
+      const pending = get().transactionConfirm;
+      set({ transactionConfirm: null });
+      if (!pending || answer === "cancel") return;
+      if (answer === "commit") {
+        for (const t of pending.tabs) if (!(await get().endTransaction(t.id, "commit"))) return;
+      }
+      pending.proceed();
     },
 
     async cancelQuery(id) {

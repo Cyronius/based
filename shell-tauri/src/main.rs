@@ -12,7 +12,7 @@ use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -128,6 +128,7 @@ fn create_window(app: &AppHandle, existing_sid: Option<String>, open_paths: &[St
     let base_url = state.base_url.clone();
     let token = state.token.clone();
     let app_handle = app.clone();
+    let close_label = label.clone();
     win.on_window_event(move |event| match event {
         WindowEvent::Focused(true) => {
             if let Some(state) = app_handle.try_state::<ShellState>() {
@@ -137,6 +138,10 @@ fn create_window(app: &AppHandle, existing_sid: Option<String>, open_paths: &[St
                     order.insert(0, entry);
                 }
             }
+        }
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            confirm_close(&app_handle, &close_label, &sid);
         }
         WindowEvent::Destroyed => {
             if let Some(state) = app_handle.try_state::<ShellState>() {
@@ -153,6 +158,50 @@ fn create_window(app: &AppHandle, existing_sid: Option<String>, open_paths: &[St
     if std::env::var("BASED_DEVTOOLS").as_deref() == Ok("1") {
         win.open_devtools();
     }
+}
+
+/// BASED-TAB-TRANSACTION-CLOSE: close the window, but ask first when a tab holds an open
+/// transaction. No answer from core counts as none, so a dead core cannot trap the window.
+fn confirm_close(app: &AppHandle, label: &str, sid: &str) {
+    let state = app.state::<ShellState>();
+    let url = format!(
+        "{}/api/session/open-transactions?sid={sid}&token={}",
+        state.base_url, state.token
+    );
+    let (app, label) = (app.clone(), label.to_owned());
+    std::thread::spawn(move || {
+        let open = ureq::get(&url)
+            .timeout(Duration::from_secs(1))
+            .call()
+            .ok()
+            .and_then(|r| r.into_string().ok())
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| v.get("count").and_then(|c| c.as_u64()))
+            .unwrap_or(0);
+        let Some(win) = app.get_webview_window(&label) else {
+            return;
+        };
+        if open == 0 {
+            let _ = win.destroy();
+            return;
+        }
+        app.dialog()
+            .message("A tab in this window has an open transaction. If you close the window, the database rolls it back.")
+            .title("Open transaction")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                "Close and roll back".into(),
+                "Cancel".into(),
+            ))
+            .parent(&win)
+            .show(move |close| {
+                if close {
+                    if let Some(win) = app.get_webview_window(&label) {
+                        let _ = win.destroy();
+                    }
+                }
+            });
+    });
 }
 
 /// BASED-SQL-OPEN-TARGET: where a file-open batch lands, read fresh per batch so a settings

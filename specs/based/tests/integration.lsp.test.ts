@@ -110,7 +110,7 @@ class TestLsp {
 import { MssqlAdapter } from "@based/core/mssql";
 import { MssqlLspServer } from "../../../core/src/lsp/mssqlLsp";
 import type { ConnectionConfig, JsonRpcMessage } from "@based/core";
-import { DEV_DB_AVAILABLE, devConnection, warnDevDbSkip } from "./_devDb";
+import { DEV_DB_AVAILABLE, devConnection, devSecret, warnDevDbSkip } from "./_devDb";
 
 const devCfg: ConnectionConfig = devConnection("spec-lsp-dev");
 const dm = DEV_DB_AVAILABLE ? describe : describe.skip;
@@ -118,7 +118,7 @@ if (!DEV_DB_AVAILABLE) warnDevDbSkip("integration.lsp", "mssql-native suite");
 
 dm("BASED-LSP-MSSQL-NATIVE: in-house server against the dev DB (Entra-token auth)", () => {
   test("initialize, object/column completions, hover, JSON-RPC errors for unknown methods", async () => {
-    const adapter = new MssqlAdapter(devCfg, () => null);
+    const adapter = new MssqlAdapter(devCfg, devSecret);
     const outbox: JsonRpcMessage[] = [];
     const server = new MssqlLspServer(
       { listObjects: () => adapter.listObjects(), listAllColumns: () => adapter.listAllColumns() },
