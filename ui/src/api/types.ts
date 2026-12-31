@@ -211,6 +211,17 @@ export interface WindowState {
   capiThreadId: string | null;
 }
 
+// Traces: BASED-EXPLORER-CATALOG — mirrors core/src/db/types.ts.
+export type CatalogKind = "index" | "trigger" | "sequence" | "synonym" | "type";
+
+export interface CatalogObject {
+  type: CatalogKind;
+  schema: string;
+  name: string;
+  table: string | null;
+  detail: string | null;
+}
+
 export interface EngineCapabilities {
   sql: boolean;
   search: boolean;
@@ -238,6 +249,7 @@ export interface EngineCapabilities {
   transactions: boolean;
   indexIntrospect: boolean;
   tableDesign?: boolean;
+  catalog?: CatalogKind[];
 }
 
 // Traces: BASED-TABLE-DESIGN — mirrors core/src/db/types.ts
@@ -364,6 +376,7 @@ export interface TableDetails {
   triggers: TableTrigger[];
 }
 
+export type ScriptTarget = DbObject | CatalogObject;
 export type ScriptAction = "create" | "drop" | "drop-create" | "alter" | "select" | "insert";
 
 // Traces: BASED-RELATIONS — mirrors core/src/db/types.ts

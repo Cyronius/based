@@ -18,6 +18,8 @@ import type {
   ConnectionStatus,
   DatabaseAdapter,
   DbCommand,
+  CatalogKind,
+  CatalogObject,
   DbObject,
   TableDesign,
   EngineCapabilities,
@@ -91,6 +93,7 @@ export class SqliteAdapter implements DatabaseAdapter {
     transactions: true,
     indexIntrospect: true,
     tableDesign: true,
+    catalog: ["index", "trigger"],
   };
   readonly dialect: SqlDialect = SQLITE_DIALECT;
   readonly database: string;
@@ -165,6 +168,24 @@ export class SqliteAdapter implements DatabaseAdapter {
   async listObjects(): Promise<DbObject[]> {
     const rows = await this.query(`${OBJECTS} ORDER BY name COLLATE NOCASE`);
     return rows.map((r) => ({ schema: "", name: String(r.name), type: r.type === "view" ? "view" : "table" }));
+  }
+
+  // Traces: BASED-EXPLORER-CATALOG
+  async listCatalog(kind: CatalogKind): Promise<CatalogObject[]> {
+    const rows = await this.query(`SELECT name, tbl_name, sql FROM sqlite_master WHERE type = ? AND sql IS NOT NULL ORDER BY name COLLATE NOCASE`, [kind]);
+    return rows.map((r) => ({
+      type: kind,
+      schema: "",
+      name: String(r.name),
+      table: String(r.tbl_name),
+      detail: kind === "index" && /^\s*create\s+unique/i.test(String(r.sql)) ? "unique" : null,
+    }));
+  }
+
+  async catalogDdl(o: CatalogObject): Promise<{ create: string; drop: string }> {
+    const [row] = await this.query(`SELECT sql FROM sqlite_master WHERE type = ? AND name = ? AND sql IS NOT NULL`, [o.type, o.name]);
+    if (!row) throw new Error(`No ${o.type} ${o.name} in this database.`);
+    return { create: `${String(row.sql)};`, drop: `DROP ${o.type.toUpperCase()} IF EXISTS ${this.dialect.escapeIdent(o.name)};` };
   }
 
   private async foreignKeys(table: string): Promise<TableForeignKey[]> {

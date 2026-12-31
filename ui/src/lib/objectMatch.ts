@@ -6,7 +6,7 @@ const wordsOf = (name: string) => name.split(/[^\p{L}\p{N}]+|(?<=[\p{Ll}\p{N}])(
 const termsOf = (query: string) => query.toLowerCase().split(/\s+/).filter(Boolean);
 
 /** Every word of the query occurs in "schema.name", in any order. */
-export function matchesFilter(o: DbObject, query: string): boolean {
+export function matchesFilter(o: Pick<DbObject, "schema" | "name">, query: string): boolean {
   const full = `${o.schema}.${o.name}`.toLowerCase();
   return termsOf(query).every((t) => full.includes(t));
 }

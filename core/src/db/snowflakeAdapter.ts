@@ -39,6 +39,8 @@ import type {
   ConnectionStatus,
   DatabaseAdapter,
   DbCommand,
+  CatalogKind,
+  CatalogObject,
   DbObject,
   DbObjectType,
   EngineCapabilities,
@@ -187,6 +189,7 @@ export class SnowflakeAdapter implements DatabaseAdapter {
     takeByKey: false,
     transactions: false,
     indexIntrospect: false,
+    catalog: ["sequence"],
   };
   readonly dialect: SqlDialect = SNOWFLAKE_DIALECT;
   readonly database: string;
@@ -428,6 +431,21 @@ export class SnowflakeAdapter implements DatabaseAdapter {
        ORDER BY 1, 2`,
     );
     return rows.map((r) => ({ schema: String(r.SCHEMA_NAME), name: String(r.OBJECT_NAME), type: r.OBJ_TYPE }));
+  }
+
+  // Traces: BASED-EXPLORER-CATALOG
+  async listCatalog(kind: CatalogKind): Promise<CatalogObject[]> {
+    if (kind !== "sequence") return [];
+    const rows = await this.query<{ SCH: string; NAME: string }>(
+      `SELECT SEQUENCE_SCHEMA AS SCH, SEQUENCE_NAME AS NAME FROM ${this.dialect.escapeIdent(this.database)}.INFORMATION_SCHEMA.SEQUENCES ORDER BY 1, 2`,
+    );
+    return rows.map((r) => ({ type: kind, schema: String(r.SCH), name: String(r.NAME), table: null, detail: null }));
+  }
+
+  async catalogDdl(o: CatalogObject): Promise<{ create: string; drop: string }> {
+    const target = this.qualify(o.schema, o.name);
+    const [row] = await this.query<{ DDL: string }>("SELECT GET_DDL('SEQUENCE', ?, TRUE) AS DDL", [target]);
+    return { create: String(row?.DDL ?? "").trim(), drop: `DROP SEQUENCE IF EXISTS ${target};` };
   }
 
   // Traces: BASED-SNOWFLAKE-ENGINE — the identifier-case seam. Snowflake stores unquoted names

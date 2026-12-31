@@ -1075,14 +1075,15 @@ with a `-- based: could not rewrite to ALTER` warning comment.
 **Test category:** integration
 
 `POST /api/session/script` `{ objects: [{schema, name, type}], action }` returns `{ sql, errors }`:
-per object, tables/views route through `getTableDetails`+scripter or
-`getObjectDefinition`+scripter as appropriate for the action; results join in request order via
-`joinScripts`; a per-object failure (unknown object, invalid action for its type) lands in
+per object, indexes, triggers, sequences, synonyms, and types route through `catalogDdl` (`BASED-EXPLORER-CATALOG`),
+tables/views route through `getTableDetails`+scripter or
+`getObjectDefinition`+scripter as appropriate for the action; results join in request order, with `GO`
+between them on SQL Server only, because other engines refuse it; a per-object failure (unknown object, invalid action for its type) lands in
 `errors` with that object's identity while the rest still script. Gated on `capabilities.script`
 (400 otherwise).
 
 **Acceptance criteria:**
-- Two known objects, action `create` → one GO-joined script containing both, request order
+- Two known objects, action `create` → one script containing both, request order; `GO` between them on SQL Server only
 - One good + one unknown object → `sql` has the good one, `errors` names the bad one
 - Engine without `script` capability → 400
 
@@ -2150,6 +2151,7 @@ The explorer is a `tree` with one tab stop (roving tabindex): ↑/↓/Home/End m
 A field above the tree keeps only the objects whose `schema.name` has every typed word. While it has text,
 groups without a match are hidden and collapsed groups show their matches. Enter opens the first match, ↓ moves
 into the tree, and Esc clears the field. A new connection starts with an empty field. The schema filter still applies.
+A group of BASED-EXPLORER-CATALOG takes part only after its list was read.
 
 **Acceptance criteria:**
 - "sales order" keeps `sales.OrderLines`, in any case and word order
@@ -2174,6 +2176,39 @@ words. Enter opens the object with the action of `BASED-EXPLORER-ACTION`.
 **Verification procedure:** in the editor (also in vim mode), press Ctrl+P → type → ↓ and Enter open the
 second match, and the editor text does not change. Without a connection, Ctrl+P does nothing.
 
+### BASED-EXPLORER-CATALOG: Indexes, triggers, sequences, synonyms, and types
+**Applies to:** based (core, ui)
+**Test category:** integration + manual
+
+Below the four groups, the explorer has one group for each further kind of object that the engine knows:
+
+| Engine | Groups |
+|---|---|
+| SQL Server | Indexes, Triggers, Sequences, Synonyms, Types |
+| PostgreSQL | Indexes, Triggers, Sequences, Types |
+| MariaDB | Indexes, Triggers, Sequences |
+| MySQL, SQLite | Indexes, Triggers |
+| Snowflake | Sequences |
+
+- These groups start closed. based reads a group when the user opens it, so a connect takes no extra time. A group
+  that is closed and opened again reads its list again.
+- A row shows its table, or a short detail such as `enum`. Double-click opens its CREATE script in a new query tab.
+  The menu has create, drop, and drop and create. Nothing runs by itself.
+- Not in the list: an index that a primary key or a unique constraint made, a sequence of an identity column, and
+  objects of a PostgreSQL extension. The table's Details and script have the keys.
+- An object that based cannot script gives an error that says why: a CLR type, an XML or spatial index, an encrypted
+  trigger.
+
+**Acceptance criteria:** (on each engine)
+- Script an object, run its DROP, run its CREATE, script it again → the same text, and the list is as before
+- An index with a filter, an expression, a prefix length, or included columns keeps them
+- A kind that the engine does not have → 400
+
+**Verification procedure:**
+1. Connect to SQLite → Tables and Views are open, Indexes and Triggers are closed and have no count
+2. Open Indexes → a count and rows; double-click one → a new tab with `CREATE INDEX`
+3. Ctrl-click two indexes → right-click → **Script as drop and create** → one tab with both
+
 ### BASED-UI-SCRIPT-AS: Explorer multi-select + Script as
 **Applies to:** based (ui)
 **Test category:** manual
@@ -2186,7 +2221,7 @@ selection first selects that row alone): single-selection Open actions (Details 
 capability for tables/views; Details for routines) and, gated on `capabilities.script`, the
 "Script as" set from BASED-TABLE-DETAILS-UI applied to **all** selected objects — one
 `POST /api/session/script` call, one new query tab (`Script: schema.name` / `Script: N objects`),
-GO-separated in selection order; per-object failures surface via the banner.
+in selection order (`GO` between them on SQL Server); per-object failures surface via the banner.
 
 **Verification procedure:**
 1. Ctrl-click three tables → right-click → "Script as create" → one query tab with all three

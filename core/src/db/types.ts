@@ -557,6 +557,18 @@ export interface TableDesign {
   notes?: string[];
 }
 
+/** Traces: BASED-EXPLORER-CATALOG */
+export type CatalogKind = "index" | "trigger" | "sequence" | "synonym" | "type";
+
+export interface CatalogObject {
+  type: CatalogKind;
+  schema: string;
+  name: string;
+  /** The table of an index or a trigger. */
+  table: string | null;
+  detail: string | null;
+}
+
 export interface EngineCapabilities {
   /** Arbitrary SQL via execute() and the raw-SQL editor. */
   sql: boolean;
@@ -603,6 +615,8 @@ export interface EngineCapabilities {
   indexIntrospect: boolean;
   /** getTableDesign() is implemented, and designSql() knows the dialect. */
   tableDesign?: boolean;
+  /** The kinds that listCatalog() and catalogDdl() know. Absent: none. */
+  catalog?: CatalogKind[];
 }
 
 export interface DatabaseAdapter {
@@ -654,6 +668,9 @@ export interface DatabaseAdapter {
   scriptObject?(input: ScriptInput, action: ScriptAction): Promise<string>;
   /** Traces: BASED-TABLE-DESIGN. Present when `capabilities.tableDesign` is true. */
   getTableDesign?(schema: string, name: string): Promise<TableDesign>;
+  /** Traces: BASED-EXPLORER-CATALOG. Indexes that a key made are left out: they belong to the table. */
+  listCatalog?(kind: CatalogKind): Promise<CatalogObject[]>;
+  catalogDdl?(object: CatalogObject): Promise<{ create: string; drop: string }>;
   /** Bulk tables + FK edges for the ER diagram (BASED-RELATIONS). Present when
    *  capabilities.relations is true. */
   getRelations?(schemaFilter?: string): Promise<RelationsGraph>;

@@ -16,6 +16,8 @@ import type {
   ConnectionStatus,
   DatabaseAdapter,
   DbCommand,
+  CatalogKind,
+  CatalogObject,
   DbObject,
   TableDesign,
   EngineCapabilities,
@@ -92,7 +94,7 @@ function toColumn(r: ColumnRow, fk: ForeignKeyRow | undefined): TableColumn {
 const edgeOf = ({ name, table, columns, refSchema, refTable, refColumns }: TableForeignKey & { table: string }): RelationsForeignKey => ({ name, schema: "", table, columns, refSchema, refTable, refColumns });
 
 export class MysqlAdapter implements DatabaseAdapter {
-  readonly capabilities: EngineCapabilities = {
+  capabilities: EngineCapabilities = {
     sql: true,
     search: false,
     write: true,
@@ -110,6 +112,7 @@ export class MysqlAdapter implements DatabaseAdapter {
     transactions: true,
     indexIntrospect: true,
     tableDesign: true,
+    catalog: ["index", "trigger"],
   };
   readonly dialect: SqlDialect = MYSQL_DIALECT;
   readonly database: string;
@@ -173,7 +176,7 @@ export class MysqlAdapter implements DatabaseAdapter {
 
   async connect(): Promise<void> {
     this.emit("connecting");
-    await this.query("SELECT 1");
+    if (await this.mariaDb()) this.capabilities = { ...this.capabilities, catalog: ["index", "trigger", "sequence"] };
     this.emit("connected");
   }
 
@@ -228,6 +231,32 @@ export class MysqlAdapter implements DatabaseAdapter {
        ORDER BY 1`,
     );
     return rows.map((r) => ({ schema: "", name: r.name, type: r.type }));
+  }
+
+  // Traces: BASED-EXPLORER-CATALOG
+  listCatalog(kind: CatalogKind): Promise<CatalogObject[]> {
+    const lists: Partial<Record<CatalogKind, string>> = {
+      index: `SELECT INDEX_NAME AS name, TABLE_NAME AS \`table\`, LOWER(CONCAT(IF(MIN(NON_UNIQUE) = 0, 'unique ', ''), MIN(INDEX_TYPE))) AS detail
+        FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND INDEX_NAME <> 'PRIMARY' GROUP BY INDEX_NAME, TABLE_NAME`,
+      trigger: "SELECT TRIGGER_NAME AS name, EVENT_OBJECT_TABLE AS `table`, NULL AS detail FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE()",
+      sequence: "SELECT TABLE_NAME AS name, NULL AS `table`, NULL AS detail FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'SEQUENCE'",
+    };
+    return lists[kind] ? this.query<CatalogObject>(`SELECT '${kind}' AS type, '' AS \`schema\`, o.* FROM (${lists[kind]}) o ORDER BY o.name, o.\`table\``) : Promise.resolve([]);
+  }
+
+  async catalogDdl(o: CatalogObject): Promise<{ create: string; drop: string }> {
+    const name = this.dialect.escapeIdent(o.name);
+    if (o.type === "trigger") return { create: withDelimiter([await this.showCreate("TRIGGER", o.name)]), drop: `DROP TRIGGER IF EXISTS ${name};` };
+    if (o.type === "sequence") return { create: `${await this.showCreate("SEQUENCE", o.name)};`, drop: `DROP SEQUENCE IF EXISTS ${name};` };
+    if (o.type !== "index" || !o.table) throw new Error(`No ${o.type} ${o.name} in this database.`);
+    // The server's own key line keeps prefix lengths, expressions, and options that the catalog tables spread out.
+    const table = this.dialect.escapeIdent(o.table);
+    const lines = (await this.showCreate("TABLE", o.table)).split("\n");
+    for (const line of lines) {
+      const [, kind = "", rest] = /^\s*(UNIQUE |FULLTEXT |SPATIAL |VECTOR )?KEY (.*?),?\s*$/.exec(line) ?? [];
+      if (rest?.startsWith(`${name} `)) return { create: `CREATE ${kind}INDEX ${name} ON ${table} ${rest.slice(name.length + 1)};`, drop: `DROP INDEX ${name} ON ${table};` };
+    }
+    throw new Error(`No index ${o.name} on ${o.table}.`);
   }
 
   private columnRows(table?: string): Promise<ColumnRow[]> {
@@ -406,7 +435,7 @@ export class MysqlAdapter implements DatabaseAdapter {
   }
 
   /** The server's own CREATE text: the one column of SHOW CREATE whose name starts so. */
-  private async showCreate(kind: "TABLE" | "VIEW" | "TRIGGER" | RoutineType, name: string): Promise<string> {
+  private async showCreate(kind: "TABLE" | "VIEW" | "TRIGGER" | "SEQUENCE" | RoutineType, name: string): Promise<string> {
     const [row] = await this.query<Record<string, string | null>>(`SHOW CREATE ${kind} ${this.dialect.escapeIdent(name)}`);
     const text = Object.entries(row ?? {}).find(([key]) => /^(Create |SQL Original)/i.test(key))?.[1];
     if (!text) throw new Error(`This account has no permission to read the text of ${name}.`);

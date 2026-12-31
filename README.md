@@ -380,7 +380,8 @@ default):
 A **Script ▾** dropdown gives SSMS-style templates — create / drop / drop-create / alter (modules
 only) / SELECT / INSERT — opened into a new tab, never executed automatically. The object explorer
 supports multi-select (click, ctrl-click, shift-range) so "Script as" can apply to several objects
-at once, joined by `GO`.
+at once, joined by `GO` on SQL Server. Below tables, views, and routines it also lists indexes, triggers,
+sequences, synonyms, and types, as far as the engine has them, and scripts them in the same way.
 
 <img src="docs/screenshots/details.png" width="800" alt="Table Details view showing columns, indexes, foreign keys and the DDL block">
 

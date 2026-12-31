@@ -24,6 +24,9 @@ import type {
   RerankerProfileInput,
   RoutineParameter,
   ScriptAction,
+  ScriptTarget,
+  CatalogKind,
+  CatalogObject,
   SearchRows,
   TableColumn,
   TableDesign,
@@ -477,9 +480,14 @@ export function fetchTableDetails(schema: string, table: string): Promise<{ deta
   );
 }
 
+// Traces: BASED-EXPLORER-CATALOG
+export function fetchCatalog(kind: CatalogKind): Promise<CatalogObject[]> {
+  return api<CatalogObject[]>(`/api/session/catalog?kind=${kind}`);
+}
+
 /** Script one or more objects as CREATE/DROP/etc. (BASED-SCRIPT-API). */
 export function postScript(
-  objects: Array<{ schema: string; name: string; type: "table" | "view" | "procedure" | "function" }>,
+  objects: ScriptTarget[],
   action: ScriptAction,
 ): Promise<{ sql: string; errors: Array<{ schema: string; name: string; message: string }> }> {
   return api("/api/session/script", { method: "POST", body: JSON.stringify({ objects, action }) });

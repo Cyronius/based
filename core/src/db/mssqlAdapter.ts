@@ -4,6 +4,7 @@ import type { TokenCredential } from "@azure/identity";
 import { settingBool, settingStr } from "./connectionSettings";
 import { TSQL_DIALECT, type SqlDialect } from "./dialect";
 import { createCredential, mintSqlToken, type SecretProvider } from "./entra";
+import { listMssqlCatalog, mssqlCatalogDdl, type MssqlCatalogSource } from "./mssqlCatalog";
 import { errMessage, giveBack, isDead, mssqlValue, MssqlSession, pin, runBatches } from "./mssqlSession";
 import { isRetryableError, withReconnect } from "./retry";
 import { DEFAULT_ROW_CAP } from "./rowcap";
@@ -16,6 +17,8 @@ import type {
   ConnectionStatus,
   DatabaseAdapter,
   DbCommand,
+  CatalogKind,
+  CatalogObject,
   DbObject,
   TableDesign,
   DbObjectType,
@@ -150,6 +153,7 @@ export class MssqlAdapter implements DatabaseAdapter {
     transactions: true,
     indexIntrospect: true,
     tableDesign: true,
+    catalog: ["index", "trigger", "sequence", "synonym", "type"],
   };
   readonly dialect: SqlDialect = TSQL_DIALECT;
   readonly database: string;
@@ -381,6 +385,25 @@ export class MssqlAdapter implements DatabaseAdapter {
         return { ...c, textKeep: collation ? `COLLATE ${collation}` : undefined, defaultName: details.defaultConstraints.find((d) => d.column === c.name)?.name };
       }),
     };
+  }
+
+  private async rows(text: string, inputs: Record<string, string> = {}): Promise<Record<string, unknown>[]> {
+    return this.withPool(async (pool) => {
+      const request = pool.request();
+      for (const [name, value] of Object.entries(inputs)) request.input(name, sql.NVarChar, value);
+      return (await request.query<Record<string, unknown>>(text)).recordset;
+    });
+  }
+  private readonly catalogSource: MssqlCatalogSource = {
+    query: (text, inputs) => this.rows(text, inputs),
+    getIndexes: (schema, table) => this.getIndexes(schema, table),
+    getTableDetails: (schema, table) => this.getTableDetails(schema, table),
+  };
+  listCatalog(kind: CatalogKind): Promise<CatalogObject[]> {
+    return listMssqlCatalog(this.catalogSource, kind);
+  }
+  catalogDdl(object: CatalogObject): Promise<{ create: string; drop: string }> {
+    return mssqlCatalogDdl(this.catalogSource, object);
   }
 
   async getTableColumns(schema: string, table: string): Promise<TableColumn[]> {

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import pg from "pg";
 import { settingStr } from "./connectionSettings";
 import { POSTGRES_DIALECT, type SqlDialect } from "./dialect";
+import { listPgCatalog, PG_CATALOG, pgCatalogDdl } from "./pgCatalog";
 import { PgConnection, pgMessage, pgValue, RAW_TYPES, type PgHooks } from "./pgConnection";
 import type { SecretProvider } from "./entra";
 import { scriptPgTable, type PgTableDdl } from "./pgScript";
@@ -19,6 +20,8 @@ import type {
   ConnectionStatus,
   DatabaseAdapter,
   DbCommand,
+  CatalogKind,
+  CatalogObject,
   DbObject,
   TableDesign,
   EngineCapabilities,
@@ -139,6 +142,7 @@ export class PgAdapter implements DatabaseAdapter {
     transactions: true,
     indexIntrospect: true,
     tableDesign: true,
+    catalog: PG_CATALOG,
   };
   readonly dialect: SqlDialect = POSTGRES_DIALECT;
   readonly database: string;
@@ -283,6 +287,14 @@ export class PgAdapter implements DatabaseAdapter {
         WHERE p.prokind IN ('f', 'p') AND ${USER_SCHEMA} AND ${NOT_FROM_EXTENSION}
        ORDER BY 1, 2`,
     );
+  }
+
+  private readonly run = <T extends object>(text: string, values?: unknown[]) => this.query<T>(text, values);
+  listCatalog(kind: CatalogKind): Promise<CatalogObject[]> {
+    return listPgCatalog(this.run, kind);
+  }
+  catalogDdl(object: CatalogObject): Promise<{ create: string; drop: string }> {
+    return pgCatalogDdl(this.run, object);
   }
 
   private columnRows(schema: string, table: string): Promise<ColumnRow[]> {
