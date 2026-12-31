@@ -10,6 +10,7 @@
 // the dynamic import inside each one is not evaluated here.
 import type { ConnectionConfig, DatabaseAdapter, DbEngine, EngineCapabilities } from "../db/types";
 import type { SecretProvider } from "../db/entra";
+import { guardReads, isReadOnlyConnection } from "../db/readOnlyGuard";
 import { type HostKeyStore, tunnelAccount, usesTunnel } from "../db/tunnelConfig";
 import type { Tunnel } from "../db/tunnel";
 import type { EngineDescriptor, EngineProfile } from "./descriptor";
@@ -74,7 +75,10 @@ export async function createAdapterFor(cfg: ConnectionConfig, getSecret: SecretP
   const secretProvider: SecretProvider = (account) =>
     (account === tunnelAccount(cfg) ? opts?.transientTunnelSecret : opts?.transientSecret) ?? getSecret(account);
   const descriptor = descriptorForConfig(cfg);
-  const load = (tunnel: Tunnel | null) => descriptor.loadAdapter(cfg, secretProvider, { database: opts?.database, tunnel });
+  const load = async (tunnel: Tunnel | null) => {
+    const adapter = await descriptor.loadAdapter(cfg, secretProvider, { database: opts?.database, tunnel });
+    return isReadOnlyConnection(cfg) ? guardReads(adapter) : adapter;
+  };
   // A setting that this engine's form does not offer must not have an effect.
   if (!usesTunnel(cfg) || !descriptor.profile.fields.some((f) => f.key === "tunnel")) return load(null);
 

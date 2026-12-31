@@ -266,6 +266,10 @@ you can give a CA certificate file, accept any certificate, or turn encryption o
 
 **MySQL and MariaDB**, with the same sign-in and encryption choices as PostgreSQL.
 
+**Read-only connection**: turn this on in the connection dialog, for example for a production database. based then
+refuses every write from the editor, the grid, an import, and the agent. On SQL Server and Snowflake this is a check
+of the SQL text, so also use a login without write permission there.
+
 **SSH tunnel or SOCKS5 proxy**: SQL Server, PostgreSQL, and MySQL connections can go through either one. SSH
 signs in with a password, a private key file, or your SSH agent. based shows the server's key fingerprint
 the first time and warns you if the key changes.

@@ -165,30 +165,60 @@ function isUnclear(t: Token, next: Token | undefined): boolean {
   return t.kind === "number" && (next?.kind === "word" || next?.kind === "number" || next?.kind === "string");
 }
 
-/** True only when every statement leads with SELECT or WITH and writes nothing. Unclear text is
- *  not read-only. A function that writes still passes: only the engine can refuse that. */
-export function isReadOnly(sql: string, dialect: DialectId): boolean {
+const QUERY_STARTS = new Set(["SELECT", "WITH"]);
+/** More first words that write nothing. SQLite's PRAGMA can write, but the file is open read-only. */
+const READ_STARTS: Record<DialectId, string[]> = {
+  tsql: ["DECLARE", "SET", "PRINT", "IF", "ELSE", "WHILE", "BEGIN", "END", "RETURN", "BREAK", "CONTINUE", "WAITFOR", "RAISERROR", "THROW", "USE"],
+  postgres: ["SHOW", "EXPLAIN", "VALUES", "TABLE"],
+  sqlite: ["EXPLAIN", "VALUES", "PRAGMA"],
+  mysql: ["SHOW", "EXPLAIN", "DESCRIBE", "DESC", "VALUES", "TABLE"],
+  snowflake: ["SHOW", "EXPLAIN", "DESCRIBE", "DESC", "LIST", "LS"],
+  duckdb: ["SHOW", "EXPLAIN", "DESCRIBE", "DESC", "SUMMARIZE", "VALUES", "TABLE", "FROM"],
+};
+
+export interface FoundWrite {
+  /** Empty when the text is not clear enough to judge. */
+  word: string;
+  line: number;
+}
+
+function scanReads(sql: string, dialect: DialectId, starts: Set<string>): { write: FoundWrite | null; count: number } {
   const mutating = dialect === "tsql" ? TSQL_MUTATING : MUTATING;
   const tokens = lex(sql, dialect);
-  let atStart = true;
+  let first = "";
   let count = 0;
+  const found = (t: Token, word: string) => ({ write: { word, line: lineCounter(sql)(t.start) }, count });
   for (const [i, t] of tokens.entries()) {
-    if (isUnclear(t, tokens[i + 1])) return false;
+    if (isUnclear(t, tokens[i + 1])) return found(t, "");
     if (isTrivia(t)) continue;
-    if (t.kind === "command") return false;
-    if (t.kind === "end" || t.kind === "go") {
-      atStart = true;
+    if (t.kind === "command") return found(t, t.text.trim().split(/\s/)[0]!);
+    // Snowflake's `->>` starts another statement.
+    if (t.kind === "end" || t.kind === "go" || (dialect === "snowflake" && t.text === ">" && sql.slice(t.start - 2, t.end) === "->>")) {
+      first = "";
       continue;
     }
     const word = keywordOf(t);
-    if (atStart) {
+    if (!first) {
       if (t.text === "(") continue;
-      if (word !== "SELECT" && word !== "WITH") return false;
-      atStart = false;
+      if (!starts.has(word)) return found(t, word || t.text);
+      first = word;
       count++;
-    } else if (mutating.has(word)) return false;
+    } else if (mutating.has(word) && !(dialect === "mysql" && first === "SHOW")) return found(t, word);
   }
-  return count > 0;
+  return { write: null, count };
+}
+
+/** True only when every statement leads with SELECT or WITH and writes nothing. Unclear text is
+ *  not read-only. A function that writes still passes: only the engine can refuse that. */
+export function isReadOnly(sql: string, dialect: DialectId): boolean {
+  const { write, count } = scanReads(sql, dialect, QUERY_STARTS);
+  return !write && count > 0;
+}
+
+/** The first word that writes, for a read-only connection. Wider than `isReadOnly`: a person can
+ *  also run SHOW, EXPLAIN, DECLARE, and the like. */
+export function findWrite(sql: string, dialect: DialectId): FoundWrite | null {
+  return scanReads(sql, dialect, new Set([...QUERY_STARTS, ...READ_STARTS[dialect]])).write;
 }
 
 /** The first keyword of the text after comments, `;`, and opening parentheses, in upper case. */
