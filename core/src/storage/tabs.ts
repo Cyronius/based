@@ -3,7 +3,7 @@ import type { Database } from "bun:sqlite";
 
 // Traces: BASED-TABSTORE — kind set includes "diagram" (BASED-DIAGRAM-UI) and "docs"
 // (BASED-HELP-DOCS). The store treats kind as opaque; only the UI renders per-kind.
-export type TabKind = "query" | "table" | "routine" | "diagram" | "docs";
+export type TabKind = "query" | "table" | "routine" | "diagram" | "docs" | "sessions";
 
 export interface TabRecord {
   id: string;

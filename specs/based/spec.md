@@ -1861,6 +1861,39 @@ The explorer is a `tree` with one tab stop (roving tabindex): ↑/↓/Home/End m
 
 **Verification procedure:** connect to dev DB → four groups with counts; collapse/expand works; double-click a table → details tab shows its columns with PK marked; double-click a stored procedure or function → routine tab shows its parameters and definition text (previously not double-clickable at all). Keyboard only: Tab into the tree → arrows move, typing "ord" jumps to the first object starting with it, Enter opens it, Shift+F10 opens the menu.
 
+### BASED-SESSION-MONITOR: Sessions, blocks, and locks
+**Applies to:** based (core, ui)
+**Test category:** integration + manual
+
+On SQL Server, PostgreSQL, MySQL, and MariaDB, **Sessions** in the status bar opens a tab with the sessions of the
+server. There is one such tab for each window.
+
+- Each row has the id, state, time in this state, user, program, host, database, and statement. Sessions that block
+  others come first, then those that wait. Idle sessions are hidden until the user asks for them.
+- A click on a row shows the full statement and the locks that the session holds or waits for. MariaDB lists only the
+  locks that take part in a wait.
+- The list reads again every 5 seconds. The user can choose another interval, or none. It stops while the tab or the
+  window is not visible, and after an error.
+- **Cancel statement…** stops the statement (PostgreSQL, MySQL, MariaDB). **End session…** closes the connection, and
+  the server rolls back its open transaction. Each asks first and shows the user, program, host, and statement.
+- A server can give an old id to a new session. On SQL Server and PostgreSQL, based therefore also compares the login
+  time, and refuses when it differs.
+- The monitor's own query is not in the list. An account that cannot see everything gets a note or the server's error.
+- The agent has no tool that ends a session.
+
+**Acceptance criteria:** (on each of the four servers)
+- Session A holds a row lock and B waits → B has `blockedBy: [A]`, and A is idle in transaction
+- The locks of B include one that is not granted
+- Cancel B → its statement fails and its session still works
+- End A with another login time → refused, and A lives; with the right one → B gets the lock
+- A PostgreSQL account without `pg_read_all_stats` → other sessions show as `unknown`, with a note
+
+**Verification procedure:**
+1. In one tab run `BEGIN; UPDATE …` and do not commit; in a second tab update the same row
+2. **Sessions** → the first session is red and "blocks 1 session", the second is "blocked by" the first
+3. Open the first row → its locks; **End session…** → the dialog says that the transaction rolls back, and the focus is
+   on **Keep it**; confirm → the second tab's update completes
+
 ### BASED-UI-SCRIPT-AS: Explorer multi-select + Script as
 **Applies to:** based (ui)
 **Test category:** manual

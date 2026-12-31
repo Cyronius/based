@@ -7,6 +7,7 @@ import { createCredential, mintSqlToken, type SecretProvider } from "./entra";
 import { errMessage, giveBack, isDead, MssqlSession, pin, runBatches } from "./mssqlSession";
 import { isRetryableError, withReconnect } from "./retry";
 import { DEFAULT_ROW_CAP } from "./rowcap";
+import { mssqlActivity, mssqlLocks, mssqlStop } from "./serverActivity";
 import { serializeRow, serializeValue } from "./serialize";
 import { quoteIdent, qualified } from "./tableEdit";
 import type {
@@ -16,6 +17,9 @@ import type {
   DatabaseAdapter,
   DbCommand,
   DbObject,
+  ServerActivity,
+  ServerLock,
+  StopSession,
   DbObjectType,
   EngineCapabilities,
   ExecuteOptions,
@@ -109,6 +113,7 @@ export class MssqlAdapter implements DatabaseAdapter {
     takeByKey: false,
     transactions: true,
     indexIntrospect: true,
+    stopSession: ["end"],
   };
   readonly dialect: SqlDialect = TSQL_DIALECT;
   readonly database: string;
@@ -149,6 +154,7 @@ export class MssqlAdapter implements DatabaseAdapter {
       requestTimeout: 600_000,
       pool: { max, min: 0, idleTimeoutMillis: 60_000 },
       options: {
+        appName: "based",
         encrypt: settingBool(this.cfg, "encrypt", true),
         trustServerCertificate: settingBool(this.cfg, "trustServerCertificate", false),
         enableArithAbort: true,
@@ -325,6 +331,22 @@ export class MssqlAdapter implements DatabaseAdapter {
         ORDER BY s.name, o.name`);
       return r.recordset.map((row) => ({ schema: row.schemaName, name: row.objectName, type: row.objType }));
     });
+  }
+
+  private readonly rows = (text: string, inputs: Record<string, string> = {}): Promise<Record<string, unknown>[]> =>
+    this.withPool(async (pool) => {
+      const request = pool.request();
+      for (const [name, value] of Object.entries(inputs)) request.input(name, sql.NVarChar, value);
+      return (await request.query<Record<string, unknown>>(text)).recordset;
+    });
+  listSessions(): Promise<ServerActivity> {
+    return mssqlActivity(this.rows);
+  }
+  listLocks(sessionId: string): Promise<ServerLock[]> {
+    return mssqlLocks(this.rows, sessionId);
+  }
+  stopSession(target: StopSession): Promise<void> {
+    return mssqlStop(this.rows, target);
   }
 
   async getTableColumns(schema: string, table: string): Promise<TableColumn[]> {

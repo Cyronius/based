@@ -10,6 +10,7 @@ import { anyWord, decodeVector, fuse, opclassMetric, parsePreview, previewSql, t
 import { DEFAULT_ROW_CAP } from "./rowcap";
 import type { ScriptAction, ScriptInput } from "./scripter";
 import { runSearch, type SearchRecord } from "./searchPipeline";
+import { pgActivity, pgLocks, pgStop } from "./serverActivity";
 import { executeOnce, ServerSession } from "./serverSession";
 import type {
   CommandResult,
@@ -18,6 +19,9 @@ import type {
   DatabaseAdapter,
   DbCommand,
   DbObject,
+  ServerActivity,
+  ServerLock,
+  StopSession,
   EngineCapabilities,
   ExecuteOptions,
   QueryChunk,
@@ -132,6 +136,7 @@ export class PgAdapter implements DatabaseAdapter {
     takeByKey: false,
     transactions: true,
     indexIntrospect: true,
+    stopSession: ["cancel", "end"],
   };
   readonly dialect: SqlDialect = POSTGRES_DIALECT;
   readonly database: string;
@@ -276,6 +281,17 @@ export class PgAdapter implements DatabaseAdapter {
         WHERE p.prokind IN ('f', 'p') AND ${USER_SCHEMA} AND ${NOT_FROM_EXTENSION}
        ORDER BY 1, 2`,
     );
+  }
+
+  private readonly run = <T extends object>(text: string, values?: unknown[]) => this.query<T>(text, values);
+  listSessions(): Promise<ServerActivity> {
+    return pgActivity(this.run);
+  }
+  listLocks(sessionId: string): Promise<ServerLock[]> {
+    return pgLocks(this.run, sessionId);
+  }
+  stopSession(target: StopSession): Promise<void> {
+    return pgStop(this.run, target);
   }
 
   private columnRows(schema: string, table: string): Promise<ColumnRow[]> {

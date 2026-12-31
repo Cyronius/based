@@ -187,7 +187,7 @@ export interface TestResult {
   hostKey?: HostKeyInfo;
 }
 
-export type TabKind = "query" | "table" | "routine" | "diagram" | "docs";
+export type TabKind = "query" | "table" | "routine" | "diagram" | "docs" | "sessions";
 
 export interface TabRecord {
   id: string;
@@ -209,6 +209,46 @@ export interface WindowState {
   schemaFilter: string;
   /** The window's active capi conversation for its current connection (BASED-CHAT-HISTORY-PICKER). */
   capiThreadId: string | null;
+}
+
+// Traces: BASED-SESSION-MONITOR — mirrors core/src/db/types.ts.
+export interface ServerSessionInfo {
+  id: string;
+  /** Tells two sessions with the same id apart, because a server can use an id again. */
+  token: string;
+  user: string;
+  host: string | null;
+  program: string | null;
+  database: string | null;
+  state: "running" | "waiting" | "idle" | "idle in transaction" | "unknown";
+  waitingFor: string | null;
+  blockedBy: string[];
+  inTransaction: boolean;
+  /** How long the session has been in this state. */
+  seconds: number | null;
+  /** The statement that runs, or the last one. */
+  sql: string | null;
+}
+
+export interface ServerActivity {
+  sessions: ServerSessionInfo[];
+  /** What this account cannot see. */
+  note: string | null;
+}
+
+export interface ServerLock {
+  object: string;
+  kind: string;
+  mode: string;
+  granted: boolean;
+  count: number;
+}
+
+export interface StopSession {
+  id: string;
+  token: string;
+  /** "cancel" stops the statement; "end" also closes the session. */
+  how: "cancel" | "end";
 }
 
 export interface EngineCapabilities {
@@ -237,6 +277,7 @@ export interface EngineCapabilities {
   takeByKey: boolean;
   transactions: boolean;
   indexIntrospect: boolean;
+  stopSession?: Array<StopSession["how"]>;
 }
 
 // Traces: BASED-TABLE-DETAILS — mirrors core/src/db/types.ts

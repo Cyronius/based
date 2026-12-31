@@ -488,6 +488,46 @@ export interface VectorSampleResult {
  *  these rather than assuming every engine supports SQL or writes. `execute`/`runCommands` still
  *  exist on every adapter, but on an engine that lacks a capability they return a graceful error
  *  (an error QueryChunk / a CommandResult with `error`) rather than doing work. */
+// Traces: BASED-SESSION-MONITOR
+export interface ServerSessionInfo {
+  id: string;
+  /** Tells two sessions with the same id apart, because a server can use an id again. */
+  token: string;
+  user: string;
+  host: string | null;
+  program: string | null;
+  database: string | null;
+  state: "running" | "waiting" | "idle" | "idle in transaction" | "unknown";
+  waitingFor: string | null;
+  blockedBy: string[];
+  inTransaction: boolean;
+  /** How long the session has been in this state. */
+  seconds: number | null;
+  /** The statement that runs, or the last one. */
+  sql: string | null;
+}
+
+export interface ServerActivity {
+  sessions: ServerSessionInfo[];
+  /** What this account cannot see. */
+  note: string | null;
+}
+
+export interface ServerLock {
+  object: string;
+  kind: string;
+  mode: string;
+  granted: boolean;
+  count: number;
+}
+
+export interface StopSession {
+  id: string;
+  token: string;
+  /** "cancel" stops the statement; "end" also closes the session. */
+  how: "cancel" | "end";
+}
+
 export interface EngineCapabilities {
   /** Arbitrary SQL via execute() and the raw-SQL editor. */
   sql: boolean;
@@ -532,6 +572,8 @@ export interface EngineCapabilities {
   transactions: boolean;
   /** getIndexes() is implemented — what makes "IVF or HNSW?" a lookup instead of a guess. */
   indexIntrospect: boolean;
+  /** The ways to stop another session. Absent: the engine has no session list. */
+  stopSession?: Array<StopSession["how"]>;
 }
 
 export interface DatabaseAdapter {
@@ -581,6 +623,10 @@ export interface DatabaseAdapter {
    *  rebuild it from catalog rows, and this keeps scripter.ts from growing a dialect per engine.
    *  Traces: BASED-SNOWFLAKE-SCRIPT. */
   scriptObject?(input: ScriptInput, action: ScriptAction): Promise<string>;
+  /** Traces: BASED-SESSION-MONITOR. Present when `capabilities.stopSession` is. */
+  listSessions?(): Promise<ServerActivity>;
+  listLocks?(sessionId: string): Promise<ServerLock[]>;
+  stopSession?(target: StopSession): Promise<void>;
   /** Bulk tables + FK edges for the ER diagram (BASED-RELATIONS). Present when
    *  capabilities.relations is true. */
   getRelations?(schemaFilter?: string): Promise<RelationsGraph>;

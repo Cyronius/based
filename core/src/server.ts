@@ -67,6 +67,7 @@ import type {
   DbEngine,
   ExecuteOptions,
   SearchRequest,
+  StopSession,
   QueryExecution,
   QuerySession,
   TransactionState,
@@ -475,6 +476,20 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       const adapter = requireAdapter(sid);
       const [schemas, objects] = await Promise.all([adapter.listSchemas(), adapter.listObjects()]);
       return json({ schemas, objects });
+    }
+    // Traces: BASED-SESSION-MONITOR
+    if (path.startsWith("/api/session/activity")) {
+      const adapter = requireAdapter(sid);
+      const ways = adapter.capabilities.stopSession;
+      if (!ways) return json({ error: "This engine does not have a list of sessions" }, 400);
+      if (path === "/api/session/activity" && method === "GET") return json(await adapter.listSessions!());
+      if (path === "/api/session/activity/locks") return json(await adapter.listLocks!(url.searchParams.get("id") ?? ""));
+      if (path === "/api/session/activity/stop" && method === "POST") {
+        const target = (await req.json()) as StopSession;
+        if (!ways.includes(target.how)) return json({ error: "This engine cannot stop a session in this way" }, 400);
+        await adapter.stopSession!(target);
+        return json({ ok: true });
+      }
     }
     if (path === "/api/session/columns") {
       const schema = url.searchParams.get("schema") ?? requireAdapter(sid).dialect.defaultSchema;

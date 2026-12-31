@@ -368,6 +368,9 @@ only) / SELECT / INSERT — opened into a new tab, never executed automatically.
 supports multi-select (click, ctrl-click, shift-range) so "Script as" can apply to several objects
 at once, joined by `GO`.
 
+**Sessions** in the status bar lists who is on a SQL Server, PostgreSQL, MySQL, or MariaDB server, who blocks whom,
+and which locks each session holds. From there you can cancel a statement or end a session, after a question.
+
 <img src="docs/screenshots/details.png" width="800" alt="Table Details view showing columns, indexes, foreign keys and the DDL block">
 
 **ER diagrams** are their own tab kind: a `dagre`-laid-out canvas with PK/FK glyphs on table nodes

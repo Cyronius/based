@@ -18,6 +18,7 @@ import { StatusBar } from "./components/StatusBar";
 import { ConnectionDialog } from "./components/ConnectionDialog";
 import { NewTableDialog } from "./components/NewTableDialog";
 import { CloseConfirmDialog } from "./components/CloseConfirmDialog";
+import { SessionsView } from "./components/SessionsView";
 import { TransactionConfirmDialog } from "./components/TransactionConfirmDialog";
 import { HostKeyDialog } from "./components/HostKeyDialog";
 import { ConnectFailureBanner } from "./components/ConnectFailureBanner";
@@ -304,6 +305,7 @@ export function App() {
                 {activeTab?.kind === "routine" && <RoutineDetailsView tab={activeTab} />}
                 {activeTab?.kind === "diagram" && <DiagramView tab={activeTab} />}
                 {activeTab?.kind === "docs" && <DocsView />}
+                {activeTab?.kind === "sessions" && <SessionsView key={activeConnectionId} />}
                 {!activeTab && <div className="flex-1" />}
               </ErrorBoundary>
             </>

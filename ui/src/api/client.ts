@@ -22,6 +22,9 @@ import type {
   RerankerProfileInput,
   RoutineParameter,
   ScriptAction,
+  ServerActivity,
+  ServerLock,
+  StopSession,
   SearchRows,
   TableColumn,
   TableDetails,
@@ -396,6 +399,11 @@ export function fetchTableDetails(schema: string, table: string): Promise<{ deta
     `/api/session/table-details?schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(table)}`,
   );
 }
+
+// Traces: BASED-SESSION-MONITOR
+export const fetchActivity = (): Promise<ServerActivity> => api("/api/session/activity");
+export const fetchLocks = (id: string): Promise<ServerLock[]> => api(`/api/session/activity/locks?id=${encodeURIComponent(id)}`);
+export const stopServerSession = (target: StopSession): Promise<unknown> => api("/api/session/activity/stop", { method: "POST", body: JSON.stringify(target) });
 
 /** Script one or more objects as CREATE/DROP/etc. (BASED-SCRIPT-API). */
 export function postScript(
