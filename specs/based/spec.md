@@ -1088,8 +1088,8 @@ with the ⚿/⚷ glyphs, capped at ~25 rows with a "+N more" footer), smoothstep
 on selection in a detail card), pan/zoom/fitView/controls. A scope `<select>` (All schemas + each
 schema) in the diagram header refetches; >300 tables in scope shows a pick-a-schema prompt instead
 of the canvas. Entry points: a diagram icon button beside the left rail's schema filter (visible
-when `capabilities.relations`, opens with the current schema filter as scope) and the explorer
-context menu. Read-only v1 — no diagram-driven DDL. Not exposed for LanceDB.
+when `capabilities.relations`, opens with the current schema filter as scope; an engine without
+schemas shows it beside the connection selector) and the explorer context menu. Read-only v1 — no diagram-driven DDL. Not exposed for LanceDB.
 
 **Verification procedure:**
 1. Click the diagram button with a schema filter active → a diagram tab opens scoped to it; tables

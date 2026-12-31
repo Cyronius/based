@@ -124,7 +124,7 @@ export function ImportCsvDialog({
     <Dialog
       title={
         <>
-          Import CSV → <span className="font-mono text-[length:var(--fs-base)]">{schema}.{table}</span>
+          Import CSV → <span className="font-mono text-[length:var(--fs-base)]">{schema && `${schema}.`}{table}</span>
         </>
       }
       onClose={onClose}
