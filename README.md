@@ -383,6 +383,9 @@ supports multi-select (click, ctrl-click, shift-range) so "Script as" can apply 
 at once, joined by `GO` on SQL Server. Below tables, views, and routines it also lists indexes, triggers,
 sequences, synonyms, and types, as far as the engine has them, and scripts them in the same way.
 
+**Sessions** in the status bar lists who is on a SQL Server, PostgreSQL, MySQL, or MariaDB server, who blocks whom,
+and which locks each session holds. From there you can cancel a statement or end a session, after a question.
+
 <img src="docs/screenshots/details.png" width="800" alt="Table Details view showing columns, indexes, foreign keys and the DDL block">
 
 **The table designer** creates and changes tables in a form: columns, keys, indexes, and foreign keys. It writes

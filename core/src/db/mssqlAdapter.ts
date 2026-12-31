@@ -9,6 +9,7 @@ import { errMessage, giveBack, isDead, mssqlValue, MssqlSession, pin, runBatches
 import { isRetryableError, withReconnect } from "./retry";
 import { DEFAULT_ROW_CAP } from "./rowcap";
 import { formatTypeTsql } from "./scripter";
+import { mssqlActivity, mssqlLocks, mssqlStop } from "./serverActivity";
 import { designFromDetails } from "./tableDesign";
 import { quoteIdent, qualified } from "./tableEdit";
 import type {
@@ -21,6 +22,9 @@ import type {
   CatalogObject,
   DbObject,
   TableDesign,
+  ServerActivity,
+  ServerLock,
+  StopSession,
   DbObjectType,
   EngineCapabilities,
   ExecuteOptions,
@@ -154,6 +158,7 @@ export class MssqlAdapter implements DatabaseAdapter {
     indexIntrospect: true,
     tableDesign: true,
     catalog: ["index", "trigger", "sequence", "synonym", "type"],
+    stopSession: ["end"],
   };
   readonly dialect: SqlDialect = TSQL_DIALECT;
   readonly database: string;
@@ -194,6 +199,7 @@ export class MssqlAdapter implements DatabaseAdapter {
       requestTimeout: 600_000,
       pool: { max, min: 0, idleTimeoutMillis: 60_000 },
       options: {
+        appName: "based",
         encrypt: settingBool(this.cfg, "encrypt", true),
         trustServerCertificate: settingBool(this.cfg, "trustServerCertificate", false),
         enableArithAbort: true,
@@ -387,15 +393,14 @@ export class MssqlAdapter implements DatabaseAdapter {
     };
   }
 
-  private async rows(text: string, inputs: Record<string, string> = {}): Promise<Record<string, unknown>[]> {
-    return this.withPool(async (pool) => {
+  private readonly rows = (text: string, inputs: Record<string, string> = {}): Promise<Record<string, unknown>[]> =>
+    this.withPool(async (pool) => {
       const request = pool.request();
       for (const [name, value] of Object.entries(inputs)) request.input(name, sql.NVarChar, value);
       return (await request.query<Record<string, unknown>>(text)).recordset;
     });
-  }
   private readonly catalogSource: MssqlCatalogSource = {
-    query: (text, inputs) => this.rows(text, inputs),
+    query: this.rows,
     getIndexes: (schema, table) => this.getIndexes(schema, table),
     getTableDetails: (schema, table) => this.getTableDetails(schema, table),
   };
@@ -404,6 +409,16 @@ export class MssqlAdapter implements DatabaseAdapter {
   }
   catalogDdl(object: CatalogObject): Promise<{ create: string; drop: string }> {
     return mssqlCatalogDdl(this.catalogSource, object);
+  }
+
+  listSessions(): Promise<ServerActivity> {
+    return mssqlActivity(this.rows);
+  }
+  listLocks(sessionId: string): Promise<ServerLock[]> {
+    return mssqlLocks(this.rows, sessionId);
+  }
+  stopSession(target: StopSession): Promise<void> {
+    return mssqlStop(this.rows, target);
   }
 
   async getTableColumns(schema: string, table: string): Promise<TableColumn[]> {

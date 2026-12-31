@@ -569,6 +569,46 @@ export interface CatalogObject {
   detail: string | null;
 }
 
+// Traces: BASED-SESSION-MONITOR
+export interface ServerSessionInfo {
+  id: string;
+  /** Tells two sessions with the same id apart, because a server can use an id again. */
+  token: string;
+  user: string;
+  host: string | null;
+  program: string | null;
+  database: string | null;
+  state: "running" | "waiting" | "idle" | "idle in transaction" | "unknown";
+  waitingFor: string | null;
+  blockedBy: string[];
+  inTransaction: boolean;
+  /** How long the session has been in this state. */
+  seconds: number | null;
+  /** The statement that runs, or the last one. */
+  sql: string | null;
+}
+
+export interface ServerActivity {
+  sessions: ServerSessionInfo[];
+  /** What this account cannot see. */
+  note: string | null;
+}
+
+export interface ServerLock {
+  object: string;
+  kind: string;
+  mode: string;
+  granted: boolean;
+  count: number;
+}
+
+export interface StopSession {
+  id: string;
+  token: string;
+  /** "cancel" stops the statement; "end" also closes the session. */
+  how: "cancel" | "end";
+}
+
 export interface EngineCapabilities {
   /** Arbitrary SQL via execute() and the raw-SQL editor. */
   sql: boolean;
@@ -617,6 +657,8 @@ export interface EngineCapabilities {
   tableDesign?: boolean;
   /** The kinds that listCatalog() and catalogDdl() know. Absent: none. */
   catalog?: CatalogKind[];
+  /** The ways to stop another session. Absent: the engine has no session list. */
+  stopSession?: Array<StopSession["how"]>;
 }
 
 export interface DatabaseAdapter {
@@ -671,6 +713,10 @@ export interface DatabaseAdapter {
   /** Traces: BASED-EXPLORER-CATALOG. Indexes that a key made are left out: they belong to the table. */
   listCatalog?(kind: CatalogKind): Promise<CatalogObject[]>;
   catalogDdl?(object: CatalogObject): Promise<{ create: string; drop: string }>;
+  /** Traces: BASED-SESSION-MONITOR. Present when `capabilities.stopSession` is. */
+  listSessions?(): Promise<ServerActivity>;
+  listLocks?(sessionId: string): Promise<ServerLock[]>;
+  stopSession?(target: StopSession): Promise<void>;
   /** Bulk tables + FK edges for the ER diagram (BASED-RELATIONS). Present when
    *  capabilities.relations is true. */
   getRelations?(schemaFilter?: string): Promise<RelationsGraph>;

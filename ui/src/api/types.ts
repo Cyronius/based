@@ -187,7 +187,7 @@ export interface TestResult {
   hostKey?: HostKeyInfo;
 }
 
-export type TabKind = "query" | "table" | "routine" | "diagram" | "docs" | "design";
+export type TabKind = "query" | "table" | "routine" | "diagram" | "docs" | "design" | "sessions";
 
 export interface TabRecord {
   id: string;
@@ -222,6 +222,46 @@ export interface CatalogObject {
   detail: string | null;
 }
 
+// Traces: BASED-SESSION-MONITOR — mirrors core/src/db/types.ts.
+export interface ServerSessionInfo {
+  id: string;
+  /** Tells two sessions with the same id apart, because a server can use an id again. */
+  token: string;
+  user: string;
+  host: string | null;
+  program: string | null;
+  database: string | null;
+  state: "running" | "waiting" | "idle" | "idle in transaction" | "unknown";
+  waitingFor: string | null;
+  blockedBy: string[];
+  inTransaction: boolean;
+  /** How long the session has been in this state. */
+  seconds: number | null;
+  /** The statement that runs, or the last one. */
+  sql: string | null;
+}
+
+export interface ServerActivity {
+  sessions: ServerSessionInfo[];
+  /** What this account cannot see. */
+  note: string | null;
+}
+
+export interface ServerLock {
+  object: string;
+  kind: string;
+  mode: string;
+  granted: boolean;
+  count: number;
+}
+
+export interface StopSession {
+  id: string;
+  token: string;
+  /** "cancel" stops the statement; "end" also closes the session. */
+  how: "cancel" | "end";
+}
+
 export interface EngineCapabilities {
   sql: boolean;
   search: boolean;
@@ -250,6 +290,7 @@ export interface EngineCapabilities {
   indexIntrospect: boolean;
   tableDesign?: boolean;
   catalog?: CatalogKind[];
+  stopSession?: Array<StopSession["how"]>;
 }
 
 // Traces: BASED-TABLE-DESIGN — mirrors core/src/db/types.ts

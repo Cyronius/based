@@ -31,10 +31,16 @@ export function guardReads(adapter: DatabaseAdapter): DatabaseAdapter {
     runCommands: async () => ({ rowsAffected: [], error: refusal("the change") }),
     openSession: undefined,
     createTable: undefined,
+    stopSession: async () => {
+      throw new Error(refusal("the stop of a session"));
+    },
   };
   return new Proxy(adapter, {
     get(target, key, proxy) {
-      if (key === "capabilities") return { ...target.capabilities, write: false, createTable: false, tableDesign: false, transactions: false };
+      if (key === "capabilities") {
+        const { stopSession, ...rest } = target.capabilities;
+        return { ...rest, write: false, createTable: false, tableDesign: false, transactions: false, ...(stopSession && { stopSession: [] }) };
+      }
       return key in closed ? closed[key as keyof DatabaseAdapter] : Reflect.get(target, key, proxy);
     },
   });

@@ -174,6 +174,7 @@ export function TabStrip() {
               {t.kind === "routine" && <span aria-hidden className="text-faint text-[length:var(--fs-sm)]">{t.routineType === "function" ? "λ" : "≡"}</span>}
               {t.kind === "diagram" && <span aria-hidden className="text-faint text-[length:var(--fs-sm)]">⧉</span>}
               {t.kind === "design" && <span aria-hidden className="text-faint text-[length:var(--fs-sm)]">✎</span>}
+              {t.kind === "sessions" && <span aria-hidden className="text-faint text-[length:var(--fs-sm)]">⇄</span>}
               {t.kind === "docs" && <span aria-hidden className="text-faint text-[length:var(--fs-sm)]">?</span>}
               {(t.kind === "query" || t.kind === "table") && t.openedBy === "capi" && (
                 <span className="text-brass shrink-0" title="Opened by Capi" aria-label="Opened by Capi">

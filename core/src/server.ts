@@ -76,6 +76,7 @@ import type {
   DbObject,
   ExecuteOptions,
   SearchRequest,
+  StopSession,
   QueryExecution,
   QuerySession,
   TransactionState,
@@ -494,6 +495,20 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       const kind = adapter.capabilities.catalog?.find((k) => k === url.searchParams.get("kind"));
       if (!kind) return json({ error: "This engine does not have this kind of object" }, 400);
       return json(await adapter.listCatalog!(kind));
+    }
+    // Traces: BASED-SESSION-MONITOR
+    if (path.startsWith("/api/session/activity")) {
+      const adapter = requireAdapter(sid);
+      const ways = adapter.capabilities.stopSession;
+      if (!ways) return json({ error: "This engine does not have a list of sessions" }, 400);
+      if (path === "/api/session/activity" && method === "GET") return json(await adapter.listSessions!());
+      if (path === "/api/session/activity/locks") return json(await adapter.listLocks!(url.searchParams.get("id") ?? ""));
+      if (path === "/api/session/activity/stop" && method === "POST") {
+        const target = (await req.json()) as StopSession;
+        if (!ways.includes(target.how)) return json({ error: ways.length > 0 ? "This engine cannot stop a session in this way" : "This connection is read-only, so it cannot stop a session" }, 400);
+        await adapter.stopSession!(target);
+        return json({ ok: true });
+      }
     }
     if (path === "/api/session/columns") {
       const schema = url.searchParams.get("schema") ?? requireAdapter(sid).dialect.defaultSchema;

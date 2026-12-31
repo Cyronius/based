@@ -7,8 +7,9 @@ import type { SecretProvider } from "./entra";
 import { MysqlConnection, mysqlMessage, mysqlValue, RAW_CAST, type MysqlField } from "./mysqlConnection";
 import { DEFAULT_ROW_CAP } from "./rowcap";
 import type { ScriptAction, ScriptInput } from "./scripter";
-import { mysqlDesign } from "./tableDesign";
+import { mysqlActivity, mysqlLocks, mysqlStop } from "./serverActivity";
 import { executeOnce, ServerSession } from "./serverSession";
+import { mysqlDesign } from "./tableDesign";
 import type { Tunnel } from "./tunnel";
 import type {
   CommandResult,
@@ -20,6 +21,9 @@ import type {
   CatalogObject,
   DbObject,
   TableDesign,
+  ServerActivity,
+  ServerLock,
+  StopSession,
   EngineCapabilities,
   ExecuteOptions,
   QueryChunk,
@@ -113,6 +117,7 @@ export class MysqlAdapter implements DatabaseAdapter {
     indexIntrospect: true,
     tableDesign: true,
     catalog: ["index", "trigger"],
+    stopSession: ["cancel", "end"],
   };
   readonly dialect: SqlDialect = MYSQL_DIALECT;
   readonly database: string;
@@ -257,6 +262,17 @@ export class MysqlAdapter implements DatabaseAdapter {
       if (rest?.startsWith(`${name} `)) return { create: `CREATE ${kind}INDEX ${name} ON ${table} ${rest.slice(name.length + 1)};`, drop: `DROP INDEX ${name} ON ${table};` };
     }
     throw new Error(`No index ${o.name} on ${o.table}.`);
+  }
+
+  private readonly run = <T>(text: string, values?: unknown[]) => this.query<T>(text, values);
+  async listSessions(): Promise<ServerActivity> {
+    return mysqlActivity(this.run, await this.mariaDb());
+  }
+  async listLocks(sessionId: string): Promise<ServerLock[]> {
+    return mysqlLocks(this.run, await this.mariaDb(), sessionId);
+  }
+  stopSession(target: StopSession): Promise<void> {
+    return mysqlStop(this.run, target);
   }
 
   private columnRows(table?: string): Promise<ColumnRow[]> {

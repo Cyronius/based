@@ -165,6 +165,15 @@ describe("BASED-EXPORT-FULL: over HTTP", () => {
     const lines = readFileSync(target, "utf8").split("\r\n");
     expect([lines[0], lines[60000], lines.length]).toEqual(["id,t", "60000,row 60000", 60002]);
 
+    // Traces: BASED-QUERY-PARAMS — the export runs the query again, so it needs the same values.
+    const few = join(dir, "few.csv");
+    const again = answerDialog(few);
+    await Bun.sleep(100);
+    const bound = { kind: "sql", sql: "SELECT id FROM n WHERE t = :t", params: { t: "row 7" } };
+    expect((await chunks(await post(query("/api/export/full"), { source: bound, format: "csv", name: "few" }))).at(-1)).toMatchObject({ type: "done", rows: 1 });
+    await again;
+    expect(readFileSync(few, "utf8")).toBe("id\r\n7\r\n");
+
     const refused = await post(query("/api/export/full"), { source: { kind: "sql", sql: "DELETE FROM n" }, format: "csv", name: "x" });
     expect(refused.status).toBe(400);
   }, 20_000);

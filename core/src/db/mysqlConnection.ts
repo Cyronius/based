@@ -371,7 +371,6 @@ export class MysqlConnection implements ServerConnection {
     });
   }
 
-  /** The measured plan runs the statement again, so only a statement that cannot write gets one. */
   /** MySQL answers with a text tree or JSON, MariaDB only with JSON. */
   private async explain(prefix: string, sql: string): Promise<PlanNode | null> {
     const rows = await this.send<string[][]>(`${prefix} ${sql}`);
@@ -394,6 +393,7 @@ export class MysqlConnection implements ServerConnection {
     }
   }
 
+  /** The measured plan runs the statement again, so only a statement that cannot write gets one. */
   private async plan(sql: string, reads: boolean, readTransaction: boolean, onChunk: (chunk: QueryChunk) => void): Promise<void> {
     const attempt = (prefix: string) => this.explain(prefix, sql).catch(() => null);
     let plan: PlanNode | null = null;

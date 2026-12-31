@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findWrite, type DialectId } from "@based/sql";
-import { agentSurfaceFor, createAdapter, defaultCapabilitiesFor, startServer, type ConnectionConfig, type DbEngine, type QueryChunk } from "@based/core";
+import { agentSurfaceFor, createAdapter, defaultCapabilitiesFor, planTransfer, startServer, transferTables, type ConnectionConfig, type DbEngine, type QueryChunk } from "@based/core";
 import { DEV_DB_AVAILABLE, devConnection, devSecret } from "./_devDb";
 
 describe("BASED-READONLY-CONNECTION: the text check", () => {
@@ -101,7 +101,7 @@ for (const c of cases) {
       const { id: _, ...input } = { ...cfg, settings: { ...cfg.settings, readOnly: true } };
       const saved = JSON.parse((await call(c.name, "/api/connections", { ...input, secret: c.secret() ?? undefined })).text) as ConnectionConfig;
       const connected = JSON.parse((await call(c.name, "/api/session/connect", { connectionId: saved.id })).text) as { capabilities: Record<string, unknown> };
-      expect(connected.capabilities).toMatchObject({ write: false, createTable: false, transactions: false });
+      expect(connected.capabilities).toMatchObject({ write: false, createTable: false, tableDesign: false, transactions: false });
 
       const query = async (sql: string) => (await call(c.name, "/api/session/query", { sql, tabId: "tab" })).text;
       const refused = await query(`SELECT 1;\nDELETE FROM ${T}`);
@@ -119,6 +119,25 @@ for (const c of cases) {
         await call(c.name, "/api/agent/mutation", { sql: `DELETE FROM ${T}`, approved: true }),
       ];
       expect(attempts.map((a) => a.status)).toEqual([400, 400, 400]);
+      if (connected.capabilities.stopSession) {
+        const stop = await call(c.name, "/api/session/activity/stop", { id: "1", token: "", how: "end" });
+        expect([stop.status, connected.capabilities.stopSession]).toEqual([400, []]);
+        expect(stop.text).toContain("read-only");
+      }
+
+      // Traces: BASED-TRANSFER-PLAN — the connection can be the source of a copy, never its target.
+      const source = await createAdapter({ ...cfg, settings: { ...cfg.settings, readOnly: true } }, c.secret);
+      const copy = await createAdapter(sqlite(join(dir, `copy-${c.name}.db`)), () => null);
+      await Promise.all([source.connect(), copy.connect()]);
+      const tables = [{ schema: c.schema, name: T, target: T }];
+      const [plan] = await planTransfer(source, copy, "", tables, false);
+      const [original] = await planTransfer(writer, copy, "", tables, false);
+      expect(plan).toEqual(original!);
+      expect(await planTransfer(copy, source, c.schema, tables, false).catch((e: Error) => e.message)).toContain("read-only");
+      const results: unknown[] = [];
+      await transferTables(source, copy, "", tables, { whenExists: "skip", sameDatabase: false, signal: new AbortController().signal, onProgress() {}, onTable: (r) => results.push(r) });
+      expect(JSON.stringify(results)).toContain('"rows":1');
+      await Promise.all([source.disconnect(), copy.disconnect()]);
       expect(await direct(`SELECT id, n FROM ${T}`)).toEqual([[1, 10]]);
       await call(c.name, "/api/session/disconnect", {});
       await fetch(`${http.url}/api/connections/${saved.id}`, { method: "DELETE", headers: { authorization: `Bearer ${TOKEN}` } });

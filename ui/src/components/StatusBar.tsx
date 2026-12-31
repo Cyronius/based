@@ -77,6 +77,11 @@ export function StatusBar() {
         </span>
       )}
       </span>
+      {status === "connected" && capabilities?.stopSession && (
+        <button className="shrink-0 text-muted hover:text-brass font-sans" title="Who is on this server, who blocks whom, and which locks are held" onClick={() => useStore.getState().openSessionsTab()}>
+          Sessions
+        </button>
+      )}
       {version && <span className="text-faint" title={`based ${version}`}>v{version}</span>}
     </footer>
   );

@@ -1378,8 +1378,11 @@ Provider config (kind ∈ {openai-compatible, openai, azure-openai, anthropic}, 
 the dialog offers it for each engine that can write. The core enforces it, so a request that does not come from the
 UI is refused too.
 
-- The connection reports `write`, `createTable`, and `transactions` as false. That removes grid edits, the CSV import, the
-  agent's `run_mutation`, `import_csv`, and `create_table`, and the transaction controls. The status bar shows `read-only`.
+- The connection reports `write`, `createTable`, `tableDesign`, and `transactions` as false. That removes grid edits, the
+  CSV import, the table designer, the agent's `run_mutation`, `import_csv`, and `create_table`, and the transaction
+  controls. The status bar shows `read-only`.
+- A copy (BASED-TRANSFER) can read from the connection but not write to it. The session monitor shows the sessions and
+  has no buttons to stop one.
 - `findWrite` (`@based/sql`) reads the whole text before a run. One statement that is not a known read stops the whole
   text, and the error gives the word and its line. More than `SELECT` passes: for example `SHOW`, `EXPLAIN`, `DESCRIBE`,
   `PRAGMA`, and on SQL Server `DECLARE`, `SET`, and `IF`. Text that is not clear (BASED-AGENT-RUNQUERY) does not run.
@@ -1393,6 +1396,7 @@ UI is refused too.
 **Acceptance criteria** (SQLite, SQL Server, PostgreSQL, MySQL, MariaDB):
 - `SELECT 1; DELETE FROM t` → an error that names `DELETE`, no rows, and nothing runs
 - Table edit, CSV import, and `POST /api/agent/mutation` with `approved: true` → 400, and the table is unchanged
+- A copy to the connection and `POST /api/session/activity/stop` → an error that says read-only; a copy from it works
 - `SELECT` and the engine's own read commands (`SHOW CREATE TABLE`, `PRAGMA`, `DECLARE`) → run
 - PostgreSQL: `SELECT f()` where `f` inserts a row → the server refuses it, also after `set_config('transaction_read_only', …)`
 - The agent's briefing and tool descriptions do not name `run_mutation` or `import_csv`
@@ -2208,6 +2212,39 @@ Below the four groups, the explorer has one group for each further kind of objec
 1. Connect to SQLite → Tables and Views are open, Indexes and Triggers are closed and have no count
 2. Open Indexes → a count and rows; double-click one → a new tab with `CREATE INDEX`
 3. Ctrl-click two indexes → right-click → **Script as drop and create** → one tab with both
+
+### BASED-SESSION-MONITOR: Sessions, blocks, and locks
+**Applies to:** based (core, ui)
+**Test category:** integration + manual
+
+On SQL Server, PostgreSQL, MySQL, and MariaDB, **Sessions** in the status bar opens a tab with the sessions of the
+server. There is one such tab for each window.
+
+- Each row has the id, state, time in this state, user, program, host, database, and statement. Sessions that block
+  others come first, then those that wait. Idle sessions are hidden until the user asks for them.
+- A click on a row shows the full statement and the locks that the session holds or waits for. MariaDB lists only the
+  locks that take part in a wait.
+- The list reads again every 5 seconds. The user can choose another interval, or none. It stops while the tab or the
+  window is not visible, and after an error.
+- **Cancel statement…** stops the statement (PostgreSQL, MySQL, MariaDB). **End session…** closes the connection, and
+  the server rolls back its open transaction. Each asks first and shows the user, program, host, and statement.
+- A server can give an old id to a new session. On SQL Server and PostgreSQL, based therefore also compares the login
+  time, and refuses when it differs.
+- The monitor's own query is not in the list. An account that cannot see everything gets a note or the server's error.
+- The agent has no tool that ends a session.
+
+**Acceptance criteria:** (on each of the four servers)
+- Session A holds a row lock and B waits → B has `blockedBy: [A]`, and A is idle in transaction
+- The locks of B include one that is not granted
+- Cancel B → its statement fails and its session still works
+- End A with another login time → refused, and A lives; with the right one → B gets the lock
+- A PostgreSQL account without `pg_read_all_stats` → other sessions show as `unknown`, with a note
+
+**Verification procedure:**
+1. In one tab run `BEGIN; UPDATE …` and do not commit; in a second tab update the same row
+2. **Sessions** → the first session is red and "blocks 1 session", the second is "blocked by" the first
+3. Open the first row → its locks; **End session…** → the dialog says that the transaction rolls back, and the focus is
+   on **Keep it**; confirm → the second tab's update completes
 
 ### BASED-UI-SCRIPT-AS: Explorer multi-select + Script as
 **Applies to:** based (ui)

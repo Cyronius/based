@@ -64,6 +64,10 @@ for (const c of cases) {
 
       const planned = await run(tab, `SELECT id FROM ${T} WHERE id = :id`, { id: 2 }, { capturePlan: true });
       expect([planned.rows, planned.plans]).toEqual([[[2]], 1]);
+      // Traces: BASED-ESTIMATED-PLAN
+      const estimated = await run(tab, `SELECT id FROM ${T} WHERE id = :id; DELETE FROM ${T} WHERE name = :name`, { id: 2, name: HOSTILE }, { estimate: true });
+      expect(estimated).toMatchObject({ rows: [], plans: c.name === "SQL Server" ? 1 : 2, errors: [] });
+      expect((await run(tab, `SELECT count(*) FROM ${T}`)).rows).toEqual([[3]]);
 
       const wrong = await run(tab, `SELECT :id AS a;\nSELECT nope FROM ${T} WHERE id = :id`, { id: 2 });
       expect(wrong.errors[0]!.message).toContain("nope");

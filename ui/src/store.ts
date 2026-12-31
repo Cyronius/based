@@ -282,6 +282,13 @@ export interface DocsTabState {
   title: string;
 }
 
+/** BASED-SESSION-MONITOR: the server's sessions, read again each time. */
+export interface SessionsTabState {
+  kind: "sessions";
+  id: string;
+  title: string;
+}
+
 // Traces: BASED-TABLE-DESIGN
 export interface DesignTabState {
   kind: "design";
@@ -296,7 +303,7 @@ export interface DesignTabState {
   error: string | null;
 }
 
-export type TabState = QueryTabState | TableTabState | RoutineTabState | DiagramTabState | DocsTabState | DesignTabState;
+export type TabState = SessionsTabState | QueryTabState | TableTabState | RoutineTabState | DiagramTabState | DocsTabState | DesignTabState;
 
 export type DialogState = { mode: "closed" } | { mode: "new" } | { mode: "edit"; connection: ConnectionConfig };
 
@@ -510,6 +517,8 @@ export interface AppState {
    *  opened with no connection active. */
   /** Opens (or focuses) the help tab; `section` scrolls it to that part ("search", "embeddings"). */
   openDocsTab(section?: string): void;
+  /** One per window (BASED-SESSION-MONITOR). */
+  openSessionsTab(): void;
   /** Help section waiting for the help tab to scroll to it. */
   docsSection: string | null;
   /** Change a diagram tab's schema scope and refetch its graph. */
@@ -596,7 +605,8 @@ type ClosedTab =
   | { kind: "routine"; schema: string; name: string; routineType: "procedure" | "function" }
   | { kind: "diagram"; schemaScope: string }
   | { kind: "docs" }
-  | { kind: "design"; schema: string; table: string | null; before: TableDesign | null; after: TableDesign | null };
+  | { kind: "design"; schema: string; table: string | null; before: TableDesign | null; after: TableDesign | null }
+  | { kind: "sessions" };
 
 function closedSnapshot(t: TabState): ClosedTab {
   switch (t.kind) {
@@ -612,6 +622,8 @@ function closedSnapshot(t: TabState): ClosedTab {
       return { kind: "docs" };
     case "design":
       return { kind: "design", schema: t.schema, table: t.table, ...(designChanged(t) ? { before: t.before, after: t.after } : { before: null, after: null }) };
+    case "sessions":
+      return { kind: t.kind };
   }
 }
 
@@ -891,6 +903,7 @@ export const useStore = create<AppState>((set, get) => {
         const saved = r.content ? (JSON.parse(r.content) as Pick<DesignTabState, "before" | "after">) : { before: null, after: null };
         return { kind: "design", id: r.id, title: r.title, schema: meta.schema, table: meta.table, ...saved, error: null } satisfies DesignTabState;
       }
+      if (r.kind === "sessions") return { kind: "sessions", id: r.id, title: r.title } satisfies SessionsTabState;
       // (A legacy originThreadId in old rows' meta is ignored — per-tab thread aliasing is gone.)
       const queryMeta = r.meta as QueryTabMeta | null;
       return {
@@ -1584,6 +1597,9 @@ export const useStore = create<AppState>((set, get) => {
             if (id && snap.after) patchDesignTab(id, { before: snap.before, after: snap.after });
             break;
           }
+          case "sessions":
+            get().openSessionsTab();
+            break;
         }
       }
       persistTabsSoon();
@@ -2022,6 +2038,14 @@ export const useStore = create<AppState>((set, get) => {
 
     // Traces: BASED-HELP-DOCS — one help tab per window, deduped by kind (there's nothing else to
     // key it on). Persists with the connection it was opened under, like any other tab.
+    openSessionsTab() {
+      const existing = get().tabs.find((t) => t.kind === "sessions");
+      if (existing) return get().activateTab(existing.id);
+      const tab: SessionsTabState = { kind: "sessions", id: crypto.randomUUID(), title: "Sessions" };
+      set({ tabs: [...get().tabs, tab], activeTabId: tab.id });
+      persistTabsSoon();
+    },
+
     openDocsTab(section) {
       const existing = get().tabs.find((t) => t.kind === "docs");
       if (existing) {

@@ -12,6 +12,7 @@ import { DEFAULT_ROW_CAP } from "./rowcap";
 import type { ScriptAction, ScriptInput } from "./scripter";
 import { runSearch, type SearchRecord } from "./searchPipeline";
 import { readPlainIndex } from "./createTable";
+import { pgActivity, pgLocks, pgStop } from "./serverActivity";
 import { designFromDetails } from "./tableDesign";
 import { executeOnce, ServerSession } from "./serverSession";
 import type {
@@ -24,6 +25,9 @@ import type {
   CatalogObject,
   DbObject,
   TableDesign,
+  ServerActivity,
+  ServerLock,
+  StopSession,
   EngineCapabilities,
   ExecuteOptions,
   QueryChunk,
@@ -143,6 +147,7 @@ export class PgAdapter implements DatabaseAdapter {
     indexIntrospect: true,
     tableDesign: true,
     catalog: PG_CATALOG,
+    stopSession: ["cancel", "end"],
   };
   readonly dialect: SqlDialect = POSTGRES_DIALECT;
   readonly database: string;
@@ -295,6 +300,16 @@ export class PgAdapter implements DatabaseAdapter {
   }
   catalogDdl(object: CatalogObject): Promise<{ create: string; drop: string }> {
     return pgCatalogDdl(this.run, object);
+  }
+
+  listSessions(): Promise<ServerActivity> {
+    return pgActivity(this.run);
+  }
+  listLocks(sessionId: string): Promise<ServerLock[]> {
+    return pgLocks(this.run, sessionId);
+  }
+  stopSession(target: StopSession): Promise<void> {
+    return pgStop(this.run, target);
   }
 
   private columnRows(schema: string, table: string): Promise<ColumnRow[]> {
