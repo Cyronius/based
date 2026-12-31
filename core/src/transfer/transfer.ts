@@ -75,7 +75,7 @@ function fullType(c: TableColumn): string {
 async function sourceTable(source: DatabaseAdapter, schema: string, name: string): Promise<{ columns: SourceColumn[]; primaryKey: string[] }> {
   const plain = await source.getTableColumns(schema, name);
   if (plain.length === 0) throw new Error("This table has no columns, or this login cannot read it.");
-  const design = source.capabilities.tableDesign ? await source.getTableDesign!(schema, name).catch(() => null) : null;
+  const design = (await source.getTableDesign?.(schema, name).catch(() => null)) ?? null;
   const columns = plain.map((c): SourceColumn => {
     const known = design?.columns.find((d) => d.name === c.name);
     const type = known?.type ?? fullType(c);
@@ -118,7 +118,9 @@ async function hasVectors(target: DatabaseAdapter): Promise<boolean> {
 
 /** What a copy would do. Reads both databases and changes neither. `sameDatabase`: source and target are one database. */
 export async function planTransfer(source: DatabaseAdapter, target: DatabaseAdapter, schema: string, tables: TransferTable[], sameDatabase = false): Promise<TransferPlanTable[]> {
-  if (!target.capabilities.tableDesign || !target.openSession) throw new Error("based cannot copy tables to this kind of database.");
+  if (!target.capabilities.tableDesign || !target.openSession) {
+    throw new Error(target.getTableDesign ? "The target connection is read-only. You can change this in its settings." : "based cannot copy tables to this kind of database.");
+  }
   const [objects, vectors] = [await target.listObjects(), await hasVectors(target)];
   const exact = target.dialect.id === "postgres";
   const same = (a: string, b: string) => a === b || (!exact && a.toLowerCase() === b.toLowerCase());

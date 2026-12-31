@@ -1303,6 +1303,33 @@ Provider config (kind ∈ {openai-compatible, openai, azure-openai, anthropic}, 
 
 **Implementation note (no spec impact):** the `openai` / `azure-openai` / `anthropic` branches are wired natively — see BASED-AI-PROVIDER-WIRED. A single `zod@3.25.76` override reconciles the AI SDK's `zod/v4` subpath imports.
 
+### BASED-READONLY-CONNECTION: Read-only connections
+**Applies to:** based (core, ui)
+**Test category:** unit + integration
+
+**Read-only connection** in the connection dialog closes every write path of that connection. It is off by default, and
+the dialog offers it for each engine that can write. The core enforces it, so a request that does not come from the
+UI is refused too.
+
+- The connection reports `write`, `createTable`, and `transactions` as false. That removes grid edits, the CSV import, the
+  agent's `run_mutation`, `import_csv`, and `create_table`, and the transaction controls. The status bar shows `read-only`.
+- `findWrite` (`@based/sql`) reads the whole text before a run. One statement that is not a known read stops the whole
+  text, and the error gives the word and its line. More than `SELECT` passes: for example `SHOW`, `EXPLAIN`, `DESCRIBE`,
+  `PRAGMA`, and on SQL Server `DECLARE`, `SET`, and `IF`. Text that is not clear (BASED-AGENT-RUNQUERY) does not run.
+- The engine refuses writes too, where it can: SQLite opens the file read-only, and PostgreSQL and MySQL run each
+  text in a read-only transaction.
+- SQL Server and Snowflake have only the text check. `OPENQUERY` with a write in its string, or a Snowflake function
+  that writes, still passes. Use a login without write permission when that matters.
+- SQLite never creates the file.
+- Another window that is already connected keeps its old state until it reconnects.
+
+**Acceptance criteria** (SQLite, SQL Server, PostgreSQL, MySQL, MariaDB):
+- `SELECT 1; DELETE FROM t` → an error that names `DELETE`, no rows, and nothing runs
+- Table edit, CSV import, and `POST /api/agent/mutation` with `approved: true` → 400, and the table is unchanged
+- `SELECT` and the engine's own read commands (`SHOW CREATE TABLE`, `PRAGMA`, `DECLARE`) → run
+- PostgreSQL: `SELECT f()` where `f` inserts a row → the server refuses it, also after `set_config('transaction_read_only', …)`
+- The agent's briefing and tool descriptions do not name `run_mutation` or `import_csv`
+
 ### BASED-AGENT-RUNQUERY: Read-only `run_query` tool with row cap
 **Applies to:** based (core)
 **Test category:** unit

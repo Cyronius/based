@@ -12,6 +12,8 @@ import { Dialog } from "./Dialog";
 import type { ConnectionInput, EngineProfile, FieldSpec, TestResult } from "../api/types";
 
 /** ConnectionConfig keys that stay top-level; every other FieldSpec key addresses `settings`. */
+// Traces: BASED-READONLY-CONNECTION
+const READ_ONLY_FIELD: FieldSpec = { key: "readOnly", label: "Read-only connection", kind: "checkbox" };
 const TOP_LEVEL_KEYS = new Set(["name", "database", "tunnelSecret", "defaultEmbeddingProfileId", "defaultRerankerProfileId"]);
 
 function readField(form: ConnectionInput, key: string): unknown {
@@ -356,6 +358,13 @@ export function ConnectionDialog() {
           )}
 
           {checkboxes.length > 0 && <div className="flex gap-4 pt-1">{checkboxes.map(renderField)}</div>}
+
+          {(profile?.defaultCapabilities.write || profile?.defaultCapabilities.createTable) && (
+            <div>
+              {renderField(READ_ONLY_FIELD)}
+              <p className={help}>based refuses every write: in the editor, the grid, an import, and the agent.</p>
+            </div>
+          )}
 
           {["search", "tunnel"].map((section) => {
             const fields = sectionInputs(section);

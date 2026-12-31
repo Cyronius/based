@@ -1,6 +1,6 @@
 // Traces: BASED-MYSQL-ENGINE, BASED-MYSQL-VALUES, BASED-TAB-TRANSACTION
 import mysql from "mysql2";
-import { firstKeyword, isReadOnly, keywordOf, lex, splitStatements, type Statement } from "@based/sql";
+import { findWrite, firstKeyword, isReadOnly, keywordOf, lex, splitStatements, type Statement } from "@based/sql";
 import { RowCollector } from "./rowcap";
 import { serializeValue } from "./serialize";
 import { noPlan, type RunOptions, type ServerConnection } from "./serverSession";
@@ -251,9 +251,9 @@ export class MysqlConnection implements ServerConnection {
           current = i;
           const started = performance.now();
           const keyword = firstKeyword(stmt.text, "mysql");
-          const reads = isReadOnly(stmt.text, "mysql") && !locksRows(stmt.text);
+          const reads = (refusesWrites ? !findWrite(stmt.text, "mysql") : isReadOnly(stmt.text, "mysql")) && !locksRows(stmt.text);
           // DDL ends a read-only transaction and then runs, so the text has to stop it.
-          if (refusesWrites && !reads) throw new Error("This run is read-only, so only a SELECT is allowed.");
+          if (refusesWrites && !reads) throw new Error("This run is read-only, so it can only read.");
           if (opts.estimate) {
             if (EXPLAINABLE.has(keyword)) await this.estimate(stmt.text, reads, onChunk);
             else onChunk(noPlan(i, statements.length, keyword));

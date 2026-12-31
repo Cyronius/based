@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { keywordOf, lex } from "@based/sql";
 import { settingBool, settingStr } from "./connectionSettings";
+import { isReadOnlyConnection } from "./readOnlyGuard";
 import { SQLITE_DIALECT, type SqlDialect } from "./dialect";
 import { DEFAULT_ROW_CAP } from "./rowcap";
 import type { ScriptAction, ScriptInput } from "./scripter";
@@ -101,7 +102,7 @@ export class SqliteAdapter implements DatabaseAdapter {
   constructor(cfg: ConnectionConfig, opts?: { rowCap?: number }) {
     this.target = {
       path: settingStr(cfg, "path") ?? "",
-      create: settingBool(cfg, "create", false),
+      create: settingBool(cfg, "create", false) && !isReadOnlyConnection(cfg),
       foreignKeys: settingBool(cfg, "foreignKeys", true),
     };
     this.database = basename(this.target.path) || "sqlite";
