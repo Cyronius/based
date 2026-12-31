@@ -3,7 +3,7 @@
 import { readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { firstKeyword, splitStatements, type Statement } from "@based/sql";
+import { type BoundSql, createBinder, firstKeyword, type ParamValue, splitStatements, type Statement } from "@based/sql";
 import { duckErrorPosition } from "./errorLine";
 import { RowCollector } from "./rowcap";
 import { noPlan } from "./serverSession";
@@ -166,16 +166,24 @@ export abstract class DuckBridge {
         conn = await this.newConnection();
         if (profilePath) await this.enableProfiling(conn, profilePath);
         const starts = splitStatements(sqlText, "duckdb");
+        const bind = createBinder("duckdb", opts.params);
+        const bound = starts.map((s) => bind(s.text));
         if (opts.estimate) {
           statementCount = starts.length;
-          errored = !(await this.estimate(conn, starts, onChunk));
+          errored = !(await this.estimate(conn, starts, bound, onChunk));
         } else {
-          const extracted = await conn.extractStatements(sqlText);
+          let script = "";
+          let at = 0;
+          for (const [i, s] of starts.entries()) {
+            script += sqlText.slice(at, s.start) + bound[i]!.text;
+            at = s.start + s.text.length;
+          }
+          const extracted = await conn.extractStatements(script + sqlText.slice(at));
           statementCount = extracted.count;
           const startOf = (i: number) => (starts.length === extracted.count ? starts[i] : undefined);
           for (let i = 0; i < extracted.count; i++) {
             if (cancelled) break;
-            const ok = await this.runStatement(duckdb, extracted, i, onChunk, opts, () => cancelled, profilePath, startOf(i));
+            const ok = await this.runStatement(duckdb, extracted, i, onChunk, opts, () => cancelled, profilePath, startOf(i), bound[i]?.values.map((v) => v.value));
             if (!ok) {
               errored = true;
               break; // DuckDB has no per-statement error recovery within one script; stop like a failed batch.
@@ -224,7 +232,7 @@ export abstract class DuckBridge {
   }
 
   // Traces: BASED-ESTIMATED-PLAN
-  private async estimate(conn: DuckDBConnection, statements: Statement[], onChunk: (chunk: QueryChunk) => void): Promise<boolean> {
+  private async estimate(conn: DuckDBConnection, statements: Statement[], bound: BoundSql[], onChunk: (chunk: QueryChunk) => void): Promise<boolean> {
     for (const [i, stmt] of statements.entries()) {
       const keyword = firstKeyword(stmt.text, "duckdb") ?? "";
       if (!EXPLAINABLE.has(keyword)) {
@@ -232,7 +240,7 @@ export abstract class DuckBridge {
         continue;
       }
       try {
-        const rows = (await conn.runAndReadAll(`EXPLAIN (FORMAT JSON) ${stmt.text}`)).getRows();
+        const rows = (await conn.runAndReadAll(`EXPLAIN (FORMAT JSON) ${bound[i]!.text}`, bound[i]!.values.map((v) => v.value))).getRows();
         const json = extractDuckPlanTree({ children: JSON.parse(String(rows[0]![1])) as DuckProfileNode[] });
         if (json) onChunk({ type: "plan", format: "duckdb-json", json, estimated: true });
       } catch (err) {
@@ -263,9 +271,11 @@ export abstract class DuckBridge {
     isCancelled: () => boolean,
     profilePath: string | null,
     start?: { line: number; offset: number },
+    params: ParamValue[] = [],
   ): Promise<boolean> {
     try {
       const prepared = await extracted.prepare(index);
+      if (params.length > 0) prepared.bind(params);
       if (profilePath) return await this.runCaptured(duckdb, prepared, onChunk, opts, isCancelled, profilePath);
       const result = await prepared.stream();
       const names = result.columnNames();

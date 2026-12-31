@@ -1,4 +1,5 @@
 // Type-only imports, so the scripter/dialect ↔ types cycle is erased at build time.
+import type { ParamValues } from "@based/sql";
 import type { SqlDialect } from "./dialect";
 import type { LanceColumnSpec } from "./lanceSchema";
 import type { ScriptAction, ScriptInput } from "./scripter";
@@ -191,6 +192,8 @@ export interface ExecuteOptions {
   readOnly?: boolean;
   /** Send whole binary values and vectors, not previews. For a file, never for the grid. */
   fullValues?: boolean;
+  /** Values for the placeholders in the text (BASED-QUERY-PARAMS). Without them the text runs as it is. */
+  params?: ParamValues;
 }
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "reconnecting";

@@ -21,6 +21,7 @@ import { GoToObjectDialog } from "./components/GoToObjectDialog";
 import { NewTableDialog } from "./components/NewTableDialog";
 import { TransferDialog } from "./components/TransferDialog";
 import { CloseConfirmDialog } from "./components/CloseConfirmDialog";
+import { ParamsDialog } from "./components/ParamsDialog";
 import { TransactionConfirmDialog } from "./components/TransactionConfirmDialog";
 import { HostKeyDialog } from "./components/HostKeyDialog";
 import { ConnectFailureBanner } from "./components/ConnectFailureBanner";
@@ -336,6 +337,7 @@ export function App() {
       <GoToObjectDialog />
       <CloseConfirmDialog />
       <TransactionConfirmDialog />
+      <ParamsDialog />
       <HostKeyDialog />
     </div>
   );

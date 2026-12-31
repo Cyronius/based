@@ -59,7 +59,7 @@ export function ResultsPane({
     slot?.kind !== "grid" || !tab.runSql || tab.running
       ? undefined
       : isReadOnly(tab.runSql, dialect)
-        ? { source: { kind: "sql", sql: tab.runSql, result: slot.result }, name: tab.title, tabId: tab.id }
+        ? { source: { kind: "sql", sql: tab.runSql, result: slot.result, params: tab.runParams }, name: tab.title, tabId: tab.id }
         : "The query runs again for this, so it must only read data.";
 
   // If a rerun without the Execution Plan toggle clears tab.plan, fall back off the Plan view.

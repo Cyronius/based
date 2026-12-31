@@ -1,3 +1,4 @@
+import type { ParamValues } from "@based/sql";
 import type {
   AgentInstructionsConfig,
   AiProfile,
@@ -145,7 +146,7 @@ async function readNdjson<T>(res: Response, onChunk: (chunk: T) => void): Promis
 export async function streamQuery(
   sql: string,
   onChunk: (chunk: QueryChunk) => void,
-  opts?: { tabId?: string; transaction?: TransactionState; capturePlan?: boolean; captureStats?: boolean; estimate?: boolean; rowCap?: number },
+  opts?: { tabId?: string; transaction?: TransactionState; capturePlan?: boolean; captureStats?: boolean; estimate?: boolean; rowCap?: number; params?: ParamValues },
   retry = true,
 ): Promise<void> {
   const res = await fetch(apiUrl("/api/session/query"), {
@@ -220,7 +221,7 @@ export type FullExportFormat = "csv" | "xlsx" | "json" | "jsonl" | "sql";
 
 export interface FullExportRequest {
   source:
-    | { kind: "sql"; sql: string; result: number }
+    | { kind: "sql"; sql: string; result: number; params?: ParamValues }
     | { kind: "table"; schema: string; table: string; sort?: TableSort[]; filters?: TableFilter[]; where?: string };
   /** File name without its extension, for the save dialog. */
   name: string;

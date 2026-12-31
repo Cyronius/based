@@ -2,6 +2,7 @@
 // Reads a query or a table and writes each row to disk as it arrives.
 import { renameSync, rmSync } from "node:fs";
 import { basename, extname } from "node:path";
+import type { ParamValues } from "@based/sql";
 import type { ColumnInfo, DatabaseAdapter, QuerySession, TableFilter, TableSort, WireValue } from "../db/types";
 import { typedIdent } from "../db/dialect";
 import { InsertScript, insertTarget } from "./insert";
@@ -11,7 +12,7 @@ export const EXPORT_ROW_CAP = 100_000;
 const EXPORT_PAGE_SIZE = 5_000;
 
 export type ExportSource =
-  | { kind: "sql"; sql: string; /** Which result set to write; the first when absent. */ result?: number }
+  | { kind: "sql"; sql: string; /** Which result set to write; the first when absent. */ result?: number; params?: ParamValues }
   | { kind: "table"; schema: string; table: string; sort?: TableSort[]; filters?: TableFilter[]; where?: string };
 
 export interface ExportOptions {
@@ -52,7 +53,7 @@ export interface Sink {
   rows(rows: WireValue[][]): void;
 }
 
-async function readSql(adapter: DatabaseAdapter, sql: string, wanted: number, sink: Sink, rowCap: number, opts: ExportOptions): Promise<boolean> {
+async function readSql(adapter: DatabaseAdapter, sql: string, params: ParamValues | undefined, wanted: number, sink: Sink, rowCap: number, opts: ExportOptions): Promise<boolean> {
   if (!adapter.capabilities.sql) throw new Error("This connection does not support SQL — export a table instead.");
   const errors: string[] = [];
   let index = -1;
@@ -74,7 +75,7 @@ async function readSql(adapter: DatabaseAdapter, sql: string, wanted: number, si
         stop();
       }
     },
-    { rowCap, fullValues: true, readOnly: !opts.session },
+    { rowCap, fullValues: true, params, readOnly: !opts.session },
   );
   exec = run;
   opts.signal?.addEventListener("abort", stop);
@@ -123,7 +124,7 @@ function wholeTableSql({ capabilities, dialect }: DatabaseAdapter, source: Table
 export function readSource(adapter: DatabaseAdapter, source: ExportSource, sink: Sink, rowCap: number, opts: ExportOptions): Promise<boolean> {
   const sql = source.kind === "sql" ? source.sql : wholeTableSql(adapter, source);
   return sql !== null
-    ? readSql(adapter, sql, source.kind === "sql" ? (source.result ?? 0) : 0, sink, rowCap, opts)
+    ? readSql(adapter, sql, source.kind === "sql" ? source.params : undefined, source.kind === "sql" ? (source.result ?? 0) : 0, sink, rowCap, opts)
     : readPages(adapter, source as TableSource, sink, rowCap, opts);
 }
 

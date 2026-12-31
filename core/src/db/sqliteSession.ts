@@ -1,7 +1,7 @@
 // Traces: BASED-SQLITE-PROCESS, BASED-TAB-SESSION, BASED-TAB-TRANSACTION
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { firstKeyword, isReadOnly, splitStatements } from "@based/sql";
+import { createBinder, firstKeyword, isReadOnly, splitStatements } from "@based/sql";
 import type { ChildMessage, ChildRequest, ChildStatement, ParentMessage } from "./sqliteChild";
 import type { ExecuteOptions, QueryChunk, QueryExecution, QuerySession, TransactionMode, TransactionState } from "./types";
 
@@ -110,14 +110,17 @@ export class SqliteProcess {
 /** Statements that cannot run in a transaction, or that control one. */
 const NO_BEGIN = new Set(["BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE", "PRAGMA", "VACUUM", "ATTACH", "DETACH"]);
 
-function childStatements(sqlText: string, mode: TransactionMode): ChildStatement[] {
+function childStatements(sqlText: string, mode: TransactionMode, params: ExecuteOptions["params"]): ChildStatement[] {
+  const bind = createBinder("sqlite", params);
   let line = 1;
   let scanned = 0;
   return splitStatements(sqlText, "sqlite").map((s) => {
     const keyword = firstKeyword(s.text, "sqlite") ?? "";
+    const { text, values } = bind(s.text);
     for (; scanned < s.start; scanned++) if (sqlText[scanned] === "\n") line++;
     return {
-      text: s.text,
+      text,
+      params: values.map((v) => v.value),
       line,
       column: s.start - (s.start === 0 ? 0 : sqlText.lastIndexOf("\n", s.start - 1) + 1) + 1,
       sqlLine: s.line,
@@ -153,7 +156,7 @@ export class SqliteSession implements QuerySession {
     if (this.busy || this.closed) throw new Error(this.closed ? "This tab's session is closed." : "This tab is still running a query.");
     this.busy = true;
     const start = performance.now();
-    const statements = childStatements(sqlText, this.mode);
+    const statements = childStatements(sqlText, this.mode, opts.params);
     let cancelled = false;
     let forced: ReturnType<typeof setTimeout> | null = null;
     let running: SqliteProcess | null = null;

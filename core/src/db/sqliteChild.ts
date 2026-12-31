@@ -16,6 +16,7 @@ export interface ChildStatement {
   keyword: string;
   /** Manual mode: open a transaction before this statement. */
   begin: boolean;
+  params: Array<string | number | null>;
 }
 
 export type ChildRequest =
@@ -82,13 +83,13 @@ async function runStatement(stmt: ChildStatement, rowCap: number, full: boolean,
   try {
     const names = raw.columnNames;
     if (names.length === 0) {
-      const { changes } = raw.run();
+      const { changes } = raw.run(...stmt.params);
       if (DML.has(stmt.keyword)) emit({ type: "message", text: `(${changes} row${changes === 1 ? "" : "s"} affected)` });
       return changes;
     }
 
     if (stmt.keyword !== "SELECT" && stmt.keyword !== "WITH" && stmt.keyword !== "VALUES") {
-      const rows = (raw.values() ?? []) as unknown[][];
+      const rows = (raw.values(...stmt.params) ?? []) as unknown[][];
       emit({ type: "resultset", columns: names.map((name) => ({ name, type: "" })) });
       const collector = new RowCollector((batch) => emit({ type: "rows", rows: batch }), rowCap);
       for (const row of rows) collector.push(wire(row, full));
@@ -102,7 +103,7 @@ async function runStatement(stmt: ChildStatement, rowCap: number, full: boolean,
     let declared: Array<string | null> = [];
     try {
       const probe = db!.prepare(`SELECT * FROM (${stmt.text}\n) LIMIT 0`);
-      probe.values();
+      probe.values(...stmt.params);
       declared = (probe as unknown as { declaredTypes: Array<string | null> }).declaredTypes;
       if (probe.columnNames.length !== names.length) {
         keys = probe.columnNames;
@@ -114,7 +115,7 @@ async function runStatement(stmt: ChildStatement, rowCap: number, full: boolean,
     }
     const shown = active === raw ? names : originalNames(keys);
 
-    const rows = (active as unknown as { iterate(): IterableIterator<Record<string, unknown>> }).iterate();
+    const rows = (active as unknown as { iterate(...params: unknown[]): IterableIterator<Record<string, unknown>> }).iterate(...stmt.params);
     let next = rows.next();
     const columns = shown.map((name, i): ColumnInfo => ({
       name,
@@ -164,11 +165,11 @@ export function planTree(rows: Array<{ id: number; parent: number; detail: strin
   return roots.length > 1 ? [{ operator_type: "QUERY", extra_info: {}, children: roots }] : roots;
 }
 
-function explain(sql: string): PlanNode[] {
+function explain(sql: string, params: ChildStatement["params"]): PlanNode[] {
   const prefix = "EXPLAIN QUERY PLAN ";
   try {
     const stmt = db!.prepare(prefix + sql);
-    const rows = stmt.all() as Array<{ id: bigint; parent: bigint; detail: string }>;
+    const rows = stmt.all(...params) as Array<{ id: bigint; parent: bigint; detail: string }>;
     stmt.finalize(); // an open plan of a DELETE blocks the next COMMIT
     return planTree(rows.map((r) => ({ id: Number(r.id), parent: Number(r.parent), detail: r.detail })));
   } catch (err) {
@@ -188,7 +189,7 @@ async function run(request: Extract<ChildRequest, { op: "run" }>, id: number): P
       if (estimate) {
         if (!explainable) emit(noPlan(i, statements.length, stmt.keyword));
         else {
-          const tree = explain(stmt.text);
+          const tree = explain(stmt.text, stmt.params);
           emit(tree.length > 0 ? { type: "plan", format: "duckdb-json", json: JSON.stringify(tree), estimated: true } : noPlan(i, statements.length, stmt.keyword));
         }
         continue;
@@ -196,7 +197,7 @@ async function run(request: Extract<ChildRequest, { op: "run" }>, id: number): P
       if (stmt.begin && !db!.inTransaction) db!.exec("BEGIN");
       send({ id, inTransaction: db!.inTransaction });
       if (plan && explainable) {
-        const tree = explain(stmt.text);
+        const tree = explain(stmt.text, stmt.params);
         if (tree.length > 0) emit({ type: "plan", format: "duckdb-json", json: JSON.stringify(tree) });
       }
       const rows = await runStatement(stmt, rowCap, full, emit);

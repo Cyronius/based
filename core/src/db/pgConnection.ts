@@ -1,7 +1,7 @@
 // Traces: BASED-PG-ENGINE, BASED-PG-VALUES, BASED-TAB-TRANSACTION
 import pg from "pg";
 import Cursor from "pg-cursor";
-import { firstKeyword, isReadOnly, keywordOf, lex, splitStatements } from "@based/sql";
+import { type BoundSql, createBinder, firstKeyword, isReadOnly, keywordOf, lex, splitStatements } from "@based/sql";
 import { RowCollector } from "./rowcap";
 import { serializeValue } from "./serialize";
 import { noPlan, type RunOptions, type ServerConnection } from "./serverSession";
@@ -105,6 +105,9 @@ function needsBegin(sql: string, keyword: string): boolean {
   return !words.includes("CONCURRENTLY") && !["DATABASE", "TABLESPACE", "SYSTEM"].includes(words[1] ?? "");
 }
 
+/** As text without a type, so the server gives each value the type that its place needs. */
+const pgValues = (values: BoundSql["values"]) => values.map((v) => (v.value === null ? null : String(v.value)));
+
 export interface PgHooks {
   typeNames(oids: number[]): Promise<Map<number, string>>;
   cancelBackend(pid: number): Promise<void>;
@@ -167,6 +170,7 @@ export class PgConnection implements ServerConnection {
 
   run(sqlText: string, onChunk: (chunk: QueryChunk) => void, opts: RunOptions) {
     const statements = splitStatements(sqlText, "postgres");
+    const bind = createBinder("postgres", opts.params);
     let cancelled = false;
     let cancelling: Promise<void> | null = null;
     let cut: ReturnType<typeof setTimeout> | null = null;
@@ -184,8 +188,9 @@ export class PgConnection implements ServerConnection {
           current = i;
           const started = performance.now();
           const keyword = firstKeyword(stmt.text, "postgres") ?? "";
+          const bound = bind(stmt.text);
           if (opts.estimate) {
-            if (EXPLAINABLE.has(keyword)) await this.estimate(stmt.text, onChunk);
+            if (EXPLAINABLE.has(keyword)) await this.estimate(bound, onChunk);
             else onChunk(noPlan(i, statements.length, keyword));
             continue;
           }
@@ -196,9 +201,9 @@ export class PgConnection implements ServerConnection {
             await this.client.query("BEGIN");
             begun = true;
           }
-          const rows = await this.statement(stmt.text, keyword, onChunk, opts, () => cancelled);
+          const rows = await this.statement(bound, keyword, onChunk, opts, () => cancelled);
           if (opts.captureStats) onChunk({ type: "message", text: `Statement ${i + 1}: ${(performance.now() - started).toFixed(1)} ms, ${rows} row${rows === 1 ? "" : "s"}` });
-          if (opts.capturePlan && EXPLAINABLE.has(keyword) && !cancelled) await this.plan(stmt.text, onChunk);
+          if (opts.capturePlan && EXPLAINABLE.has(keyword) && !cancelled) await this.plan(bound, onChunk);
         }
         // Reads alone leave nothing to commit. The server knows: only a write gets a transaction id.
         if (begun && !openBefore && this.status === "T" && statements.every((s) => isReadOnly(s.text, "postgres"))) {
@@ -236,8 +241,8 @@ export class PgConnection implements ServerConnection {
     return { cancel, done };
   }
 
-  private async statement(sql: string, keyword: string, onChunk: (chunk: QueryChunk) => void, { rowCap, fullValues }: RunOptions, cancelled: () => boolean): Promise<number> {
-    const cursor = this.client.query(new Cursor(sql, [], { rowMode: "array", types: RAW_TYPES } as never));
+  private async statement({ text, values }: BoundSql, keyword: string, onChunk: (chunk: QueryChunk) => void, { rowCap, fullValues }: RunOptions, cancelled: () => boolean): Promise<number> {
+    const cursor = this.client.query(new Cursor(text, pgValues(values), { rowMode: "array", types: RAW_TYPES } as never));
     const read = () =>
       new Promise<{ rows: Array<Array<string | null>>; result: pg.QueryResult }>((resolve, reject) =>
         cursor.read(FETCH_ROWS, (err, rows, result) => (err ? reject(err) : resolve({ rows: rows as never, result }))),
@@ -267,17 +272,17 @@ export class PgConnection implements ServerConnection {
     return end.rowCount;
   }
 
-  private async explain(options: string, sql: string): Promise<ExplainNode> {
-    const { rows } = await this.client.query({ text: `EXPLAIN (${options}, FORMAT JSON) ${sql}`, rowMode: "array" });
+  private async explain(options: string, { text, values }: BoundSql): Promise<ExplainNode> {
+    const { rows } = await this.client.query({ text: `EXPLAIN (${options}, FORMAT JSON) ${text}`, values: pgValues(values), rowMode: "array" });
     return (JSON.parse((rows[0] as unknown as string[])[0]!) as Array<{ Plan: ExplainNode }>)[0]!.Plan;
   }
 
   // Traces: BASED-ESTIMATED-PLAN
-  private async estimate(sql: string, onChunk: (chunk: QueryChunk) => void): Promise<void> {
+  private async estimate(bound: BoundSql, onChunk: (chunk: QueryChunk) => void): Promise<void> {
     const nested = this.inTransaction;
     await this.client.query(nested ? "SAVEPOINT based_plan" : "BEGIN TRANSACTION READ ONLY");
     try {
-      const plan = await this.explain("COSTS", sql);
+      const plan = await this.explain("COSTS", bound);
       onChunk({ type: "plan", format: "duckdb-json", json: JSON.stringify([pgPlanTree(plan)]), estimated: true });
     } catch (err) {
       const e = err as { position?: string };
@@ -289,15 +294,15 @@ export class PgConnection implements ServerConnection {
   }
 
   /** The measured plan runs the statement again, so only a statement that cannot write gets one. */
-  private async plan(sql: string, onChunk: (chunk: QueryChunk) => void): Promise<void> {
+  private async plan(bound: BoundSql, onChunk: (chunk: QueryChunk) => void): Promise<void> {
     const nested = this.inTransaction;
     let plan: ExplainNode | null = null;
     let estimated = false;
-    if (isReadOnly(sql, "postgres")) {
+    if (isReadOnly(bound.text, "postgres")) {
       await this.client.query(nested ? "SAVEPOINT based_plan" : "BEGIN");
       try {
         await this.client.query("SET LOCAL transaction_read_only = on");
-        plan = await this.explain("ANALYZE, BUFFERS", sql);
+        plan = await this.explain("ANALYZE, BUFFERS", bound);
       } catch {
         // A function in it writes, so the estimate below has to do.
       }
@@ -307,7 +312,7 @@ export class PgConnection implements ServerConnection {
     if (!plan) {
       if (nested) await this.client.query("SAVEPOINT based_plan");
       try {
-        plan = await this.explain("COSTS", sql);
+        plan = await this.explain("COSTS", bound);
         estimated = true;
         onChunk({ type: "message", text: "This plan is an estimate, because a measured plan would run the statement again." });
       } catch {

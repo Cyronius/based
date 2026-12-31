@@ -1,6 +1,6 @@
 // Traces: BASED-MYSQL-ENGINE, BASED-MYSQL-VALUES, BASED-TAB-TRANSACTION
 import mysql from "mysql2";
-import { findWrite, firstKeyword, isReadOnly, keywordOf, lex, splitStatements, type Statement } from "@based/sql";
+import { createBinder, findWrite, firstKeyword, isReadOnly, keywordOf, lex, splitStatements, type ParamValue, type Statement } from "@based/sql";
 import { RowCollector } from "./rowcap";
 import { serializeValue } from "./serialize";
 import { noPlan, type RunOptions, type ServerConnection } from "./serverSession";
@@ -170,6 +170,14 @@ const NO_BEGIN = new Set([
   "KILL", "FLUSH", "RESET", "LOCK", "UNLOCK", "PREPARE", "DEALLOCATE",
 ]);
 
+/** The prepared-statement protocol sends rows in another format, so a value goes into the text. Hex
+ *  needs no escapes, and those depend on the server's SQL mode. */
+export function mysqlLiteral(value: ParamValue): string {
+  if (value === null) return "NULL";
+  if (typeof value === "number") return value < 0 ? `(${value})` : String(value);
+  return value === "" ? "''" : `_utf8mb4 0x${Buffer.from(value).toString("hex")}`;
+}
+
 export interface MysqlHooks {
   cancelQuery(threadId: number): Promise<void>;
 }
@@ -235,6 +243,7 @@ export class MysqlConnection implements ServerConnection {
 
   run(sqlText: string, onChunk: (chunk: QueryChunk) => void, opts: RunOptions) {
     const statements = splitStatements(sqlText, "mysql");
+    const bind = createBinder("mysql", opts.params, mysqlLiteral);
     let cancelled = false;
     let cancelling: Promise<void> | null = null;
     let cut: ReturnType<typeof setTimeout> | null = null;
@@ -250,12 +259,13 @@ export class MysqlConnection implements ServerConnection {
           if (cancelled || this.dead) break;
           current = i;
           const started = performance.now();
+          const { text } = bind(stmt.text);
           const keyword = firstKeyword(stmt.text, "mysql");
           const reads = (refusesWrites ? !findWrite(stmt.text, "mysql") : isReadOnly(stmt.text, "mysql")) && !locksRows(stmt.text);
           // DDL ends a read-only transaction and then runs, so the text has to stop it.
           if (refusesWrites && !reads) throw new Error("This run is read-only, so it can only read.");
           if (opts.estimate) {
-            if (EXPLAINABLE.has(keyword)) await this.estimate(stmt.text, reads, onChunk);
+            if (EXPLAINABLE.has(keyword)) await this.estimate(text, reads, onChunk);
             else onChunk(noPlan(i, statements.length, keyword));
             continue;
           }
@@ -266,20 +276,20 @@ export class MysqlConnection implements ServerConnection {
           let rows: number;
           let readTransaction = wrap && reads;
           try {
-            rows = await this.statement(stmt.text, keyword, onChunk, opts);
+            rows = await this.statement(text, keyword, onChunk, opts);
           } catch (err) {
             if (!readTransaction || refusesWrites || (err as { errno?: number }).errno !== READ_ONLY_REFUSED) throw err;
             // The server found a write inside a function, so this statement does need a transaction.
             await this.send("ROLLBACK");
             await this.send("START TRANSACTION");
             readTransaction = false;
-            rows = await this.statement(stmt.text, keyword, onChunk, opts);
+            rows = await this.statement(text, keyword, onChunk, opts);
           }
           if ((wrap || wasOpen) && !this.inTransaction && !ENDS.has(keyword) && !cancelled) {
             onChunk({ type: "message", text: `MySQL commits at once for ${keyword}. This also saved the changes before it in the transaction.` });
           }
           if (opts.captureStats) onChunk({ type: "message", text: `Statement ${i + 1}: ${(performance.now() - started).toFixed(1)} ms, ${rows} row${rows === 1 ? "" : "s"}` });
-          if (opts.capturePlan && EXPLAINABLE.has(keyword) && !cancelled) await this.plan(stmt.text, reads, readTransaction, onChunk);
+          if (opts.capturePlan && EXPLAINABLE.has(keyword) && !cancelled) await this.plan(text, reads, readTransaction, onChunk);
           if (readTransaction && this.inTransaction) await this.send("COMMIT");
           opened = false;
         }
