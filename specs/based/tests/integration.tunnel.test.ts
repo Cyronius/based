@@ -15,10 +15,17 @@ import { DEV_DB_AVAILABLE, devConnection, devSecret } from "./_devDb";
 
 const env = process.env;
 const dir = mkdtempSync(join(tmpdir(), "based-tunnel-"));
-const hostA = utils.generateKeyPairSync("ed25519");
-const hostB = utils.generateKeyPairSync("ed25519");
-const userKey = utils.generateKeyPairSync("ed25519", { passphrase: "open", cipher: "aes256-ctr", rounds: 4 });
-const agentKey = utils.generateKeyPairSync("ed25519");
+// ssh2 sometimes generates a key that no program can read, about 1 in 230.
+function newKey(options?: { passphrase: string; cipher: string; rounds: number }) {
+  for (;;) {
+    const key = options ? utils.generateKeyPairSync("ed25519", options) : utils.generateKeyPairSync("ed25519");
+    if (!(utils.parseKey(key.private, options?.passphrase) instanceof Error)) return key;
+  }
+}
+const hostA = newKey();
+const hostB = newKey();
+const userKey = newKey({ passphrase: "open", cipher: "aes256-ctr", rounds: 4 });
+const agentKey = newKey();
 const publicOf = (key: string) => (utils.parseKey(key) as { getPublicSSH(): Buffer }).getPublicSSH();
 const rawKey = (key: string) => publicOf(key).toString("base64");
 
