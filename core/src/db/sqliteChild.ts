@@ -163,6 +163,19 @@ export function planTree(rows: Array<{ id: number; parent: number; detail: strin
   return roots.length > 1 ? [{ operator_type: "QUERY", extra_info: {}, children: roots }] : roots;
 }
 
+function explain(sql: string): PlanNode[] {
+  const prefix = "EXPLAIN QUERY PLAN ";
+  try {
+    const stmt = db!.prepare(prefix + sql);
+    const rows = stmt.all() as Array<{ id: bigint; parent: bigint; detail: string }>;
+    stmt.finalize(); // an open plan of a DELETE blocks the next COMMIT
+    return planTree(rows.map((r) => ({ id: Number(r.id), parent: Number(r.parent), detail: r.detail })));
+  } catch (err) {
+    const at = (err as { byteOffset?: number }).byteOffset ?? -1;
+    throw Object.assign(new Error(message(err)), { byteOffset: at < 0 ? -1 : Math.max(0, at - prefix.length) });
+  }
+}
+
 async function run(request: Extract<ChildRequest, { op: "run" }>, id: number): Promise<{ failed: boolean }> {
   const { statements, rowCap, plan, stats, full } = request;
   const emit = (chunk: QueryChunk) => send({ id, chunk });
@@ -173,8 +186,7 @@ async function run(request: Extract<ChildRequest, { op: "run" }>, id: number): P
       if (stmt.begin && !db!.inTransaction) db!.exec("BEGIN");
       send({ id, inTransaction: db!.inTransaction });
       if (plan && (DML.has(stmt.keyword) || stmt.keyword === "SELECT")) {
-        const rows = db!.prepare(`EXPLAIN QUERY PLAN ${stmt.text}`).all() as Array<{ id: bigint; parent: bigint; detail: string }>;
-        const tree = planTree(rows.map((r) => ({ id: Number(r.id), parent: Number(r.parent), detail: r.detail })));
+        const tree = explain(stmt.text);
         if (tree.length > 0) emit({ type: "plan", format: "duckdb-json", json: JSON.stringify(tree) });
       }
       const rows = await runStatement(stmt, rowCap, full, emit);
