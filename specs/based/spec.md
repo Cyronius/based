@@ -3634,16 +3634,90 @@ Snowflake's implementation shall use `GET_DDL` for `create` (and, with `CREATE` 
 **Applies to:** based (core)
 **Test category:** unit
 
-`buildEditCommands(change, dialect)` shall emit the connection dialect's identifier quoting and bind placeholders; the server passes the live adapter's dialect. The identifier guard (a strict safe-charset regex that throws before emitting anything) is dialect-independent and shall remain in force.
+`buildEditCommands(change, dialect)` shall emit the connection dialect's identifier quoting and bind placeholders; the server passes the live adapter's dialect. The identifier guard (a strict safe-charset regex that throws before emitting anything) shall remain in force on T-SQL, Snowflake, and DuckDB. SQLite instead accepts every name except one with a NUL character and doubles each quote in it, because SQLite files often hold names such as `order-items`. A target without a schema has no prefix.
 
 On a dialect with positional binds, the order of `params` **is** the bind order, so within one command params shall be pushed in the order their placeholders appear — UPDATE therefore emits SET params before WHERE params. On a dialect without `INSERT … DEFAULT VALUES`, an all-defaults insert shall be refused with a clear error rather than emitted as invalid SQL.
 
 **Acceptance criteria:**
 - T-SQL output is byte-for-byte unchanged: `UPDATE [S].[T] SET [C]=@p0 WHERE [K]=@k0`
 - Snowflake output is `UPDATE "S"."T" SET "C"=? WHERE "K"=?` with params ordered `[setValue, keyValue]`
-- A table or column name carrying `;`, a bracket, or a quote throws `Invalid identifier` on every dialect
+- A table or column name carrying `;`, a bracket, or a quote throws `Invalid identifier` on every dialect except SQLite
 - An empty insert throws on Snowflake and emits `DEFAULT VALUES` on T-SQL
 - Update/delete without a primary key throw before emitting any command
+
+## SQLite
+
+### BASED-SQLITE-ENGINE: SQLite files as connections
+**Applies to:** based (core, ui)
+**Test category:** integration
+
+A connection of engine `sqlite` shall name one database file. A missing file is an error, and based
+creates it only when the connection says so. based enforces foreign keys unless the connection turns
+that off. Objects have no schema: based shows and writes bare names. The explorer lists tables, views,
+and virtual tables, and omits `sqlite_*` tables, the storage tables of virtual tables, and the
+procedure and function groups. Details, the diagram, completion, CSV import, export, the grid, and the
+agent tools work as they do on SQL Server.
+
+**Acceptance criteria:**
+- A missing file gives "File not found" and is not created; with "Create the file" on, it is created
+- A file that is not a database gives an error at connect
+- A foreign key that names no parent column resolves to the parent's primary key
+- A partial index shows its filter, and a trigger shows its events
+
+**Verification (manual):** new connection → SQLite → Browse opens a file dialog → Test connection → Save
+→ the explorer shows Tables and Views only, with bare names.
+
+### BASED-SQLITE-PROCESS: Queries run outside core
+**Applies to:** based (core, shell-tauri)
+**Test category:** integration
+
+SQLite blocks the thread that runs it, so based shall run it in child processes: one for the explorer
+and the grid, and one for each query tab. Cancel first asks the child to stop, which keeps an open
+transaction. If the child does not stop within 250 ms, based stops the process, and reports the
+rollback if a transaction was open. Agent queries and exports open the file read-only, so SQLite itself refuses a
+write that passes the text check. The packaged app has the child as `core/sqlite-child.js`.
+
+**Acceptance criteria:**
+- Cancel stops an endless aggregate, and the same tab then runs `SELECT 1`
+- Cancel between rows keeps the transaction open
+- A forced stop reports the rollback, and `integrity_check` gives `ok`
+- With `readOnly`, an `INSERT` fails with SQLite's own error
+
+### BASED-SQLITE-VALUES: Results keep what the file holds
+**Applies to:** based (core)
+**Test category:** integration
+
+Results shall keep repeated column names and all their values, 64-bit integers without loss (as text
+above 2^53), and text after a NUL character. An error shall give its line and column in the script, and
+statements after it do not run. Plan capture shows `EXPLAIN QUERY PLAN` in the shared plan view.
+
+**Acceptance criteria:**
+- `SELECT id, id, name AS id` gives three columns named `id` with their own values
+- 9007199254740993 arrives as `"9007199254740993"`; 7 arrives as `7`
+- An error in the third line of a script reports line 3, also after comments
+
+### BASED-SQLITE-EDIT: Edits by primary key or rowid
+**Applies to:** based (core)
+**Test category:** integration
+
+A table with a primary key is edited by that key. A table without one shall show its `rowid` as a first
+key column in the grid. A batch is one transaction. If an update or delete matches no row, the batch
+fails and changes nothing.
+
+**Acceptance criteria:**
+- `notes(body, tag)` pages with columns `rowid`, `body`, `tag`, and an edit by `rowid` changes one row
+- A batch with one constraint error changes nothing
+- A delete of a missing key reports that the row was not found
+
+### BASED-SQLITE-SCRIPT: Original CREATE text
+**Applies to:** based (core)
+**Test category:** integration
+
+Script as CREATE shall return the text that SQLite stored, with the table's indexes and triggers after
+it. ALTER of a table is refused.
+
+**Acceptance criteria:**
+- The CREATE script of a table runs in an empty database and creates the table, its index, and its trigger
 
 ## Lance SQL + LSP (Phase 4)
 

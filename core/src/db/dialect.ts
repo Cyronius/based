@@ -82,6 +82,31 @@ export const SNOWFLAKE_DIALECT: SqlDialect = {
   supportsDefaultValues: false,
 };
 
+/** A name for people to read. An engine without schemas shows no leading dot. */
+export function dotted(schema: string, name: string): string {
+  return schema ? `${schema}.${name}` : name;
+}
+
+export const SQLITE_DIALECT: SqlDialect = {
+  id: "sqlite",
+  name: "SQLite SQL",
+  // Doubled quotes make every name safe, and SQLite files often hold names like "order-items".
+  quoteIdent(name) {
+    if (!name || name.includes("\0")) throw new Error(`Invalid identifier: ${JSON.stringify(name)}`);
+    return this.escapeIdent(name);
+  },
+  escapeIdent: (name) => `"${name.replace(/"/g, '""')}"`,
+  qualified(schema, name) {
+    return schema ? `${this.escapeIdent(schema)}.${this.escapeIdent(name)}` : this.escapeIdent(name);
+  },
+  param: () => `?`,
+  positionalParams: true,
+  page: (offset, limit) => `LIMIT ${limit} OFFSET ${offset}`,
+  identifierCase: "preserve",
+  defaultSchema: "",
+  supportsDefaultValues: true,
+};
+
 /** DuckDB (the LanceDB SQL bridge). Present so no consumer has to special-case a missing dialect;
  *  LanceDB has `write: false`, so the write-path members are never exercised. */
 export const DUCKDB_DIALECT: SqlDialect = {

@@ -8,7 +8,8 @@
     "./mssql": "./src/db/mssqlAdapter.ts",
     "./lancedb": "./src/db/lanceAdapter.ts",
     "./lancedb-sql": "./src/db/lanceSql.ts",
-    "./snowflake": "./src/db/snowflakeAdapter.ts"
+    "./snowflake": "./src/db/snowflakeAdapter.ts",
+    "./sqlite": "./src/db/sqliteAdapter.ts"
   },
   "scripts": {
     "dev": "bun run --watch src/dev.ts",

@@ -39,7 +39,7 @@ async function collectSource(
 ): Promise<{ columns: ColumnInfo[]; rows: WireValue[][]; truncated: boolean; extraResultSets: number }> {
   if (source.kind === "sql") {
     if (!adapter.capabilities.sql) throw new Error("This connection does not support SQL — export a table instead.");
-    const result = await collectQuery(adapter, source.sql, { rowCap });
+    const result = await collectQuery(adapter, source.sql, { rowCap, readOnly: true });
     if (result.status !== "ok") throw new Error(result.errors.join("; ") || "Query failed");
     const rs = result.resultSets[0];
     if (!rs) throw new Error("The query returned no result set.");

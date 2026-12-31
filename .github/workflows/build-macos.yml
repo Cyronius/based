@@ -50,6 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           test -f dist-core/core/index.js         || { echo "missing core/index.js"; exit 1; }
+          test -f dist-core/core/sqlite-child.js  || { echo "missing core/sqlite-child.js"; exit 1; }
           test -f dist-core/core/libduckdb.dylib  || { echo "missing core/libduckdb.dylib"; exit 1; }
           test -f dist-core/ui/dist/index.html    || { echo "missing ui/dist/index.html"; exit 1; }
           test -x dist-core/bun/bun               || { echo "missing or non-executable bun/bun"; exit 1; }

@@ -3,6 +3,7 @@
 // progress chunks while inserting through the adapter's transactional runCommands.
 import { quoteIdent, qualified } from "../db/tableEdit";
 import type { DatabaseAdapter, DbCommand, TableColumn, WireValue } from "../db/types";
+import { dotted } from "../db/dialect";
 import { coerceCsv } from "./coerce";
 import { CsvParser } from "./csvParse";
 
@@ -71,7 +72,7 @@ export async function runCsvImport(
   const byName = new Map(columns.map((c) => [c.name, c]));
   const mapping = req.mapping.map((m) => {
     const col = byName.get(m.column);
-    if (!col) throw new Error(`Unknown column "${m.column}" on ${req.schema}.${req.table}`);
+    if (!col) throw new Error(`Unknown column "${m.column}" on ${dotted(req.schema, req.table)}`);
     return { csvIndex: m.csvIndex, col };
   });
   const targetCols = mapping.map((m) => m.col.name);

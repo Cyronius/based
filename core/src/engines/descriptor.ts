@@ -50,6 +50,8 @@ export interface FieldSpec {
   help?: string;
   default?: string | boolean;
   options?: Array<{ value: string; label: string }>;
+  /** Which file types the Browse button of a "file" field offers. */
+  fileKind?: "sqlite";
   /** Show this field only when another field holds one of these values (e.g. region only on
    *  lancedb-cloud). Absent = always visible. */
   visibleWhen?: { field: string; equals: string[] };
@@ -87,6 +89,8 @@ export interface NamespaceProfile {
   objectNounPlural: string;
   /** Object explorer layout: "typed" groups tables/views/procedures/functions; "flat" is one list. */
   grouping: "typed" | "flat";
+  /** True for an engine that has no stored procedures or functions, so the explorer omits them. */
+  noRoutines?: boolean;
 }
 
 export interface EngineProfile {

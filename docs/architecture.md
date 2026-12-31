@@ -80,6 +80,10 @@ engine ids, and `createAdapterFor` resolves a connection to its adapter through 
   DuckDB with the `lance` extension (`ATTACH ... TYPE lance`), so predicates push down instead of
   materializing in JS. Cloud connections don't, because the extension reads storage rather than the
   cloud API.
+- **SQLite** — `bun:sqlite`, in child processes (`core/src/db/sqliteChild.ts`). `bun:sqlite` blocks
+  its thread and has no interrupt, so a query in core itself would freeze every window. One process
+  serves the explorer and the grid, and each query tab has its own. Cancel asks the process to stop,
+  and stops the process itself if it does not answer. Agent queries open the file read-only.
 - **Snowflake** — the official `snowflake-sdk`. Password, key-pair (JWT), and external-browser SSO
   auth; catalog introspection over `INFORMATION_SCHEMA` plus `SHOW PRIMARY KEYS` / `SHOW IMPORTED
   KEYS`; scripting via `GET_DDL`. No plan capture (Snowflake exposes no equivalent artifact) and no

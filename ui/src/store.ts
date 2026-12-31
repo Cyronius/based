@@ -1679,10 +1679,10 @@ export const useStore = create<AppState>((set, get) => {
       try {
         const { sql, errors } = await postScript(objects, action);
         const title =
-          objects.length === 1 ? `Script: ${objects[0]!.schema}.${objects[0]!.name}` : `Script: ${objects.length} objects`;
+          objects.length === 1 ? `Script: ${objectTabTitle(objects[0]!.schema, objects[0]!.name)}` : `Script: ${objects.length} objects`;
         if (sql.trim()) get().newQueryTabWithContent(title, sql);
         if (errors.length > 0) {
-          get().setBanner(`Could not script ${errors.map((e) => `${e.schema}.${e.name}`).join(", ")}: ${errors[0]!.message}`);
+          get().setBanner(`Could not script ${errors.map((e) => objectTabTitle(e.schema, e.name)).join(", ")}: ${errors[0]!.message}`);
         }
       } catch (err) {
         get().setBanner(err instanceof Error ? err.message : String(err));

@@ -226,7 +226,7 @@ function describeTableTool(deps: ToolDeps, caps: EngineCapabilities, prose: Engi
         if (!obj) {
           return {
             error: `Unknown object ${qualify(ns, args.table)}`,
-            validNames: objects.map((o) => `${o.schema}.${o.name}`).slice(0, 200),
+            validNames: objects.map((o) => qualify(o.schema, o.name)).slice(0, 200),
           };
         }
         const action = (format === "ddl" ? "create" : format) as ScriptAction;
@@ -555,7 +555,7 @@ function runQueryTool(deps: ToolDeps, caps: EngineCapabilities, prose: EngineAge
             : "run_query only executes read-only SELECT/CTE statements; this database is read-only.",
         };
       }
-      const result = await collectQuery(adapter, sql, { rowCap: AGENT_ROW_CAP });
+      const result = await collectQuery(adapter, sql, { rowCap: AGENT_ROW_CAP, readOnly: true });
       auditRead(deps, sql, result.status === "ok" ? "ok" : "error", result.durationMs, result.errors[0] ?? null);
       if (result.status === "error") return { error: result.errors.join("; ") || "Query failed" };
       // One budget across every result set: a batch returning five of them must not be allowed to

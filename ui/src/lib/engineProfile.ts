@@ -21,10 +21,16 @@ export function connTarget(conn: ConnectionConfig, profiles: EngineProfile[]): s
   return String(conn.settings?.[profile?.subtitleField ?? "server"] ?? "") || conn.database || "";
 }
 
-/** The lexing rules for SQL text on the active connection. */
-export function activeDialect(s: { connections: ConnectionConfig[]; activeConnectionId: string | null; engines: EngineProfile[] }): DialectId {
+type ConnectionState = { connections: ConnectionConfig[]; activeConnectionId: string | null; engines: EngineProfile[] };
+
+export function activeProfile(s: ConnectionState): EngineProfile | undefined {
   const conn = s.connections.find((c) => c.id === s.activeConnectionId);
-  return (conn && profileFor(conn, s.engines)?.dialect) ?? "tsql";
+  return conn && profileFor(conn, s.engines);
+}
+
+/** The lexing rules for SQL text on the active connection. */
+export function activeDialect(s: ConnectionState): DialectId {
+  return activeProfile(s)?.dialect ?? "tsql";
 }
 
 /** Identifier quoting for SQL the UI generates itself. Falls back to double quotes, which is the

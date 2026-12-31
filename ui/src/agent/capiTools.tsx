@@ -18,7 +18,7 @@ import { capiToolDefs, filterToolsByCapabilities } from "./capiToolDefs";
 import { useStore, type QueryTabState } from "../store";
 import { buildTabContext, serializeResultRows } from "./tabContext";
 import { describeStatements, isDestructive, type StatementInfo } from "@based/sql";
-import { activeDialect } from "../lib/engineProfile";
+import { activeDialect, activeProfile } from "../lib/engineProfile";
 
 let pendingResolve: ((v: string) => void) | null = null;
 
@@ -312,7 +312,7 @@ function ImportApprovalCard({ args }: { args: ImportArgs }) {
   const [outcome, setOutcome] = useState<string>("");
   const [failed, setFailed] = useState(false);
 
-  const schema = args.schema ?? "dbo";
+  const schema = args.schema ?? activeProfile(useStore.getState())?.namespace.default ?? "";
   const table = args.table ?? "";
   const hasHeader = args.hasHeader !== false;
 
@@ -328,7 +328,7 @@ function ImportApprovalCard({ args }: { args: ImportArgs }) {
           api<TableColumn[]>(`/api/session/columns?schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(table)}`),
         ]);
         if (cancelled) return;
-        if (columns.length === 0) throw new Error(`No columns found for ${schema}.${table}`);
+        if (columns.length === 0) throw new Error(`No columns found for ${target}`);
         if (args.mapping?.length) {
           const valid = new Set(columns.map((c) => c.name));
           const bad = args.mapping.find((m) => !valid.has(m.column));
@@ -381,7 +381,7 @@ function ImportApprovalCard({ args }: { args: ImportArgs }) {
       );
       const doneChunk = final as Extract<CsvImportChunk, { type: "done" }> | null;
       if (doneChunk?.status === "ok") {
-        summary = `Imported ${doneChunk.inserted} row(s) into ${schema}.${table} in ${doneChunk.durationMs} ms${doneChunk.failed > 0 ? `; ${doneChunk.failed} row(s) skipped` : ""}.`;
+        summary = `Imported ${doneChunk.inserted} row(s) into ${target} in ${doneChunk.durationMs} ms${doneChunk.failed > 0 ? `; ${doneChunk.failed} row(s) skipped` : ""}.`;
       } else {
         summary = `Import failed: ${doneChunk?.error ?? "unknown error"}${doneChunk?.inserted ? ` (${doneChunk.inserted} rows committed before the failure)` : ""}`;
       }

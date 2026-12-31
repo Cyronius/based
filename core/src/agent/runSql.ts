@@ -21,10 +21,10 @@ export interface CollectedResult {
 }
 
 interface Adapter {
-  execute(sql: string, onChunk: (chunk: QueryChunk) => void): { completion: Promise<{ status: "ok" | "error" | "cancelled"; durationMs: number }> };
+  execute(sql: string, onChunk: (chunk: QueryChunk) => void, opts?: { readOnly?: boolean }): { completion: Promise<{ status: "ok" | "error" | "cancelled"; durationMs: number }> };
 }
 
-export async function collectQuery(adapter: Adapter, sql: string, opts?: { rowCap?: number }): Promise<CollectedResult> {
+export async function collectQuery(adapter: Adapter, sql: string, opts?: { rowCap?: number; readOnly?: boolean }): Promise<CollectedResult> {
   const rowCap = opts?.rowCap ?? AGENT_ROW_CAP;
   const resultSets: CollectedResultSet[] = [];
   const messages: string[] = [];
@@ -57,7 +57,7 @@ export async function collectQuery(adapter: Adapter, sql: string, opts?: { rowCa
         errors.push(chunk.line != null ? `Error${chunk.code ? ` ${chunk.code}` : ""} (line ${chunk.line}): ${chunk.message}` : chunk.message);
         break;
     }
-  });
+  }, { readOnly: opts?.readOnly });
 
   const { status, durationMs } = await exec.completion;
   return { status, durationMs, resultSets, messages, errors };

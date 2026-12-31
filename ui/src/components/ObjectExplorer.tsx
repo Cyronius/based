@@ -45,7 +45,10 @@ export function ObjectExplorer() {
   const profile = activeConn ? profileFor(activeConn, engines) : undefined;
   const typed = profile ? profile.namespace.grouping === "typed" : true;
   const namespaced = profile ? profile.namespace.key === "schema" : true;
-  const groups = typed ? GROUPS : GROUPS.filter((g) => g.type === "table");
+  const noRoutines = !!profile?.namespace.noRoutines;
+  const groups = typed
+    ? GROUPS.filter((g) => !noRoutines || g.type === "table" || g.type === "view")
+    : GROUPS.filter((g) => g.type === "table");
 
   const grouped = useMemo(() => {
     const filtered = namespaced && schemaFilter ? objects.filter((o) => o.schema === schemaFilter) : objects;

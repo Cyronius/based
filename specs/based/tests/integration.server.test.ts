@@ -875,7 +875,7 @@ describe("BASED-ENGINE-PROFILE-WIRE: GET /api/engines", () => {
     expect(engines.length).toBeGreaterThan(1);
 
     const byId = new Map(engines.map((e) => [e.id as string, e]));
-    expect([...byId.keys()].sort()).toEqual(["lancedb", "mssql", "snowflake"]);
+    expect([...byId.keys()].sort()).toEqual(["lancedb", "mssql", "snowflake", "sqlite"]);
 
     for (const engine of engines) {
       const fields = engine.fields as Array<{ key: string; label: string; kind: string }>;

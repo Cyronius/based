@@ -14,11 +14,13 @@ import type { EngineDescriptor, EngineProfile } from "./descriptor";
 import { MSSQL_ENGINE } from "./mssql";
 import { LANCEDB_ENGINE } from "./lancedb";
 import { SNOWFLAKE_ENGINE } from "./snowflake";
+import { SQLITE_ENGINE } from "./sqlite";
 
 export const ENGINES: Record<DbEngine, EngineDescriptor> = {
   mssql: MSSQL_ENGINE,
   lancedb: LANCEDB_ENGINE,
   snowflake: SNOWFLAKE_ENGINE,
+  sqlite: SQLITE_ENGINE,
 };
 
 /** Every engine id, in registration order. */

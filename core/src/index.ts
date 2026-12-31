@@ -90,6 +90,7 @@ export { createSubagentRunner, taggedAudit, SUBAGENT_CORE, type SubagentRunnerOp
 export { mssqlBriefing, MSSQL_PERSONA } from "./agent/tools/mssql";
 export { lanceBriefing, LANCE_PERSONA } from "./agent/tools/lancedb";
 export { snowflakeBriefing, SNOWFLAKE_PERSONA } from "./agent/tools/snowflake";
+export { sqliteBriefing, SQLITE_PERSONA } from "./agent/tools/sqlite";
 // Traces: BASED-ENGINE-REGISTRY — the registry itself, so tests can assert every engine is complete
 // rather than enumerating engines a second time and drifting from it.
 export {

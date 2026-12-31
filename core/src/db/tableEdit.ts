@@ -50,7 +50,7 @@ function keyValue(key: Record<string, WireValue>, col: string): WireValue {
  */
 export function buildEditCommands(change: TableChangeSet, dialect: SqlDialect = TSQL_DIALECT): DbCommand[] {
   const q = (name: string) => dialect.quoteIdent(name);
-  const target = `${q(change.schema)}.${q(change.table)}`;
+  const target = change.schema ? `${q(change.schema)}.${q(change.table)}` : q(change.table);
   const pkCols = change.columns.filter((c) => c.isPrimaryKey).map((c) => c.name);
   const commands: DbCommand[] = [];
 

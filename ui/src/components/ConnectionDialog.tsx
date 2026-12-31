@@ -6,7 +6,7 @@
 // hand-mirrored copy of the engine list would.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "../store";
-import { browseFolder } from "../api/client";
+import { browseFolder, openFileDialogApi } from "../api/client";
 import { IconButton } from "./IconButton";
 import { Dialog } from "./Dialog";
 import type { ConnectionInput, EngineProfile, FieldSpec, TestResult } from "../api/types";
@@ -123,10 +123,13 @@ export function ConnectionDialog() {
     return p;
   }
 
-  async function onBrowseFolder(key: string) {
+  async function onBrowse({ key, kind, fileKind }: FieldSpec) {
     setBrowsing(key);
     try {
-      const { path } = await browseFolder(String(readField(form, key) ?? "") || undefined);
+      const { path } =
+        kind === "file" && fileKind
+          ? await openFileDialogApi(fileKind)
+          : await browseFolder(String(readField(form, key) ?? "") || undefined);
       if (path) setForm(writeField(form, key, path));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -255,7 +258,7 @@ export function ConnectionDialog() {
               type="button"
               className="shrink-0 px-2.5 py-1.5 text-[length:var(--fs-base)] rounded border border-line text-muted hover:text-paper disabled:opacity-40"
               disabled={browsing === spec.key}
-              onClick={() => void onBrowseFolder(spec.key)}
+              onClick={() => void onBrowse(spec)}
             >
               {browsing === spec.key ? "…" : "Browse…"}
             </button>

@@ -44,6 +44,7 @@ export interface FieldSpec {
   help?: string;
   default?: string | boolean;
   options?: Array<{ value: string; label: string }>;
+  fileKind?: "sqlite";
   visibleWhen?: { field: string; equals: string[] };
 }
 
@@ -64,6 +65,7 @@ export interface NamespaceProfile {
   objectNoun: string;
   objectNounPlural: string;
   grouping: "typed" | "flat";
+  noRoutines?: boolean;
 }
 
 /** Served by GET /api/engines. Everything the UI needs to render an engine it has never heard of. */

@@ -28,6 +28,7 @@ import {
   setRerankerKey,
   deleteRerankerKey,
 } from "./secrets";
+import { dotted } from "./db/dialect";
 import { createAdapter, engineOf, testConnection } from "./db/adapterFactory";
 import { ENGINE_IDS, defaultCapabilitiesFor, descriptorFor, engineProfiles } from "./engines/registry";
 import { encodeVectorSample } from "./db/vectorWire";
@@ -464,20 +465,20 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       return json({ schemas, objects });
     }
     if (path === "/api/session/columns") {
-      const schema = url.searchParams.get("schema") ?? "dbo";
+      const schema = url.searchParams.get("schema") ?? requireAdapter(sid).dialect.defaultSchema;
       const table = url.searchParams.get("table") ?? "";
       return json(await requireAdapter(sid).getTableColumns(schema, table));
     }
     // Traces: BASED-VIEW-DEFINITION, BASED-ROUTINE-DETAILS — SQL definition text for a view/procedure/function.
     if (path === "/api/session/definition") {
-      const schema = url.searchParams.get("schema") ?? "dbo";
+      const schema = url.searchParams.get("schema") ?? requireAdapter(sid).dialect.defaultSchema;
       const name = url.searchParams.get("name") ?? "";
       const definition = (await requireAdapter(sid).getObjectDefinition?.(schema, name)) ?? null;
       return json({ definition });
     }
     // Traces: BASED-ROUTINE-DETAILS — stored procedure / function parameter list.
     if (path === "/api/session/parameters") {
-      const schema = url.searchParams.get("schema") ?? "dbo";
+      const schema = url.searchParams.get("schema") ?? requireAdapter(sid).dialect.defaultSchema;
       const name = url.searchParams.get("name") ?? "";
       const parameters = (await requireAdapter(sid).getRoutineParameters?.(schema, name)) ?? [];
       return json(parameters);
@@ -509,7 +510,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
     // Traces: BASED-TABLE-BROWSE, BASED-TABLE-ORDERBY — paginated table data read for the Data
     // view; optional `sort`/`filters` URL-encoded JSON (server-side ORDER BY / WHERE, adapter-validated).
     if (path === "/api/session/table-data") {
-      const schema = url.searchParams.get("schema") ?? "dbo";
+      const schema = url.searchParams.get("schema") ?? requireAdapter(sid).dialect.defaultSchema;
       const table = url.searchParams.get("table") ?? "";
       const offset = Number(url.searchParams.get("offset") ?? "0");
       const limit = Number(url.searchParams.get("limit") ?? "100");
@@ -534,7 +535,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       if (!adapter.capabilities.countRows || !adapter.countRows) {
         return json({ error: "This engine does not support row counts" }, 400);
       }
-      const schema = url.searchParams.get("schema") ?? "dbo";
+      const schema = url.searchParams.get("schema") ?? requireAdapter(sid).dialect.defaultSchema;
       const table = url.searchParams.get("table") ?? "";
       const where = url.searchParams.get("where") || undefined;
       let filters: TableFilter[] | undefined;
@@ -554,7 +555,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       if (!adapter.capabilities.indexIntrospect || !adapter.getIndexes) {
         return json({ error: "This engine does not expose index metadata" }, 400);
       }
-      const schema = url.searchParams.get("schema") ?? "dbo";
+      const schema = url.searchParams.get("schema") ?? requireAdapter(sid).dialect.defaultSchema;
       const table = url.searchParams.get("table") ?? "";
       return json({ indexes: await adapter.getIndexes(schema, table) });
     }
@@ -602,7 +603,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
             scripts.push(await scriptWithAdapter(adapter, { kind: "table", details }, body.action));
           } else {
             const definition = await adapter.getObjectDefinition?.(obj.schema, obj.name);
-            if (definition == null) throw new Error(`No definition found for ${obj.schema}.${obj.name}`);
+            if (definition == null) throw new Error(`No definition found for ${dotted(obj.schema, obj.name)}`);
             const type = obj.type === "view" ? "view" : obj.type === "procedure" ? "procedure" : "function";
             scripts.push(
               await scriptWithAdapter(adapter, { kind: "module", type, schema: obj.schema, name: obj.name, definition }, body.action),
@@ -995,7 +996,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
     }
     // Traces: BASED-DIALOG-OPEN-FILE
     if (path === "/api/dialog/open-file" && method === "POST") {
-      const body = (await req.json()) as { kind?: "sql" | "csv" | "xlsx" };
+      const body = (await req.json()) as { kind?: "sql" | "csv" | "xlsx" | "sqlite" };
       const path_ = await dialogs.openFile(filterFor(body.kind ?? "csv"));
       return json({ path: path_ });
     }
@@ -1017,7 +1018,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       if (!adapter.capabilities.write) return json({ error: "This engine does not support writes" }, 400);
       const body = (await req.json()) as CsvImportRequest;
       const columns = await adapter.getTableColumns(body.schema, body.table);
-      if (columns.length === 0) return json({ error: `No columns for ${body.schema}.${body.table}` }, 400);
+      if (columns.length === 0) return json({ error: `No columns for ${dotted(body.schema, body.table)}` }, 400);
       const connectionId = session.connectionId!;
       const database = session.database ?? "";
       const startedAt = new Date().toISOString();
@@ -1037,7 +1038,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
               history.add({
                 connectionId,
                 database,
-                sql: `-- import csv → ${body.schema}.${body.table}: ${result.inserted} rows inserted, ${result.failed} failed (${body.path})`,
+                sql: `-- import csv → ${dotted(body.schema, body.table)}: ${result.inserted} rows inserted, ${result.failed} failed (${body.path})`,
                 startedAt,
                 durationMs: Date.now() - new Date(startedAt).getTime(),
                 status: result.status,

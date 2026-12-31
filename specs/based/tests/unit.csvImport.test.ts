@@ -64,6 +64,8 @@ describe("BASED-IMPORT-CSV-COERCE", () => {
   test("numeric types parse with validation", () => {
     expect(coerceCsv(col({ name: "n", type: "int" }), "42", { nullEmpty: true })).toEqual({ value: 42 });
     expect(coerceCsv(col({ name: "n", type: "decimal" }), "1.5", { nullEmpty: true })).toEqual({ value: 1.5 });
+    expect(coerceCsv(col({ name: "n", type: "bigint" }), "9007199254740993", { nullEmpty: true })).toEqual({ value: "9007199254740993" });
+    expect("error" in coerceCsv(col({ name: "n", type: "integer" }), "x", { nullEmpty: true })).toBe(true);
     const bad = coerceCsv(col({ name: "n", type: "int" }), "x", { nullEmpty: true });
     expect("error" in bad && bad.error).toMatch(/n/);
   });

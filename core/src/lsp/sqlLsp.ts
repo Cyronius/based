@@ -18,7 +18,7 @@ import {
 } from "./protocol";
 import { isTrivia, keywordOf, lex, nameOf, type DialectId, type Token } from "@based/sql";
 import { offsetAt } from "./duckdbLsp";
-import type { SqlDialect } from "../db/dialect";
+import { dotted, type SqlDialect } from "../db/dialect";
 import type { DbObject } from "../db/types";
 
 const CATALOG_CACHE_MS = 5_000;
@@ -216,7 +216,7 @@ export class SqlLspServer {
 
     const putObject = (o: DbObject, sort: string) => {
       const label = o.schema === this.engine.dialect.defaultSchema ? o.name : `${o.schema}.${o.name}`;
-      put({ label, kind: CompletionItemKind.Class, detail: `${o.type} — ${o.schema}.${o.name}`, sortText: `${sort}${label}` });
+      put({ label, kind: CompletionItemKind.Class, detail: `${o.type} — ${dotted(o.schema, o.name)}`, sortText: `${sort}${label}` });
     };
 
     switch (ctx.kind) {
@@ -232,7 +232,7 @@ export class SqlLspServer {
         // schema.… → that schema's objects; alias./table.… → that object's columns.
         const owner = ctx.owner;
         for (const o of catalog.objects.filter((o) => o.schema === owner)) {
-          put({ label: o.name, kind: CompletionItemKind.Class, detail: `${o.type} — ${o.schema}.${o.name}` });
+          put({ label: o.name, kind: CompletionItemKind.Class, detail: `${o.type} — ${dotted(o.schema, o.name)}` });
         }
         const target = resolveAliases(doc, this.engine.dialect.id).get(owner) ?? { schema: null, name: owner };
         for (const c of catalog.columns.filter(
@@ -241,7 +241,7 @@ export class SqlLspServer {
           put({
             label: c.column,
             kind: CompletionItemKind.Field,
-            detail: `${c.type}${c.isPrimaryKey ? " ⚿" : ""} — ${c.schema}.${c.table}`,
+            detail: `${c.type}${c.isPrimaryKey ? " ⚿" : ""} — ${dotted(c.schema, c.table)}`,
             sortText: `0${c.column}`,
           });
         }
@@ -254,7 +254,7 @@ export class SqlLspServer {
         const referenced = resolveAliases(doc, this.engine.dialect.id);
         const wanted = new Set([...referenced.values()].map((t) => t.name));
         for (const c of catalog.columns.filter((c) => wanted.has(c.table))) {
-          put({ label: c.column, kind: CompletionItemKind.Field, detail: `${c.type} — ${c.schema}.${c.table}`, sortText: `0${c.column}` });
+          put({ label: c.column, kind: CompletionItemKind.Field, detail: `${c.type} — ${dotted(c.schema, c.table)}`, sortText: `0${c.column}` });
         }
         break;
       }
@@ -278,18 +278,18 @@ export class SqlLspServer {
       const cols = catalog.columns.filter((c) => c.table === object.name && c.schema === object.schema);
       const colLines = cols.map((c) => `- \`${c.column}\` ${c.type}${c.isPrimaryKey ? " ⚿" : ""}`);
       return {
-        contents: { kind: "markdown", value: [`**${object.type}** \`${object.schema}.${object.name}\``, "", ...colLines].join("\n") },
+        contents: { kind: "markdown", value: [`**${object.type}** \`${dotted(object.schema, object.name)}\``, "", ...colLines].join("\n") },
       };
     }
     if (object) {
-      return { contents: { kind: "markdown", value: `**${object.type}** \`${object.schema}.${object.name}\`` } };
+      return { contents: { kind: "markdown", value: `**${object.type}** \`${dotted(object.schema, object.name)}\`` } };
     }
     const column = catalog.columns.find((c) => c.column === word);
     if (column) {
       return {
         contents: {
           kind: "markdown",
-          value: `**column** \`${column.schema}.${column.table}.${column.column}\` — \`${column.type}\`${column.isPrimaryKey ? " (primary key)" : ""}`,
+          value: `**column** \`${dotted(column.schema, column.table)}.${column.column}\` — \`${column.type}\`${column.isPrimaryKey ? " (primary key)" : ""}`,
         },
       };
     }

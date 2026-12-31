@@ -17,11 +17,12 @@ export type AuthType =
   // and external-browser SSO needs no stored secret at all.
   | "snowflake-password"
   | "snowflake-keypair"
-  | "snowflake-oauth";
+  | "snowflake-oauth"
+  | "sqlite-file";
 
 /** Which database engine a connection targets. Absent on legacy configs → treated as "mssql"
  *  (see engineOf in adapterFactory). Never read cfg.engine directly; always go through engineOf. */
-export type DbEngine = "mssql" | "lancedb" | "snowflake";
+export type DbEngine = "mssql" | "lancedb" | "snowflake" | "sqlite";
 
 // Traces: BASED-AGENT-SURFACE-VARIANT — the engine alone doesn't determine what a connection can
 // do: the three LanceDB shapes differ on SQL, on folder qualification, and on what a table name
@@ -32,7 +33,8 @@ export type ConnectionVariant =
   | "lancedb-local"
   | "lancedb-basefolder"
   | "lancedb-cloud"
-  | "snowflake";
+  | "snowflake"
+  | "sqlite";
 
 export interface ConnectionConfig {
   id: string;
@@ -163,6 +165,8 @@ export interface ExecuteOptions {
   capturePlan?: boolean;
   captureStats?: boolean;
   rowCap?: number;
+  /** Ask the engine itself to refuse writes. Engines without such a mode ignore it. */
+  readOnly?: boolean;
 }
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "reconnecting";

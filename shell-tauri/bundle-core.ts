@@ -142,6 +142,19 @@ if (!result.success) {
   process.exit(1);
 }
 
+// Each SQLite session runs in its own process (core/src/db/sqliteSession.ts), so it needs its own file.
+const sqliteChild = await Bun.build({
+  entrypoints: [join(root, "core", "src", "db", "sqliteChild.ts")],
+  outdir: join(outRoot, "core"),
+  target: "bun",
+  naming: "sqlite-child.[ext]",
+  sourcemap: "none",
+});
+if (!sqliteChild.success) {
+  for (const log of sqliteChild.logs) console.error(log);
+  process.exit(1);
+}
+
 copyFileSync(duckdbCompanionLibPath(), join(outRoot, "core", duckdbCompanionLib));
 
 const uiDist = join(root, "ui", "dist");

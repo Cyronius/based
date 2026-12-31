@@ -5,7 +5,7 @@
 // runCommands' NVarChar implicit conversion (the established pattern for dates/uniqueidentifier).
 import type { TableColumn, WireValue } from "../db/types";
 
-const NUMERIC_TYPES = /^(int|bigint|smallint|tinyint|decimal|numeric|float|real|money|smallmoney)$/;
+const NUMERIC_TYPES = /^(int|integer|bigint|smallint|mediumint|tinyint|int2|int8|decimal|numeric|number|float|double|double precision|real|money|smallmoney)$/;
 
 export type CoerceResult = { value: WireValue } | { error: string };
 
@@ -25,7 +25,8 @@ export function coerceCsv(col: TableColumn, raw: string, opts: { nullEmpty: bool
   if (NUMERIC_TYPES.test(col.type)) {
     const n = Number(raw.trim());
     if (!Number.isFinite(n)) return { error: `Column "${col.name}" (${col.type}): "${raw}" is not a number` };
-    return { value: n };
+    // A 64-bit integer goes as text, because a JS number would change its last digits.
+    return { value: Number.isInteger(n) && !Number.isSafeInteger(n) ? raw.trim() : n };
   }
 
   if (col.type === "bit") {
