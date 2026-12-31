@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useStore } from "../store";
 import { ObjectExplorer } from "./ObjectExplorer";
 import { HistoryPanel } from "./HistoryPanel";
+import { SavedQueriesPanel } from "./SavedQueriesPanel";
 import { ThemePicker } from "./ThemePicker";
 import { IconButton } from "./IconButton";
 import { Tabs } from "./Tabs";
@@ -21,7 +22,7 @@ function ConnectionContextMenu({ connId, x, y, onClose }: { connId: string; x: n
   const status = useStore((s) => s.status);
   const capabilities = useStore((s) => s.capabilities);
   const setDialog = useStore((s) => s.setDialog);
-  const setNewTableOpen = useStore((s) => s.setNewTableOpen);
+  const newTable = useStore((s) => s.newTable);
   const connections = useStore((s) => s.connections);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -40,7 +41,7 @@ function ConnectionContextMenu({ connId, x, y, onClose }: { connId: string; x: n
     };
   }, [onClose]);
 
-  const canCreateTable = connId === activeConnectionId && status === "connected" && !!capabilities?.createTable;
+  const canCreateTable = connId === activeConnectionId && status === "connected" && (!!capabilities?.createTable || !!capabilities?.tableDesign);
   const full = connections.find((c) => c.id === connId);
   const item = (label: string, onClick: () => void) => (
     <button
@@ -61,7 +62,7 @@ function ConnectionContextMenu({ connId, x, y, onClose }: { connId: string; x: n
       className="fixed z-50 w-48 rounded border border-line bg-ink-850 shadow-xl shadow-black/40 fade-up py-1"
       style={{ top: Math.min(y, window.innerHeight - 90), left: Math.min(x, window.innerWidth - 200) }}
     >
-      {canCreateTable && item("New table…", () => setNewTableOpen(true))}
+      {canCreateTable && item("New table…", newTable)}
       {full && item("Edit connection…", () => setDialog({ mode: "edit", connection: full }))}
     </div>
   );
@@ -217,6 +218,8 @@ function ConnectionSelector() {
   );
 }
 
+type RailView = "objects" | "saved" | "history";
+
 export function LeftRail() {
   const databases = useStore((s) => s.databases);
   const database = useStore((s) => s.database);
@@ -239,6 +242,23 @@ export function LeftRail() {
   const activeProfile = activeConn ? profileFor(activeConn, engines) : undefined;
   const sqlEngine = !activeConn || (activeProfile?.fields.some((f) => f.key === "database") ?? true);
   const showSchemaFilter = !activeProfile || activeProfile.namespace.key != null || schemas.length > 0;
+  // Traces: BASED-DIAGRAM-UI — opens the ER diagram scoped to the current schema filter.
+  const diagramButton = capabilities?.relations && activeConnectionId && (
+    <IconButton
+      title="View ER diagram"
+      aria-label="View ER diagram"
+      className="shrink-0 text-faint hover:text-brass"
+      disabled={status !== "connected"}
+      onClick={() => openDiagramTab(schemaFilter)}
+    >
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2">
+        <rect x="1.5" y="2" width="5" height="4" rx="0.5" />
+        <rect x="9.5" y="2" width="5" height="4" rx="0.5" />
+        <rect x="5.5" y="10" width="5" height="4" rx="0.5" />
+        <path d="M4 6v2.5h4M12 6v2.5H8" strokeLinecap="round" />
+      </svg>
+    </IconButton>
+  );
 
   const selectCls =
     "w-full px-2 py-1.5 rounded border border-line bg-ink-900 text-paper text-[length:var(--fs-base)] focus:outline-none focus:border-brass-soft disabled:opacity-40";
@@ -246,9 +266,10 @@ export function LeftRail() {
   const fit = useRailFit();
   const setLeft = useRailLayout((l) => l.setLeft);
   const [dragging, setDragging] = useState(false);
-  const [railView, setRailView] = useState<"objects" | "history">(() =>
-    localStorage.getItem(RAIL_VIEW_KEY) === "history" ? "history" : "objects",
-  );
+  const [railView, setRailView] = useState<RailView>(() => {
+    const saved = localStorage.getItem(RAIL_VIEW_KEY);
+    return saved === "history" || saved === "saved" ? saved : "objects";
+  });
 
   useEffect(() => {
     if (!dragging) return;
@@ -322,7 +343,13 @@ export function LeftRail() {
       </div>
 
       <div className="px-3 space-y-2">
-        <ConnectionSelector />
+        <div className="flex items-center gap-1.5">
+          <div className="flex-1 min-w-0">
+            <ConnectionSelector />
+          </div>
+          {/* An engine without schemas has no filter row to hold the button. */}
+          {!showSchemaFilter && diagramButton}
+        </div>
         {/* No connection: no database or schema to pick, so no empty selectors. */}
         {sqlEngine && activeConnectionId && (
           <select
@@ -356,23 +383,7 @@ export function LeftRail() {
                 </option>
               ))}
             </select>
-            {/* Traces: BASED-DIAGRAM-UI — opens the ER diagram scoped to the current schema filter. */}
-            {capabilities?.relations && (
-              <IconButton
-                title="View ER diagram"
-                aria-label="View ER diagram"
-                className="shrink-0 text-faint hover:text-brass"
-                disabled={status !== "connected"}
-                onClick={() => openDiagramTab(schemaFilter)}
-              >
-                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2">
-                  <rect x="1.5" y="2" width="5" height="4" rx="0.5" />
-                  <rect x="9.5" y="2" width="5" height="4" rx="0.5" />
-                  <rect x="5.5" y="10" width="5" height="4" rx="0.5" />
-                  <path d="M4 6v2.5h4M12 6v2.5H8" strokeLinecap="round" />
-                </svg>
-              </IconButton>
-            )}
+            {diagramButton}
           </div>
         )}
       </div>
@@ -382,6 +393,7 @@ export function LeftRail() {
         className="mt-3 px-3"
         tabs={[
           { id: "objects", label: "Objects" },
+          { id: "saved", label: "Saved" },
           { id: "history", label: "History" },
         ]}
         value={railView}
@@ -391,7 +403,7 @@ export function LeftRail() {
         }}
       />
       <div className="flex-1 min-h-0 border-t border-line-soft">
-        {railView === "objects" ? <ObjectExplorer /> : <HistoryPanel />}
+        {railView === "objects" ? <ObjectExplorer /> : railView === "saved" ? <SavedQueriesPanel /> : <HistoryPanel />}
       </div>
     </aside>
   );

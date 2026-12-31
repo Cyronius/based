@@ -20,11 +20,11 @@ export class ConnectionStore {
     return row ? migrateConnection(JSON.parse(row.json) as ConnectionConfig) : null;
   }
 
-  /** Persists metadata only — the transient `secret` on ConnectionInput never reaches this store. */
+  /** Persists metadata only — the transient secrets on ConnectionInput never reach this store. */
   save(input: ConnectionInput): ConnectionConfig {
     const now = new Date().toISOString();
     const existing = input.id ? this.get(input.id) : null;
-    const { secret: _secret, ...meta } = input;
+    const { secret: _secret, tunnelSecret: _tunnelSecret, ...meta } = input;
     const cfg: ConnectionConfig = migrateConnection({
       ...meta,
       settings: meta.settings ?? {},

@@ -7,6 +7,32 @@ All notable changes to based are documented here. This project follows
 Releases are cut with `scripts/release.ps1`, which drafts the section below from the commit log
 and then stops for it to be rewritten into something a human would want to read.
 
+## [Unreleased]
+
+### Added
+- **PostgreSQL, MySQL, MariaDB, and SQLite** connections, with completion, table edits, scripts, ER diagrams, and plans.
+- **pgvector:** vector, keyword, and hybrid search and the Embeddings Atlas on PostgreSQL tables.
+- **FAISS:** open an index file read-only, with a metadata file for its rows. Vector search and the Embeddings Atlas work on it.
+- SSH tunnels and SOCKS5 proxies for SQL Server, PostgreSQL, and MySQL.
+- A session of its own for each query tab, with auto-commit or manual commit, **Commit**, and **Roll back**.
+- A table designer that writes the SQL to create or change a table.
+- Copy tables to another connection, also to another engine.
+- A session monitor: who blocks whom, which locks they hold, and a way to end a session.
+- Read-only connections: based refuses every write.
+- The estimated plan of a query, without a run (Ctrl+L).
+- Export of all rows of a query or table to CSV, Excel, JSON, JSON Lines, or SQL.
+- Foreign keys in the Data view lead to the row, and to the rows that point at it.
+- An explorer filter, Ctrl+P to go to an object, and lists of indexes, triggers, sequences, synonyms, and types.
+- The explorer shows objects that a query created, changed, or dropped, without a new connect.
+- SQL format (Shift+Alt+F), saved queries, and values for placeholders.
+- SQLite files open in based from the system.
+
+### Fixed
+- The CSV import works on Snowflake.
+- A restart of the core keeps the tabs, their results, and the active tab. A reopened window shows its last active tab.
+- SQL Server errors show on the right line.
+- The read-only check of the agent can no longer be misled by strings or comments.
+
 ## [0.1.9] - 2026-11-23
 
 ### Added

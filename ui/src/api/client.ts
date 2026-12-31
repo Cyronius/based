@@ -1,3 +1,4 @@
+import type { ParamValues } from "@based/sql";
 import type {
   AgentInstructionsConfig,
   AiProfile,
@@ -7,21 +8,31 @@ import type {
   AuditEntry,
   DbCommandPreview,
   HistoryEntry,
+  HostKeyInfo,
   EmbeddingProfile,
   EmbeddingProfileInput,
   EngineProfile,
+  FieldSpec,
   LabelClustersRequest,
   LabelClustersResponse,
-  LanceSearchRequest,
+  SearchRequest,
   MutationResult,
   QueryChunk,
+  RelationsForeignKey,
   RelationsGraph,
   RerankerProfile,
   RerankerProfileInput,
   RoutineParameter,
   ScriptAction,
+  ScriptTarget,
+  CatalogKind,
+  CatalogObject,
+  ServerActivity,
+  ServerLock,
+  StopSession,
   SearchRows,
   TableColumn,
+  TableDesign,
   TableDetails,
   TableIndex,
   TableChangeSet,
@@ -31,6 +42,7 @@ import type {
   TableSort,
   VectorSampleHeader,
   WindowState,
+  TransactionState,
 } from "./types";
 
 // Per-launch token: the shell passes it in the URL hash; dev falls back to the fixed dev token.
@@ -71,9 +83,11 @@ export async function api<T>(path: string, init?: RequestInit, retry = true): Pr
   if (!res.ok) {
     let message = `${res.status} ${res.statusText}`;
     let code: string | undefined;
+    let hostKey: HostKeyInfo | undefined;
     try {
-      const body = (await res.json()) as { error?: string };
+      const body = (await res.json()) as { error?: string; hostKey?: HostKeyInfo };
       if (body.error) message = code = body.error;
+      hostKey = body.hostKey;
     } catch {
       // non-JSON error body
     }
@@ -81,16 +95,64 @@ export async function api<T>(path: string, init?: RequestInit, retry = true): Pr
       if (retry && sessionHealer && (await sessionHealer())) return api<T>(path, init, false);
       message = "Lost the server session and couldn't reconnect.";
     }
+    if (hostKey) throw new HostKeyError(message, hostKey);
     throw new Error(message);
   }
   return (await res.json()) as T;
+}
+
+/** The SSH server sent a key that the user has not trusted yet. */
+export class HostKeyError extends Error {
+  constructor(
+    message: string,
+    readonly hostKey: HostKeyInfo,
+  ) {
+    super(message);
+  }
+}
+
+export function trustHostKeyApi({ host, port, key }: HostKeyInfo): Promise<unknown> {
+  return api("/api/ssh/host-keys", { method: "POST", body: JSON.stringify({ host, port, key }) });
+}
+
+/** The server restarted, so the transaction that the tab shows is gone. Nothing was run. */
+export class TransactionLostError extends Error {
+  constructor() {
+    super("The session was lost, so the server rolled back this tab's open transaction. Nothing in this run was sent.");
+  }
+}
+
+// Traces: BASED-TAB-TRANSACTION
+export function tabTransactionApi(tabId: string, action: "auto" | "manual" | "commit" | "rollback"): Promise<TransactionState> {
+  return api<TransactionState>("/api/session/tab-transaction", { method: "POST", body: JSON.stringify({ tabId, action }) });
+}
+
+export function closeTabSessionsApi(tabIds: string[]): Promise<unknown> {
+  return api("/api/session/tab-close", { method: "POST", body: JSON.stringify({ tabIds }) }, false);
+}
+
+async function readNdjson<T>(res: Response, onChunk: (chunk: T) => void): Promise<void> {
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let idx;
+    while ((idx = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, idx).trim();
+      buf = buf.slice(idx + 1);
+      if (line) onChunk(JSON.parse(line) as T);
+    }
+  }
 }
 
 /** POST the query and feed NDJSON chunks to the callback as they stream in. */
 export async function streamQuery(
   sql: string,
   onChunk: (chunk: QueryChunk) => void,
-  opts?: { capturePlan?: boolean; captureStats?: boolean; rowCap?: number },
+  opts?: { tabId?: string; transaction?: TransactionState; capturePlan?: boolean; captureStats?: boolean; estimate?: boolean; rowCap?: number; params?: ParamValues },
   retry = true,
 ): Promise<void> {
   const res = await fetch(apiUrl("/api/session/query"), {
@@ -103,27 +165,15 @@ export async function streamQuery(
     if (retry && isSessionLost(res.status, body.error) && sessionHealer && (await sessionHealer())) {
       return streamQuery(sql, onChunk, opts, false);
     }
+    if (body.error === "transaction-lost") throw new TransactionLostError();
     throw new Error(body.error ?? `${res.status} ${res.statusText}`);
   }
-  const reader = res.body!.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    let idx;
-    while ((idx = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, idx).trim();
-      buf = buf.slice(idx + 1);
-      if (line) onChunk(JSON.parse(line) as QueryChunk);
-    }
-  }
+  await readNdjson(res, onChunk);
 }
 
 // --- CSV import (BASED-IMPORT-CSV-UI) ---
 
-export function openFileDialogApi(kind: "csv" | "sql" | "xlsx"): Promise<{ path: string | null }> {
+export function openFileDialogApi(kind: "csv" | "sql" | "xlsx" | NonNullable<FieldSpec["fileKind"]>): Promise<{ path: string | null }> {
   return api<{ path: string | null }>("/api/dialog/open-file", { method: "POST", body: JSON.stringify({ kind }) });
 }
 
@@ -170,20 +220,93 @@ export async function streamCsvImport(reqBody: CsvImportRequest, onChunk: (chunk
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(body.error ?? `${res.status} ${res.statusText}`);
   }
-  const reader = res.body!.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    let idx;
-    while ((idx = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, idx).trim();
-      buf = buf.slice(idx + 1);
-      if (line) onChunk(JSON.parse(line) as CsvImportChunk);
-    }
+  await readNdjson(res, onChunk);
+}
+
+export type FullExportFormat = "csv" | "xlsx" | "json" | "jsonl" | "sql";
+
+export interface FullExportRequest {
+  source:
+    | { kind: "sql"; sql: string; result: number; params?: ParamValues }
+    | { kind: "table"; schema: string; table: string; sort?: TableSort[]; filters?: TableFilter[]; where?: string };
+  /** File name without its extension, for the save dialog. */
+  name: string;
+  tabId?: string;
+}
+
+export type FullExportChunk =
+  | { type: "start"; path: string }
+  | { type: "progress"; rows: number }
+  | { type: "done"; path: string; rows: number; note: string | null; transaction?: TransactionState }
+  | { type: "cancelled"; transaction?: TransactionState }
+  | { type: "error"; message: string; transaction?: TransactionState };
+
+/** Aborting `signal` stops the query and removes the unfinished file. */
+export async function streamFullExport(
+  body: FullExportRequest & { format: FullExportFormat },
+  onChunk: (chunk: FullExportChunk) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  await postNdjson("/api/export/full", body, onChunk, signal);
+}
+
+async function postNdjson<T>(path: string, body: unknown, onChunk: (chunk: T) => void, signal: AbortSignal): Promise<void> {
+  const res = await fetch(apiUrl(path), {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok) {
+    const { error } = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(error ?? `${res.status} ${res.statusText}`);
   }
+  await readNdjson(res, onChunk);
+}
+
+// Traces: BASED-TRANSFER — mirrors core/src/transfer/transfer.ts
+export interface TransferRequest {
+  connectionId: string;
+  database?: string;
+  schema?: string;
+  tables: Array<{ schema: string; name: string; target: string; types?: Record<string, string> }>;
+  whenExists?: "skip" | "append" | "replace";
+}
+export interface TransferPlanTable {
+  schema: string;
+  name: string;
+  target: string;
+  exists: boolean;
+  columns: Array<{ name: string; sourceType: string; target: string | null; type: string; nullable: boolean; key: boolean; identity: boolean; note: string | null }>;
+  error: string | null;
+}
+export interface TransferPlan {
+  databases: string[];
+  database: string;
+  schemas: string[];
+  schema: string;
+  tables: TransferPlanTable[];
+}
+export interface TransferResult {
+  name: string;
+  target: string;
+  rows: number;
+  outcome: "copied" | "skipped" | "failed" | "cancelled";
+  error: string | null;
+}
+export type TransferChunk =
+  | { type: "progress"; name: string; phase: "read" | "write"; rows: number }
+  | { type: "table"; result: TransferResult }
+  | { type: "done" }
+  | { type: "error"; message: string };
+
+export function fetchTransferPlan(body: TransferRequest): Promise<TransferPlan> {
+  return api("/api/session/transfer/plan", { method: "POST", body: JSON.stringify(body) });
+}
+
+/** Aborting `signal` stops the copy; the table in progress goes back to its earlier state. */
+export function streamTransfer(body: TransferRequest, onChunk: (chunk: TransferChunk) => void, signal: AbortSignal): Promise<void> {
+  return postNdjson("/api/session/transfer/run", body, onChunk, signal);
 }
 
 /** Core's liveness probe, carrying the running build's version for the status bar. */
@@ -360,12 +483,36 @@ export function fetchTableDetails(schema: string, table: string): Promise<{ deta
   );
 }
 
+// Traces: BASED-EXPLORER-CATALOG
+export function fetchCatalog(kind: CatalogKind): Promise<CatalogObject[]> {
+  return api<CatalogObject[]>(`/api/session/catalog?kind=${kind}`);
+}
+
+// Traces: BASED-SESSION-MONITOR
+export const fetchActivity = (): Promise<ServerActivity> => api("/api/session/activity");
+export const fetchLocks = (id: string): Promise<ServerLock[]> => api(`/api/session/activity/locks?id=${encodeURIComponent(id)}`);
+export const stopServerSession = (target: StopSession): Promise<unknown> => api("/api/session/activity/stop", { method: "POST", body: JSON.stringify(target) });
+
 /** Script one or more objects as CREATE/DROP/etc. (BASED-SCRIPT-API). */
 export function postScript(
-  objects: Array<{ schema: string; name: string; type: "table" | "view" | "procedure" | "function" }>,
+  objects: ScriptTarget[],
   action: ScriptAction,
 ): Promise<{ sql: string; errors: Array<{ schema: string; name: string; message: string }> }> {
   return api("/api/session/script", { method: "POST", body: JSON.stringify({ objects, action }) });
+}
+
+// Traces: BASED-TABLE-DESIGN
+export function fetchTableDesign(schema: string, table: string): Promise<TableDesign> {
+  return api(`/api/session/table-design?schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(table)}`);
+}
+
+/** The script for the change; nothing runs. `problem` says why there is none. */
+export function fetchDesignSql(before: TableDesign | null, after: TableDesign): Promise<{ sql: string; problem: string | null }> {
+  return api("/api/session/table-design", { method: "POST", body: JSON.stringify({ before, after }) });
+}
+
+export function fetchTableRelations(schema: string, table: string): Promise<{ foreignKeys: RelationsForeignKey[] }> {
+  return api(`/api/session/table-relations?schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(table)}`);
 }
 
 /** Bulk tables + FK edges for the ER diagram (BASED-RELATIONS). Empty schema = whole database. */
@@ -402,8 +549,8 @@ export function fetchRoutineParameters(schema: string, name: string): Promise<Ro
 }
 
 /** Unified vector/keyword/hybrid search for the Data tab (BASED-LANCE-SEARCH-UNIFIED). */
-export function runLanceSearch(req: LanceSearchRequest): Promise<SearchRows> {
-  return api<SearchRows>("/api/session/lance-search", { method: "POST", body: JSON.stringify(req) });
+export function searchTable(req: SearchRequest): Promise<SearchRows> {
+  return api<SearchRows>("/api/session/search", { method: "POST", body: JSON.stringify(req) });
 }
 
 /** Full-precision vector sample for the Embeddings view (BASED-EMBED-VECTORS). Binary response

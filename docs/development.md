@@ -1,10 +1,11 @@
 # Development
 
-based is a Bun workspace with four packages:
+based is a Bun workspace with five packages:
 
 | Package | What it is |
 |---|---|
 | `core/` | Bun server. Every bit of logic and every secret lives here: engine adapters, the agent, the language servers, storage, import/export. REST + NDJSON query streaming + SSE + a WebSocket LSP endpoint on `127.0.0.1:<port>`, behind a per-launch bearer token. |
+| `sql/` | Pure TypeScript SQL text rules per dialect: lexer, statement split, read-only check. Core and ui both import it. |
 | `ui/` | React 19 + Vite + Tailwind webview. Talks only to core. |
 | `shell-tauri/` | Tauri 2 native window. Deliberately thin and disposable — it spawns core as a child process and points a window at it. The only shell: dev and release run the same one. |
 | `specs/` | Requirements (`specs/based/spec.md`) and the tests that verify them. |
@@ -61,7 +62,16 @@ bun run dev:ui         # Vite alone on 5183
 bun run build:ui       # -> ui/dist
 bun run shell          # Tauri window + core child over ui/dist
 bun run typecheck      # core, ui, shell-tauri
+bun run check:secrets  # refuse tracked keys and env files
 bun test               # specs
+bun run test:e2e       # the app in a headless browser
+```
+
+CI runs all of these and `build:ui` on every pull request and every push to main. To check for keys
+and env files before each commit too, run this once per clone:
+
+```sh
+git config core.hooksPath .githooks
 ```
 
 ## Tests
@@ -84,11 +94,53 @@ There is deliberately **no default** for those variables ([specs/based/tests/_de
 a real hostname must never be committed, and a silent fallback would make a green run ambiguous
 about which database it actually hit. Auth is `AzureCliCredential`, so `az login` has to be current.
 
+For a local SQL Server, set a SQL login too. The suites then use it in place of the Azure identity,
+without encryption:
+
+```powershell
+$env:BASED_TEST_SERVER   = "127.0.0.1,1433"
+$env:BASED_TEST_USER     = "your_login"
+$env:BASED_TEST_PASSWORD = "your_password"
+```
+
 Most suites only need connect + read. The table-edit suites additionally probe for `CREATE TABLE`
 permission and skip themselves if it isn't there.
 
+The Postgres suite (`integration.postgres.test.ts`) runs when `BASED_TEST_PG_HOST` is set. It also reads
+`BASED_TEST_PG_PORT`, `BASED_TEST_PG_DB`, `BASED_TEST_PG_USER`, `BASED_TEST_PG_PASSWORD`, and
+`BASED_TEST_PG_TLS` (default `require`). It works in a schema of its own and drops it at the end. One test
+expects a server certificate that no public authority signed.
+
+The pgvector suite needs no server: it runs PostgreSQL in WebAssembly (PGlite). Set
+`BASED_TEST_PGVECTOR_URL=postgres://user:password@host:port/database` to run it on a real one.
+
+The MySQL suite (`integration.mysql.test.ts`) runs when `BASED_TEST_MYSQL_HOST` is set. It also reads
+`BASED_TEST_MYSQL_PORT`, `BASED_TEST_MYSQL_DB`, `BASED_TEST_MYSQL_USER`, `BASED_TEST_MYSQL_PASSWORD`, and
+`BASED_TEST_MYSQL_TLS`. The user must be able to create databases; the suite drops its own at the end. Set
+`BASED_TEST_MARIADB_PORT` to run the same tests on a MariaDB server on that host.
+
 The Snowflake suites need **no live account** — they assert connect-option construction, the
 bounded connect, and the driver-environment workaround, and run anywhere.
+
+## Browser tests
+
+```sh
+bunx playwright install --only-shell chromium   # once
+bun run test:e2e                                # all of them
+bun run test:e2e transactions                   # one file
+```
+
+The tests in [specs/based/tests/e2e](../specs/based/tests/e2e) use the app as a user does, in a headless
+browser. Each test starts its own core with an empty data folder, and core serves the built page
+(`ui/dist`), so your own based data stays as it is. The run builds the page first when its source is
+newer. They need Node 22.13 or later, because Playwright does not run on Bun.
+
+SQLite, LanceDB, FAISS, pgvector, and the agent need no setup: PostgreSQL runs in WebAssembly, and a
+small local server plays the model. `servers.e2e.ts` uses the `BASED_TEST_*` variables above for SQL
+Server (with a SQL login), PostgreSQL, and MySQL, and skips an engine without them. After a failure,
+`dist/e2e` has a screenshot and a trace of each failed test.
+
+The native shell is not part of these tests: its windows, its file dialogs, and the installer.
 
 ## Spec-driven changes
 

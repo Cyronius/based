@@ -1,16 +1,16 @@
 // Traces: BASED-AUTH-AZCLI, BASED-CONN-TEST, BASED-MSSQL-OBJECTS, BASED-MSSQL-COLUMNS,
 //         BASED-MULTI-RESULTSET, BASED-CANCEL, BASED-ERROR-TEXT, BASED-TABLE-BROWSE, BASED-TABLE-COMMIT,
-//         BASED-VIEW-DEFINITION, BASED-ROUTINE-DETAILS, BASED-EXEC-PLAN, BASED-CLIENT-STATS
+//         BASED-VIEW-DEFINITION, BASED-ROUTINE-DETAILS, BASED-EXEC-PLAN, BASED-CLIENT-STATS,
+//         BASED-TAB-SESSION, BASED-TAB-TRANSACTION
 // Runs against the Phase 0 dev DB via AzureCliCredential. Read-only suites need only connect; the
 // table-edit suite additionally needs CREATE/DROP TABLE and self-skips when that permission is absent.
 import { describe, expect, test } from "bun:test";
 import { buildEditCommands, testConnection } from "@based/core";
 import { MssqlAdapter } from "@based/core/mssql";
 import type { ConnectionConfig, ExecuteOptions, QueryChunk } from "@based/core";
-import { DEV_DB_AVAILABLE, devConnection, warnDevDbSkip } from "./_devDb";
+import { DEV_DB_AVAILABLE, DEV_DB_USES_ENTRA, devConnection, devSecret, warnDevDbSkip } from "./_devDb";
 
 const cfg: ConnectionConfig = devConnection("spec-dev");
-const noSecret = () => null;
 
 const d = DEV_DB_AVAILABLE ? describe : describe.skip;
 if (!DEV_DB_AVAILABLE) warnDevDbSkip("integration.mssql", "all suites");
@@ -36,20 +36,20 @@ function resultSets(chunks: QueryChunk[]) {
 
 d("mssql adapter against dev DB", () => {
   test("BASED-CONN-TEST: valid config → ok with server version; unreachable server → error text", async () => {
-    const good = await testConnection(cfg, noSecret);
+    const good = await testConnection(cfg, devSecret);
     expect(good.ok).toBe(true);
     expect(good.serverVersion).toMatch(/SQL/i);
 
     const bad = await testConnection(
       { ...cfg, server: "based-spec-unreachable.invalid", database: "x" },
-      noSecret,
+      devSecret,
     );
     expect(bad.ok).toBe(false);
     expect(bad.error!.length).toBeGreaterThan(0);
   }, 60_000);
 
-  test("BASED-AUTH-AZCLI: SUSER_SNAME() returns the az identity", async () => {
-    const adapter = new MssqlAdapter(cfg, noSecret);
+  test.skipIf(!DEV_DB_USES_ENTRA)("BASED-AUTH-AZCLI: SUSER_SNAME() returns the az identity", async () => {
+    const adapter = new MssqlAdapter(cfg, devSecret);
     try {
       const { chunks, status } = await collect(adapter, "SELECT SUSER_SNAME() AS who");
       expect(status).toBe("ok");
@@ -61,7 +61,7 @@ d("mssql adapter against dev DB", () => {
   }, 60_000);
 
   test("BASED-MSSQL-OBJECTS: databases, schemas, objects", async () => {
-    const adapter = new MssqlAdapter(cfg, noSecret);
+    const adapter = new MssqlAdapter(cfg, devSecret);
     try {
       const databases = await adapter.listDatabases();
       expect(databases).toContain(cfg.database);
@@ -81,7 +81,7 @@ d("mssql adapter against dev DB", () => {
   }, 60_000);
 
   test("BASED-MSSQL-COLUMNS: column introspection with PK and nullability", async () => {
-    const adapter = new MssqlAdapter(cfg, noSecret);
+    const adapter = new MssqlAdapter(cfg, devSecret);
     try {
       const objects = await adapter.listObjects();
       const table = objects.find((o) => o.type === "table")!;
@@ -108,7 +108,7 @@ d("mssql adapter against dev DB", () => {
   }, 120_000);
 
   test("BASED-MULTI-RESULTSET: 3 selects across ; and GO → 3 result sets in order", async () => {
-    const adapter = new MssqlAdapter(cfg, noSecret);
+    const adapter = new MssqlAdapter(cfg, devSecret);
     try {
       const { chunks, status } = await collect(adapter, "SELECT 1 AS a; SELECT 2 AS b, 3 AS c\nGO\nSELECT 4 AS d");
       expect(status).toBe("ok");
@@ -124,7 +124,7 @@ d("mssql adapter against dev DB", () => {
   }, 60_000);
 
   test("BASED-CANCEL: cancel a WAITFOR promptly; adapter still usable", async () => {
-    const adapter = new MssqlAdapter(cfg, noSecret);
+    const adapter = new MssqlAdapter(cfg, devSecret);
     try {
       await adapter.connect();
       const chunks: QueryChunk[] = [];
@@ -144,7 +144,7 @@ d("mssql adapter against dev DB", () => {
   }, 60_000);
 
   test("BASED-ERROR-TEXT: syntax and runtime errors carry server text; later GO batches still run", async () => {
-    const adapter = new MssqlAdapter(cfg, noSecret);
+    const adapter = new MssqlAdapter(cfg, devSecret);
     try {
       const syntax = await collect(adapter, "SELECT FROM");
       expect(syntax.status).toBe("error");
@@ -166,7 +166,7 @@ d("mssql adapter against dev DB", () => {
   }, 60_000);
 
   test("BASED-VIEW-DEFINITION: an existing view's CREATE VIEW body is returned", async () => {
-    const adapter = new MssqlAdapter(cfg, noSecret);
+    const adapter = new MssqlAdapter(cfg, devSecret);
     try {
       const view = (await adapter.listObjects()).find((o) => o.type === "view");
       expect(view).toBeDefined();
@@ -183,7 +183,7 @@ d("mssql adapter against dev DB", () => {
   }, 60_000);
 
   test("BASED-ROUTINE-DETAILS: procedure definition + declaration-ordered parameter list", async () => {
-    const adapter = new MssqlAdapter(cfg, noSecret);
+    const adapter = new MssqlAdapter(cfg, devSecret);
     try {
       const objects = await adapter.listObjects();
       const proc = objects.find((o) => o.type === "procedure");
@@ -219,8 +219,21 @@ d("mssql adapter against dev DB", () => {
 
   // A trivial constant SELECT (e.g. "SELECT 1 AS a") short-circuits below SQL Server's normal plan-
   // generation path and never emits a STATISTICS XML resultset — these tests need a real table access.
+  test("BASED-QUERY-ERROR-LINE: the error line is the line in the text", async () => {
+    const adapter = new MssqlAdapter(cfg, devSecret);
+    const sql = "SELECT 1 AS a\nGO\nSELECT 2 AS b;\nSELECT nope FROM sys.objects";
+    try {
+      for (const opts of [{}, { capturePlan: true }, { captureStats: true }]) {
+        const { chunks } = await collect(adapter, sql, opts);
+        expect(chunks.flatMap((c) => (c.type === "error" ? [c.textLine] : []))).toEqual([4]);
+      }
+    } finally {
+      await adapter.disconnect();
+    }
+  }, 60_000);
+
   test("BASED-EXEC-PLAN: capturePlan captures actual plan XML with no spurious resultset", async () => {
-    const adapter = new MssqlAdapter(cfg, noSecret);
+    const adapter = new MssqlAdapter(cfg, devSecret);
     try {
       const { chunks, status } = await collect(adapter, "SELECT TOP 1 object_id FROM sys.objects", { capturePlan: true });
       expect(status).toBe("ok");
@@ -236,7 +249,7 @@ d("mssql adapter against dev DB", () => {
   }, 60_000);
 
   test("BASED-EXEC-PLAN: multi-statement batch yields one plan chunk per statement", async () => {
-    const adapter = new MssqlAdapter(cfg, noSecret);
+    const adapter = new MssqlAdapter(cfg, devSecret);
     try {
       const { chunks, status } = await collect(
         adapter,
@@ -251,7 +264,7 @@ d("mssql adapter against dev DB", () => {
   }, 60_000);
 
   test("BASED-CLIENT-STATS: captureStats surfaces STATISTICS IO/TIME text as messages", async () => {
-    const adapter = new MssqlAdapter(cfg, noSecret);
+    const adapter = new MssqlAdapter(cfg, devSecret);
     try {
       const { chunks, status } = await collect(adapter, "SELECT TOP 1 * FROM sys.objects", { captureStats: true });
       expect(status).toBe("ok");
@@ -266,7 +279,7 @@ d("mssql adapter against dev DB", () => {
   }, 60_000);
 
   test("BASED-EXEC-PLAN: cancelling a capture-enabled run doesn't leak SET state to the next query", async () => {
-    const adapter = new MssqlAdapter(cfg, noSecret);
+    const adapter = new MssqlAdapter(cfg, devSecret);
     try {
       await adapter.connect();
       const chunks: QueryChunk[] = [];
@@ -306,7 +319,7 @@ d("mssql adapter against dev DB", () => {
 // --- table browse + edit: needs CREATE/DROP TABLE; probes once and self-skips otherwise ---
 let canWrite = false;
 if (DEV_DB_AVAILABLE) {
-  const probe = new MssqlAdapter(cfg, noSecret);
+  const probe = new MssqlAdapter(cfg, devSecret);
   const name = `based_spec_probe_${Date.now()}`;
   try {
     const c = await collect(probe, `CREATE TABLE dbo.[${name}] (id int PRIMARY KEY); DROP TABLE dbo.[${name}]`);
@@ -328,7 +341,7 @@ dw("table browse + transactional edit against a scratch table", () => {
   ];
 
   test("BASED-TABLE-BROWSE: paginated read ordered by PK, PK-flagged columns", async () => {
-    const adapter = new MssqlAdapter(cfg, noSecret);
+    const adapter = new MssqlAdapter(cfg, devSecret);
     const tbl = `based_spec_browse_${Date.now()}`;
     try {
       const create = await collect(adapter, `CREATE TABLE dbo.[${tbl}] (id int PRIMARY KEY, name nvarchar(50))`);
@@ -353,7 +366,7 @@ dw("table browse + transactional edit against a scratch table", () => {
   }, 120_000);
 
   test("BASED-TABLE-DETAILS: full introspection — identity, computed, FK actions, filtered/INCLUDE index, default, check", async () => {
-    const adapter = new MssqlAdapter(cfg, noSecret);
+    const adapter = new MssqlAdapter(cfg, devSecret);
     const parent = `based_spec_det_p_${Date.now()}`;
     const tbl = `based_spec_det_${Date.now()}`;
     try {
@@ -424,7 +437,7 @@ dw("table browse + transactional edit against a scratch table", () => {
   }, 120_000);
 
   test("BASED-RELATIONS: bulk tables + FK edges in one call; schema scope keeps touching edges", async () => {
-    const adapter = new MssqlAdapter(cfg, noSecret);
+    const adapter = new MssqlAdapter(cfg, devSecret);
     const parent = `based_spec_rel_p_${Date.now()}`;
     const child = `based_spec_rel_c_${Date.now()}`;
     try {
@@ -447,6 +460,10 @@ dw("table browse + transactional edit against a scratch table", () => {
       expect(edge.refTable).toBe(parent);
       expect(edge.refColumns).toEqual(["id"]);
 
+      // Traces: BASED-FK-NAVIGATION
+      for (const table of [parent, child]) expect(await adapter.getTableRelations("dbo", table)).toEqual([edge]);
+      expect(await adapter.getTableRelations("dbo", "based_spec_no_such_table")).toEqual([]);
+
       // unscoped call also contains both
       const all = await adapter.getRelations();
       expect(all.tables.some((t) => t.name === parent)).toBe(true);
@@ -462,7 +479,7 @@ dw("table browse + transactional edit against a scratch table", () => {
   }, 120_000);
 
   test("BASED-TABLE-ORDERBY: server-side sort + filters, validated columns, deterministic paging", async () => {
-    const adapter = new MssqlAdapter(cfg, noSecret);
+    const adapter = new MssqlAdapter(cfg, devSecret);
     const tbl = `based_spec_order_${Date.now()}`;
     try {
       await collect(adapter, `CREATE TABLE dbo.[${tbl}] (id int PRIMARY KEY, name nvarchar(50), qty int NULL)`);
@@ -552,7 +569,7 @@ dw("table browse + transactional edit against a scratch table", () => {
   }, 120_000);
 
   test("BASED-TABLE-COMMIT: insert+update+delete apply together; a failing batch rolls back", async () => {
-    const adapter = new MssqlAdapter(cfg, noSecret);
+    const adapter = new MssqlAdapter(cfg, devSecret);
     const tbl = `based_spec_edit_${Date.now()}`;
     try {
       await collect(adapter, `CREATE TABLE dbo.[${tbl}] (id int PRIMARY KEY, name nvarchar(50), qty int)`);
@@ -597,7 +614,7 @@ dw("table browse + transactional edit against a scratch table", () => {
   }, 120_000);
 
   test("BASED-EXEC-PLAN: capture is skipped (not broken) for a CREATE-first batch", async () => {
-    const adapter = new MssqlAdapter(cfg, noSecret);
+    const adapter = new MssqlAdapter(cfg, devSecret);
     const proc = `based_spec_proc_${Date.now()}`;
     try {
       const { chunks, status } = await collect(
@@ -616,5 +633,77 @@ dw("table browse + transactional edit against a scratch table", () => {
       await collect(adapter, `DROP PROCEDURE dbo.[${proc}]`).catch(() => {});
       await adapter.disconnect();
     }
+  }, 60_000);
+});
+
+// Every write here goes to a #temp table, so the suite needs no permission on the database.
+d("BASED-TAB-SESSION: one tab, one server session", () => {
+  const value = (chunks: QueryChunk[]) => resultSets(chunks)[0]?.rows[0]?.[0];
+  async function withTabs(body: (adapter: MssqlAdapter, a: Tab, b: Tab) => Promise<void>) {
+    const adapter = new MssqlAdapter(cfg, devSecret);
+    const [a, b] = [adapter.openSession(), adapter.openSession()];
+    try {
+      await body(adapter, a, b);
+    } finally {
+      await Promise.all([a.close(), b.close()]);
+      await adapter.disconnect();
+    }
+  }
+  type Tab = ReturnType<MssqlAdapter["openSession"]>;
+  async function run(tab: Tab, sql: string) {
+    const chunks: QueryChunk[] = [];
+    const { status } = await tab.execute(sql, (c) => chunks.push(c)).completion;
+    return { status, chunks };
+  }
+
+  test("a #temp table stays for the tab's next run and is not visible in another tab", async () => {
+    await withTabs(async (_adapter, a, b) => {
+      expect((await run(a, "CREATE TABLE #t (n int); INSERT #t VALUES (7)")).status).toBe("ok");
+      expect(value((await run(a, "SELECT n FROM #t")).chunks)).toBe(7);
+      expect((await run(b, "SELECT n FROM #t")).status).toBe("error");
+      const spid = async (tab: Tab) => value((await run(tab, "SELECT @@SPID")).chunks);
+      expect(await spid(a)).not.toBe(await spid(b));
+    });
+  }, 60_000);
+
+  test("BASED-TAB-TRANSACTION: Rollback undoes a BEGIN TRAN from the editor", async () => {
+    await withTabs(async (_adapter, a) => {
+      await run(a, "CREATE TABLE #t (n int)");
+      await run(a, "BEGIN TRAN; BEGIN TRAN; INSERT #t VALUES (1)");
+      expect(a.transaction).toEqual({ mode: "auto", open: true });
+      expect(await a.rollback()).toEqual({ mode: "auto", open: false });
+      expect(value((await run(a, "SELECT COUNT(*) FROM #t")).chunks)).toBe(0);
+    });
+  }, 60_000);
+
+  test("BASED-TAB-TRANSACTION: manual mode opens a transaction, and Commit ends every level", async () => {
+    await withTabs(async (_adapter, a) => {
+      await run(a, "CREATE TABLE #t (n int)");
+      await a.setMode("manual");
+      await run(a, "INSERT #t VALUES (1)");
+      expect(a.transaction.open).toBe(true);
+      expect(await a.commit()).toEqual({ mode: "manual", open: false });
+      await a.setMode("auto");
+      expect(value((await run(a, "SELECT COUNT(*) FROM #t; SELECT @@TRANCOUNT")).chunks)).toBe(1);
+      expect(a.transaction.open).toBe(false);
+    });
+  }, 60_000);
+
+  test("BASED-TAB-TRANSACTION: an error that ends the open transaction says so", async () => {
+    await withTabs(async (_adapter, a) => {
+      await run(a, "SET XACT_ABORT ON; BEGIN TRAN");
+      const failed = await run(a, "SELECT 1 / 0");
+      expect(failed.status).toBe("error");
+      expect(a.transaction.open).toBe(false);
+      expect(failed.chunks.some((c) => c.type === "message" && c.text.includes("has ended"))).toBe(true);
+    });
+  }, 60_000);
+
+  test("a run with no tab cannot leave a transaction on the shared pool", async () => {
+    await withTabs(async (adapter) => {
+      const left = await collect(adapter, "BEGIN TRAN; SELECT 1");
+      expect(left.status).toBe("error");
+      expect(value((await collect(adapter, "SELECT @@TRANCOUNT")).chunks)).toBe(0);
+    });
   }, 60_000);
 });

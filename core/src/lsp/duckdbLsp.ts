@@ -5,7 +5,7 @@
 // `autocomplete` extension (sql_auto_complete) for context-aware suggestions, plus
 // duckdb_tables()/duckdb_columns()/duckdb_functions() for catalog completions and hover.
 // Documents use full-content sync — query tabs are small, and it keeps both sides trivial.
-import type { LanceSqlBridge } from "../db/lanceSql";
+import type { DuckBridge } from "../db/duckBridge";
 import {
   CompletionItemKind,
   isNotification,
@@ -54,7 +54,7 @@ export class DuckDbLspServer {
   private disposed = false;
 
   constructor(
-    private readonly getBridge: () => Promise<LanceSqlBridge>,
+    private readonly getBridge: () => Promise<DuckBridge>,
     private readonly send: (message: JsonRpcMessage) => void,
   ) {}
 
@@ -268,10 +268,10 @@ export class DuckDbLspServer {
     const bridge = await this.getBridge();
     const [tables, columns, functions] = await Promise.all([
       bridge.runInternal(
-        "SELECT database_name, schema_name, table_name FROM duckdb_tables() WHERE NOT internal ORDER BY database_name, table_name",
+        "SELECT database_name, schema_name, table_name FROM duckdb_tables() WHERE NOT internal AND schema_name <> '_based' UNION ALL SELECT database_name, schema_name, view_name FROM duckdb_views() WHERE NOT internal ORDER BY 1, 3",
       ),
       bridge.runInternal(
-        "SELECT table_name, column_name, data_type FROM duckdb_columns() WHERE NOT internal ORDER BY table_name, column_index",
+        "SELECT table_name, column_name, data_type FROM duckdb_columns() WHERE NOT internal AND schema_name <> '_based' ORDER BY table_name, column_index",
       ),
       bridge.runInternal(
         "SELECT DISTINCT function_name, function_type FROM duckdb_functions() WHERE NOT internal AND function_name NOT LIKE '\\_\\_%' ESCAPE '\\' ORDER BY function_name",

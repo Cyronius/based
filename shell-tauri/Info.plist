@@ -21,6 +21,22 @@
       <key>LSHandlerRank</key>
       <string>Alternate</string>
     </dict>
+    <dict>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>db</string>
+        <string>db3</string>
+        <string>s3db</string>
+        <string>sqlite</string>
+        <string>sqlite3</string>
+      </array>
+      <key>CFBundleTypeName</key>
+      <string>SQLite database</string>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+    </dict>
   </array>
 </dict>
 </plist>

@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { useStore } from "../store";
+import { designChanged } from "../lib/tableDesign";
+import { activeQueryTab, useStore } from "../store";
+import { runFromEditor } from "../editorRun";
 import { TabContextMenu } from "./TabContextMenu";
 import { IconButton } from "./IconButton";
 import { CapiMark, ChevronDownIcon } from "./icons";
@@ -19,6 +21,7 @@ export function TabStrip() {
   const capabilities = useStore((s) => s.capabilities);
   const capturePlan = useStore((s) => s.capturePlan);
   const captureStats = useStore((s) => s.captureStats);
+  const queryTab = useStore(activeQueryTab);
   const toggleCapturePlan = useStore((s) => s.toggleCapturePlan);
   const toggleCaptureStats = useStore((s) => s.toggleCaptureStats);
   const activeConnectionId = useStore((s) => s.activeConnectionId);
@@ -103,7 +106,7 @@ export function TabStrip() {
       {visible.map((t, idx) => {
         const active = t.id === activeTabId;
         const running = t.kind === "query" && t.running;
-        const dirty = (t.kind === "query" && t.dirty) || (t.kind === "table" && gridPendingCount(t.grid) > 0);
+        const dirty = (t.kind === "query" && t.dirty) || (t.kind === "table" && gridPendingCount(t.grid) > 0) || (t.kind === "design" && designChanged(t));
         const label = titles.get(t.id) ?? t.title;
         return (
           <div
@@ -170,11 +173,16 @@ export function TabStrip() {
               {t.kind === "table" && <span aria-hidden className="text-faint text-[length:var(--fs-sm)]">{t.objectType === "view" ? "◫" : "▦"}</span>}
               {t.kind === "routine" && <span aria-hidden className="text-faint text-[length:var(--fs-sm)]">{t.routineType === "function" ? "λ" : "≡"}</span>}
               {t.kind === "diagram" && <span aria-hidden className="text-faint text-[length:var(--fs-sm)]">⧉</span>}
+              {t.kind === "design" && <span aria-hidden className="text-faint text-[length:var(--fs-sm)]">✎</span>}
+              {t.kind === "sessions" && <span aria-hidden className="text-faint text-[length:var(--fs-sm)]">⇄</span>}
               {t.kind === "docs" && <span aria-hidden className="text-faint text-[length:var(--fs-sm)]">?</span>}
               {(t.kind === "query" || t.kind === "table") && t.openedBy === "capi" && (
                 <span className="text-brass shrink-0" title="Opened by Capi" aria-label="Opened by Capi">
                   <CapiMark />
                 </span>
+              )}
+              {t.kind === "query" && t.transaction.open && (
+                <span className="size-2 rounded-full border-2 border-brass shrink-0" title="Transaction open" role="img" aria-label="Transaction open" />
               )}
               {running && <span className="size-1.5 rounded-full bg-brass pulse-soft shrink-0" />}
               <span className="truncate text-[length:var(--fs-base)]">
@@ -230,6 +238,23 @@ export function TabStrip() {
 
       {connected && (
         <>
+          {/* Traces: BASED-ESTIMATED-PLAN */}
+          {sqlEditor && (
+            <button
+              className={`${toggleBtn(false)} disabled:opacity-35 disabled:hover:bg-transparent`}
+              title={`Show the estimated plan, without a run (${accel("L")})`}
+              aria-label="Show estimated plan"
+              disabled={!queryTab || queryTab.running}
+              onClick={() => queryTab && runFromEditor(queryTab.id, "all", { estimate: true })}
+            >
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" strokeDasharray="1.8 1.4">
+                <circle cx="8" cy="3" r="1.6" />
+                <circle cx="4" cy="12" r="1.6" />
+                <circle cx="12" cy="12" r="1.6" />
+                <path d="M8 4.6V8M8 8L4 10.6M8 8l4 2.6" strokeLinecap="round" />
+              </svg>
+            </button>
+          )}
           <button
             className={toggleBtn(capturePlan)}
             title="Capture actual execution plan on next run"

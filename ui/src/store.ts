@@ -1,12 +1,20 @@
 import { create } from "zustand";
 import {
   api,
+  streamFullExport,
+  streamTransfer,
+  type TransferRequest,
+  type TransferResult,
   streamQuery,
+  type FullExportFormat,
+  type FullExportRequest,
   getSettings,
   saveSettings,
   fetchObjectDefinition,
   fetchRelations,
   fetchRoutineParameters,
+  fetchDesignSql,
+  fetchTableDesign,
   fetchTableDetails,
   fetchTableIndexes,
   fetchRowCount,
@@ -29,23 +37,36 @@ import {
   openSqlFileApi,
   newWindowApi,
   setSessionHealer,
+  closeTabSessionsApi,
+  tabTransactionApi,
+  TransactionLostError,
+  HostKeyError,
+  trustHostKeyApi,
 } from "./api/client";
+import { changesObjects, paramNames, type ParamValues } from "@based/sql";
+import { forgetParams } from "./paramMemory";
 import { applyTheme, themeHint, applyFontScale, fontScaleHint, clampFontScale } from "./theme";
 import { disposeModel, getModel, setRunMarkers } from "./editorModels";
 import { newChatThreadId } from "./agent/threadIds";
 import { deriveTabTitle } from "./lib/deriveTabTitle";
 import { popClosed, pushClosed } from "./lib/closedTabs";
+import { connectionForFile, fileName } from "./lib/databaseFile";
 import { gridPendingCount } from "./lib/gridPending";
+import type { RowLink } from "./lib/rowLinks";
+import { heldTransactions } from "./lib/tabTransactions";
 import { resultSlots, type SlotError } from "./lib/resultSlots";
-import { profileFor, quoteIdent } from "./lib/engineProfile";
+import { activeDialect, profileFor, quoteIdent } from "./lib/engineProfile";
 import type {
+  HostKeyInfo,
   AiProfile,
   AiProfileInput,
   ColumnInfo,
   ConnectResponse,
   ConnectionConfig,
+  SavedQuery,
   ConnectionInput,
   ConnectionStatus,
+  TransactionState,
   DbObject,
   EmbeddingProfile,
   EngineProfile,
@@ -56,19 +77,24 @@ import type {
   RerankerProfileInput,
   RoutineParameter,
   ScriptAction,
+  ScriptTarget,
   TabKind,
   TabRecord,
   TableColumn,
+  TableDesign,
   TableDetails,
   TableIndex,
   TablePage,
+  TableFilter,
   TableSort,
-  LanceSearchMode,
+  SearchMode,
   SearchRows,
   TestResult,
   WireValue,
 } from "./api/types";
 import { engineOf } from "./api/types";
+import { blankDesign, designChanged } from "./lib/tableDesign";
+import { transferOutcome } from "./lib/transfer";
 
 export interface ResultSetData {
   columns: ColumnInfo[];
@@ -77,6 +103,20 @@ export interface ResultSetData {
   truncated: boolean;
   complete: boolean;
 }
+
+/** One export of all rows (BASED-EXPORT-FULL). It belongs to the window, so it goes on when its tab closes. */
+export interface ExportJob {
+  id: string;
+  file: string;
+  rows: number;
+  state: "choosing" | "running" | "done" | "error";
+  message?: string;
+  /** Set for a copy of tables to another connection. */
+  copy?: { to: string; phase: "read" | "write" };
+  cancel: () => void;
+}
+
+const EXPORT_DONE_MS = 10_000;
 
 export interface OutputLine {
   kind: "message" | "error" | "system";
@@ -88,6 +128,8 @@ export interface OutputLine {
 export interface PlanDoc {
   format: "showplan-xml" | "duckdb-json";
   data: string;
+  /** The engine planned the statement and did not run it for this plan. */
+  estimated?: boolean;
 }
 
 export interface QueryTabState {
@@ -116,8 +158,14 @@ export interface QueryTabState {
   openedBy?: "capi";
   /** BASED-RUN-SCOPE: editor line where the last run's text starts (1 for a whole-buffer run). */
   runStartLine?: number;
+  /** The text of the last run, which a full export runs again. Never persisted. */
+  runSql?: string;
+  /** The values of the last run, for an export that runs it again. Never persisted. */
+  runParams?: ParamValues;
   /** BASED-UI-QUERY-ERROR: errors from the last run, `line` already mapped to the editor. */
   queryErrors?: QueryError[];
+  /** BASED-TAB-TRANSACTION: as the server last reported it. Never persisted. */
+  transaction: TransactionState;
 }
 
 export interface QueryError extends SlotError {
@@ -140,7 +188,7 @@ export interface TableGridSession {
   edits: Record<number, Record<string, WireValue>>;
   newRows: Array<Record<string, WireValue>>;
   deleted: Set<number>;
-  searchMode: LanceSearchMode;
+  searchMode: SearchMode;
   query: string;
   whereText: string;
   embeddingProfileId: string;
@@ -154,6 +202,9 @@ export interface TableGridSession {
   minScoreText: string;
   maxGapText: string;
   vectorColumn: string;
+  distanceType: "" | "l2" | "cosine" | "dot";
+  ef: string;
+  nprobes: string;
   searchResult: SearchRows | null;
   /** Keyword terms of the query that produced searchResult, for match highlighting. */
   searchTerms: string[];
@@ -165,6 +216,8 @@ export interface TableGridSession {
 export interface TableTabState {
   kind: "table";
   id: string;
+  /** BASED-FK-NAVIGATION: this tab shows only the rows that a foreign key link found. */
+  link?: TableFilter[];
   title: string;
   schema: string;
   table: string;
@@ -230,9 +283,40 @@ export interface DocsTabState {
   title: string;
 }
 
-export type TabState = QueryTabState | TableTabState | RoutineTabState | DiagramTabState | DocsTabState;
+/** BASED-SESSION-MONITOR: the server's sessions, read again each time. */
+export interface SessionsTabState {
+  kind: "sessions";
+  id: string;
+  title: string;
+}
+
+// Traces: BASED-TABLE-DESIGN
+export interface DesignTabState {
+  kind: "design";
+  id: string;
+  title: string;
+  schema: string;
+  /** Null for a new table. */
+  table: string | null;
+  before: TableDesign | null;
+  /** Null until it is loaded. */
+  after: TableDesign | null;
+  error: string | null;
+}
+
+export type TabState = SessionsTabState | QueryTabState | TableTabState | RoutineTabState | DiagramTabState | DocsTabState | DesignTabState;
 
 export type DialogState = { mode: "closed" } | { mode: "new" } | { mode: "edit"; connection: ConnectionConfig };
+
+export interface RunRequest {
+  sql?: string;
+  /** Editor line where `sql` starts. */
+  startLine?: number;
+  /** BASED-ESTIMATED-PLAN: get the plan and run nothing. */
+  estimate?: boolean;
+  /** Null runs the text as written. Without it, a text with placeholders asks for their values first. */
+  params?: ParamValues | null;
+}
 
 export interface AppState {
   connections: ConnectionConfig[];
@@ -263,10 +347,17 @@ export interface AppState {
   dialog: DialogState;
   /** New Table dialog visibility (BASED-LANCE-CREATE-TABLE-UI). */
   newTableOpen: boolean;
+  /** The tables that the copy dialog is open for (BASED-TRANSFER). */
+  transferSource: Array<{ schema: string; name: string }> | null;
+  setTransferSource(tables: Array<{ schema: string; name: string }> | null): void;
+  startTransfer(request: TransferRequest, to: string): Promise<void>;
+  goToOpen: boolean;
   rightRailOpen: boolean;
   banner: string | null;
   /** BASED-CONN-SWITCH-FAILURE: the last connect that failed, shown with Retry / Edit actions. */
   connectFailure: { connectionId: string; message: string } | null;
+  hostKeyPrompt: { info: HostKeyInfo; retry: () => void } | null;
+  answerHostKey(trust: boolean): Promise<void>;
   theme: string;
   rowPageSize: number;
   fontScale: number;
@@ -303,7 +394,7 @@ export interface AppState {
   toggleCaptureStats(): void;
   loadConnections(): Promise<void>;
   saveConnection(input: ConnectionInput): Promise<ConnectionConfig>;
-  deleteConnection(id: string): Promise<void>;
+  deleteConnection(id: string, opts?: { force?: boolean }): Promise<void>;
   testConnection(input: ConnectionInput): Promise<TestResult>;
   loadEngines(): Promise<void>;
   loadEmbeddingProfiles(): Promise<void>;
@@ -316,9 +407,15 @@ export interface AppState {
   saveAiProfile(input: AiProfileInput): Promise<AiProfile>;
   deleteAiProfile(id: string): Promise<void>;
   setActiveAiProfile(id: string): Promise<void>;
-  connect(connectionId: string, database?: string): Promise<void>;
+  /** `force` skips the open-transaction question. `resume` keeps the tabs of the window. */
+  connect(connectionId: string, database?: string, opts?: { force?: boolean; resume?: boolean }): Promise<void>;
   disconnect(): Promise<void>;
-  setDatabase(database: string): Promise<void>;
+  setTransactionMode(id: string, mode: TransactionState["mode"]): Promise<void>;
+  /** False when the server refused. */
+  endTransaction(id: string, action: "commit" | "rollback"): Promise<boolean>;
+  addOutput(id: string, text: string): void;
+  answerTransactionConfirm(answer: "commit" | "rollback" | "cancel"): Promise<void>;
+  setDatabase(database: string, opts?: { force?: boolean }): Promise<void>;
   setSchemaFilter(schema: string): void;
   refreshObjects(): Promise<void>;
   setStatus(status: ConnectionStatus, detail?: string | null): void;
@@ -334,16 +431,22 @@ export interface AppState {
    *  afterwards (openTableTabWithQuery) can only get it from here. */
   openTableTab(schema: string, table: string, objectType: "table" | "view", view?: TableViewId, grid?: Partial<TableGridSession>): Promise<string>;
   setTableView(id: string, view: TableViewId): void;
+  /** BASED-FK-NAVIGATION: show the linked rows in a tab beside the source tab. */
+  openLinkedRows(fromTabId: string, link: RowLink): void;
+  clearTableLink(id: string): void;
   openRoutineTab(schema: string, name: string, routineType: "procedure" | "function"): Promise<string>;
   closeTab(id: string): void;
   /** `force` skips the opt-in unsaved-changes confirmation (BASED-TAB-CLOSE-CONFIRM). */
-  closeTabs(ids: string[], opts?: { force?: boolean }): void;
+  closeTabs(ids: string[], opts?: { force?: boolean; transactions?: boolean }): void;
   patchTableGrid(id: string, patch: Partial<TableGridSession>): void;
   /** BASED-TAB-REOPEN: restore the most recent batch of closed tabs for this connection. */
   reopenClosedTabs(): Promise<void>;
   /** True when this connection has a closed-tab batch to restore. */
   canReopenTabs(): boolean;
   cancelCloseConfirm(): void;
+  /** `action` finishes the buttons "Commit and …" and "Roll back and …".
+   *  BASED-TAB-TRANSACTION-CLOSE: an action that would roll back open transactions waits here. */
+  transactionConfirm: { tabs: { id: string; title: string }[]; action: string; proceed: () => void } | null;
   requestEditorFocus(id: string): void;
   activateTab(id: string): void;
   reorderTab(draggedId: string, targetId: string, position: "before" | "after"): void;
@@ -351,7 +454,19 @@ export interface AppState {
   setActiveResult(id: string, index: number): void;
   /** BASED-RUN-SCOPE: `sql` runs that text instead of the whole buffer; `startLine` is the
    *  editor line it starts on, so error lines can be mapped back. */
-  runQuery(id: string, opts?: { sql?: string; startLine?: number }): Promise<void>;
+  exports: ExportJob[];
+  startFullExport(request: FullExportRequest, format: FullExportFormat): Promise<void>;
+  dismissExport(id: string): void;
+  runQuery(id: string, opts?: RunRequest): Promise<void>;
+  /** The run that waits for its values (BASED-QUERY-PARAMS). */
+  paramPrompt: { tabId: string; names: string[]; run: RunRequest } | null;
+  /** BASED-SAVED-QUERIES: those of the active connection and those for all, by name. */
+  savedQueries: SavedQuery[];
+  /** The query in the save dialog; a new one has no `id`. */
+  savedQueryDialog: Partial<SavedQuery> | null;
+  loadSavedQueries(): Promise<void>;
+  saveSavedQuery(input: Omit<SavedQuery, "id" | "updatedAt"> & { id?: string }): Promise<void>;
+  deleteSavedQuery(id: string): Promise<void>;
   cancelQuery(id: string): Promise<void>;
   /** `as: true` always pops the save dialog (Save As), even on a file-backed tab. */
   saveTab(id: string, opts?: { as?: boolean }): Promise<void>;
@@ -359,10 +474,15 @@ export interface AppState {
    *  chosen file is activated instead. No `path` → native dialog; explicit `path` skips it
    *  (BASED-OPEN-SQL-ARGV: OS file-association launches). */
   openSqlFile(path?: string): Promise<void>;
+  /** BASED-SQLITE-FILE-OPEN: connects this window to the file, and saves a connection for a new one. */
+  openDatabaseFile(path: string): Promise<void>;
   /** BASED-CTRL-N: asks the shell to open a new native window; a no-op under BASED_DEV_URL dev mode. */
   newWindow(): Promise<void>;
   setDialog(dialog: DialogState): void;
   setNewTableOpen(open: boolean): void;
+  /** The form that this engine has: the designer tab, or the LanceDB dialog. */
+  newTable(): void;
+  setGoToOpen(open: boolean): void;
   toggleRightRail(): void;
   setBanner(banner: string | null): void;
   dismissConnectFailure(): void;
@@ -378,13 +498,21 @@ export interface AppState {
    *  editor: without it, a Cloud session loses the "rows land in a real grid" norm exactly where it
    *  also can't aggregate, and every answer degrades to rows pasted into chat. Returns the tab id. */
   openTableTabWithQuery(schema: string, table: string, where?: string): Promise<string>;
+  // Traces: BASED-TABLE-DESIGN
+  /** `table` null: a new table. Returns the tab id, or null when the engine has no designer. */
+  openDesignTab(schema: string, table: string | null): string | null;
+  editDesign(id: string, after: TableDesign): void;
+  /** Read the table again and drop the changes. */
+  reloadDesign(id: string): Promise<void>;
+  /** Put the script in a query tab, and run it there when `run` is set. */
+  scriptDesign(id: string, run: boolean): Promise<void>;
   /** Move this window's active conversation for a connection — "New chat" mints a fresh id, the
    *  history picker reactivates a past one (BASED-CHAT-HISTORY-PICKER). */
   setCapiThread(connectionId: string, threadId: string): void;
   /** BASED-AGENT-TAB-MARK: flag a tab Capi just created, so the tab strip can mark it. */
   markOpenedByCapi(id: string): void;
   /** Script objects as CREATE/DROP/etc. into one new query tab (BASED-UI-SCRIPT-AS). */
-  scriptObjects(objects: Array<{ schema: string; name: string; type: "table" | "view" | "procedure" | "function" }>, action: ScriptAction): Promise<void>;
+  scriptObjects(objects: ScriptTarget[], action: ScriptAction): Promise<void>;
   /** Open (or focus) the ER diagram tab for a schema scope (BASED-DIAGRAM-UI). "" = whole database.
    *  Returns the tab id, or null when the engine has no relations capability. */
   openDiagramTab(scope: string): string | null;
@@ -392,6 +520,8 @@ export interface AppState {
    *  opened with no connection active. */
   /** Opens (or focuses) the help tab; `section` scrolls it to that part ("search", "embeddings"). */
   openDocsTab(section?: string): void;
+  /** One per window (BASED-SESSION-MONITOR). */
+  openSessionsTab(): void;
   /** Help section waiting for the help tab to scroll to it. */
   docsSection: string | null;
   /** Change a diagram tab's schema scope and refetch its graph. */
@@ -408,6 +538,7 @@ interface TableTabMeta {
   objectType: "table" | "view";
   view: TableViewId;
   openedBy?: "capi";
+  link?: TableFilter[];
 }
 
 /** Query tabs persist meta only for the Capi mark (BASED-AGENT-TAB-MARK). */
@@ -435,16 +566,23 @@ export function markTableViewFailed(tabId: string, view: TableViewId): void {
   persistAfterFailure();
 }
 
-function tabMeta(t: TabState): TableTabMeta | RoutineTabMeta | DiagramTabMeta | QueryTabMeta | null {
+interface DesignTabMeta {
+  schema: string;
+  table: string | null;
+}
+
+function tabMeta(t: TabState): TableTabMeta | RoutineTabMeta | DiagramTabMeta | DesignTabMeta | QueryTabMeta | null {
   if (t.kind === "table") {
     const view = failedTableViews.has(`${t.id}:${t.view}`) ? "data" : t.view;
     const meta: TableTabMeta = { schema: t.schema, table: t.table, objectType: t.objectType, view };
     if (t.openedBy) meta.openedBy = t.openedBy;
+    if (t.link) meta.link = t.link;
     return meta;
   }
   if (t.kind === "query") return t.openedBy ? { openedBy: t.openedBy } : null;
   if (t.kind === "routine") return { schema: t.schema, name: t.name, routineType: t.routineType };
   if (t.kind === "diagram") return { schemaScope: t.schemaScope };
+  if (t.kind === "design") return { schema: t.schema, table: t.table };
   return null;
 }
 
@@ -469,7 +607,9 @@ type ClosedTab =
   | { kind: "table"; schema: string; table: string; objectType: "table" | "view"; view: TableViewId; grid?: Partial<TableGridSession> }
   | { kind: "routine"; schema: string; name: string; routineType: "procedure" | "function" }
   | { kind: "diagram"; schemaScope: string }
-  | { kind: "docs" };
+  | { kind: "docs" }
+  | { kind: "design"; schema: string; table: string | null; before: TableDesign | null; after: TableDesign | null }
+  | { kind: "sessions" };
 
 function closedSnapshot(t: TabState): ClosedTab {
   switch (t.kind) {
@@ -483,6 +623,10 @@ function closedSnapshot(t: TabState): ClosedTab {
       return { kind: "diagram", schemaScope: t.schemaScope };
     case "docs":
       return { kind: "docs" };
+    case "design":
+      return { kind: "design", schema: t.schema, table: t.table, ...(designChanged(t) ? { before: t.before, after: t.after } : { before: null, after: null }) };
+    case "sessions":
+      return { kind: t.kind };
   }
 }
 
@@ -529,7 +673,7 @@ function buildTabPayload(tabs: TabState[], connectionId: string): Array<Omit<Tab
       id: t.id,
       connectionId,
       title: t.title,
-      content: t.kind === "query" ? t.content : "",
+      content: t.kind === "query" ? t.content : t.kind === "design" && designChanged(t) ? JSON.stringify({ before: t.before, after: t.after }) : "",
       filePath: t.kind === "query" ? t.filePath : null,
       position: i,
       kind: t.kind as TabKind,
@@ -571,6 +715,30 @@ export const useStore = create<AppState>((set, get) => {
     void saveWindowState({ capiThreadId: threadId }).catch(() => {});
   }
 
+  // Traces: BASED-TAB-TRANSACTION-CLOSE — true when the action must wait for the user's answer.
+  function holdForTransactions(action: string, ids: Set<string> | null, proceed: () => void): boolean {
+    const held = heldTransactions(get().tabs, ids);
+    if (held.length === 0) return false;
+    set({ transactionConfirm: { tabs: held, action, proceed } });
+    return true;
+  }
+
+  function patchTransaction(id: string, transaction: TransactionState): void {
+    set({ tabs: updateTab(get().tabs, id, { transaction }) });
+    if (!transaction.open) refreshChangedObjects(id);
+  }
+
+  // Traces: BASED-EXPLORER-REFRESH — tabs whose statements changed objects since the last refresh.
+  const changedObjects = new Set<string>();
+  function refreshChangedObjects(id: string): void {
+    if (changedObjects.delete(id)) void get().refreshObjects().catch(() => {});
+  }
+
+  /** A new server session holds no transaction, whatever the tabs still show. */
+  function withoutTransactions(tabs: TabState[]): TabState[] {
+    return tabs.map((t) => (t.kind === "query" && t.transaction.open ? { ...t, transaction: { ...t.transaction, open: false } } : t));
+  }
+
   function freshQueryTab(title: string): QueryTabState {
     return {
       kind: "query",
@@ -587,6 +755,7 @@ export const useStore = create<AppState>((set, get) => {
       stats: null,
       plan: null,
       version: 0,
+      transaction: { mode: "auto", open: false },
     };
   }
 
@@ -623,7 +792,7 @@ export const useStore = create<AppState>((set, get) => {
         ? tableTab.schema
           ? `SELECT * FROM ${q(tableTab.schema)}.main.${q(tableTab.table)}`
           : `SELECT * FROM ${q(tableTab.table)}`
-        : `SELECT * FROM ${q(tableTab.schema)}.${q(tableTab.table)}`;
+        : `SELECT * FROM ${tableTab.schema ? `${q(tableTab.schema)}.` : ""}${q(tableTab.table)}`;
     const linked: QueryTabState = {
       ...freshQueryTab(`SQL: ${tableTab.title}`),
       content,
@@ -693,6 +862,7 @@ export const useStore = create<AppState>((set, get) => {
           kind: "table",
           id: r.id,
           title: objectTabTitle(meta.schema, meta.table),
+          ...(meta.link ? { link: meta.link } : {}),
           schema: meta.schema,
           table: meta.table,
           objectType: meta.objectType,
@@ -738,6 +908,12 @@ export const useStore = create<AppState>((set, get) => {
       }
       // No meta and no detail fetch — the help tab restores whole (BASED-HELP-DOCS).
       if (r.kind === "docs") return { kind: "docs", id: r.id, title: r.title } satisfies DocsTabState;
+      if (r.kind === "design") {
+        const meta = r.meta as DesignTabMeta;
+        const saved = r.content ? (JSON.parse(r.content) as Pick<DesignTabState, "before" | "after">) : { before: null, after: null };
+        return { kind: "design", id: r.id, title: r.title, schema: meta.schema, table: meta.table, ...saved, error: null } satisfies DesignTabState;
+      }
+      if (r.kind === "sessions") return { kind: "sessions", id: r.id, title: r.title } satisfies SessionsTabState;
       // (A legacy originThreadId in old rows' meta is ignored — per-tab thread aliasing is gone.)
       const queryMeta = r.meta as QueryTabMeta | null;
       return {
@@ -752,6 +928,26 @@ export const useStore = create<AppState>((set, get) => {
     return { tabs, activeTabId: tabs[0]!.id };
   }
 
+  // Traces: BASED-TABLE-DESIGN
+  function patchDesignTab(id: string, patch: Partial<DesignTabState>): void {
+    set({ tabs: get().tabs.map((t) => (t.id === id && t.kind === "design" ? { ...t, ...patch } : t)) });
+  }
+  async function loadDesign(id: string): Promise<void> {
+    const tab = get().tabs.find((t) => t.id === id);
+    if (tab?.kind !== "design") return;
+    if (tab.table == null) {
+      const engine = get().capabilities?.engine;
+      if (engine) patchDesignTab(id, { after: blankDesign(engine, tab.schema) });
+      return;
+    }
+    try {
+      const design = await fetchTableDesign(tab.schema, tab.table);
+      patchDesignTab(id, { before: design, after: design, error: null });
+    } catch (err) {
+      patchDesignTab(id, { error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
   // Kicks off the lazy per-kind detail fetch for each restored table/routine/diagram tab; query
   // tabs need nothing further.
   function hydrateTabDetails(tabs: TabState[]): void {
@@ -759,6 +955,7 @@ export const useStore = create<AppState>((set, get) => {
       if (t.kind === "table") void fetchTableTabDetails(t.id, t.schema, t.table, t.objectType);
       else if (t.kind === "routine") void fetchRoutineTabDetails(t.id, t.schema, t.name);
       else if (t.kind === "diagram") void fetchDiagramGraph(t.id, t.schemaScope);
+      else if (t.kind === "design" && !t.after) void loadDesign(t.id);
     }
   }
 
@@ -796,14 +993,18 @@ export const useStore = create<AppState>((set, get) => {
     schemaFilter: "",
     objects: [],
     tabs: [],
+    exports: [],
     activeTabId: null,
     capiThreads: {},
     dialog: { mode: "closed" },
     newTableOpen: false,
+    transferSource: null,
+    goToOpen: false,
     rightRailOpen: false,
     docsSection: null,
     banner: null,
     connectFailure: null,
+    hostKeyPrompt: null,
     theme: themeHint(),
     rowPageSize: 500,
     fontScale: fontScaleHint(),
@@ -812,8 +1013,12 @@ export const useStore = create<AppState>((set, get) => {
     editorKeymap: "default",
     sqlFileOpenTarget: "current-window",
     confirmCloseUnsaved: false,
+    transactionConfirm: null,
     focusEditorFor: null,
     closeConfirm: null,
+    paramPrompt: null,
+    savedQueries: [],
+    savedQueryDialog: null,
     settingsRequest: null,
     openSettings(section) {
       set({ settingsRequest: section });
@@ -903,11 +1108,29 @@ export const useStore = create<AppState>((set, get) => {
       return saved;
     },
 
-    async deleteConnection(id) {
+    async deleteConnection(id, opts) {
+      if (!opts?.force && get().activeConnectionId === id && holdForTransactions("delete connection", null, () => void get().deleteConnection(id, { force: true }))) return;
       await api(`/api/connections/${id}`, { method: "DELETE" });
       connectionCache.delete(id);
+      forgetParams(id);
       if (get().activeConnectionId === id) await get().disconnect();
       await get().loadConnections();
+    },
+
+    async loadSavedQueries() {
+      const id = get().activeConnectionId;
+      const list = id ? await api<SavedQuery[]>(`/api/saved-queries?connectionId=${encodeURIComponent(id)}`).catch(() => null) : [];
+      if (list && get().activeConnectionId === id) set({ savedQueries: list });
+    },
+
+    async saveSavedQuery(input) {
+      await api("/api/saved-queries", { method: "POST", body: JSON.stringify(input) });
+      await get().loadSavedQueries();
+    },
+
+    async deleteSavedQuery(id) {
+      await api(`/api/saved-queries/${id}`, { method: "DELETE" });
+      await get().loadSavedQueries();
     },
 
     async testConnection(input) {
@@ -969,7 +1192,8 @@ export const useStore = create<AppState>((set, get) => {
       set({ activeAiProfileId: s.activeAiProfileId });
     },
 
-    async connect(connectionId, database) {
+    async connect(connectionId, database, opts) {
+      if (!opts?.force && holdForTransactions("switch connection", null, () => void get().connect(connectionId, database, { force: true }))) return;
       const outgoingId = get().activeConnectionId;
       const previousStatus = get().status;
       // Traces: BASED-HELP-DOCS — a help tab opened with no connection had nowhere to persist to,
@@ -990,7 +1214,7 @@ export const useStore = create<AppState>((set, get) => {
           schemas: s.schemas,
           schemaFilter: s.schemaFilter,
           objects: s.objects,
-          tabs: s.tabs,
+          tabs: withoutTransactions(s.tabs),
           activeTabId: s.activeTabId,
         });
       }
@@ -1000,6 +1224,19 @@ export const useStore = create<AppState>((set, get) => {
           method: "POST",
           body: JSON.stringify({ connectionId, database }),
         });
+        // BASED-UI-SESSION-RESUME: the window never left this connection, so its tabs are the current ones.
+        if (opts?.resume) {
+          set({
+            status: "connected",
+            database: res.database,
+            databases: res.databases,
+            schemas: res.schemas,
+            objects: res.objects,
+            capabilities: res.capabilities,
+          });
+          persistTabsSoon();
+          return;
+        }
         // BASED-CONN-SWITCH-CACHE: a connection already visited this session (in this window)
         // restores instantly from the in-memory cache instead of refetching/discarding its tabs.
         const cached = database === undefined ? connectionCache.get(connectionId) : undefined;
@@ -1042,6 +1279,20 @@ export const useStore = create<AppState>((set, get) => {
         // BASED-CONN-SWITCH-FAILURE: the server kept the previous session, so the window stays on it.
         const message = err instanceof Error ? err.message : String(err);
         set({ status: outgoingId ? previousStatus : "disconnected", connectFailure: { connectionId, message } });
+        if (err instanceof HostKeyError) set({ hostKeyPrompt: { info: err.hostKey, retry: () => void get().connect(connectionId, database, opts) } });
+      }
+    },
+
+    // Traces: BASED-TUNNEL-HOST-KEY
+    async answerHostKey(trust) {
+      const prompt = get().hostKeyPrompt;
+      set({ hostKeyPrompt: null });
+      if (!prompt || !trust) return;
+      try {
+        await trustHostKeyApi(prompt.info);
+        prompt.retry();
+      } catch (err) {
+        set({ banner: err instanceof Error ? err.message : String(err) });
       }
     },
 
@@ -1062,7 +1313,8 @@ export const useStore = create<AppState>((set, get) => {
       });
     },
 
-    async setDatabase(database) {
+    async setDatabase(database, opts) {
+      if (!opts?.force && holdForTransactions("switch database", null, () => void get().setDatabase(database, { force: true }))) return;
       const { activeConnectionId } = get();
       if (!activeConnectionId) return;
       set({ status: "connecting" });
@@ -1079,6 +1331,7 @@ export const useStore = create<AppState>((set, get) => {
           schemaFilter: "",
           objects: res.objects,
           capabilities: res.capabilities,
+          tabs: withoutTransactions(get().tabs),
         });
       } catch (err) {
         set({ status: "connected", banner: err instanceof Error ? err.message : String(err) });
@@ -1091,8 +1344,9 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     async refreshObjects() {
+      const { activeConnectionId, database } = get();
       const res = await api<{ schemas: string[]; objects: DbObject[] }>("/api/session/objects");
-      set({ schemas: res.schemas, objects: res.objects });
+      if (get().activeConnectionId === activeConnectionId && get().database === database) set({ schemas: res.schemas, objects: res.objects });
     },
 
     setStatus(status, detail) {
@@ -1103,12 +1357,21 @@ export const useStore = create<AppState>((set, get) => {
       if (resumePromise) return resumePromise;
       const { activeConnectionId, database } = get();
       if (!activeConnectionId) return Promise.resolve(false);
+      const lost = heldTransactions(get().tabs, null);
       set({ status: "reconnecting", statusDetail: "server connection lost" });
       resumePromise = (async () => {
         try {
           for (let attempt = 1; attempt <= RESUME_MAX_ATTEMPTS; attempt++) {
-            await get().connect(activeConnectionId, database ?? undefined);
-            if (get().status === "connected") return true;
+            await get().connect(activeConnectionId, database ?? undefined, { force: true, resume: true });
+            if (get().status === "connected") {
+              if (lost.length > 0) {
+                set({
+                  tabs: withoutTransactions(get().tabs),
+                  banner: `The session was lost, so the server rolled back the open transaction in ${lost.map((t) => t.title).join(", ")}.`,
+                });
+              }
+              return true;
+            }
             if (attempt < RESUME_MAX_ATTEMPTS) {
               set({ status: "reconnecting", statusDetail: "server connection lost" });
               await resumeDelay(attempt);
@@ -1160,7 +1423,7 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     async openTableTab(schema, table, objectType, view, grid) {
-      const existing = get().tabs.find((t) => t.kind === "table" && t.schema === schema && t.table === table);
+      const existing = get().tabs.find((t) => t.kind === "table" && !t.link && t.schema === schema && t.table === table);
       if (existing) {
         set({ activeTabId: existing.id });
         return existing.id;
@@ -1189,6 +1452,36 @@ export const useStore = create<AppState>((set, get) => {
       if (tab.view === "sql") get().setTableView(id, "sql");
       await fetchTableTabDetails(id, schema, table, objectType);
       return id;
+    },
+
+    openLinkedRows(fromTabId, link) {
+      // A tab that a link opened is used again, but never the source or one with unsaved edits.
+      const existing = get().tabs.find(
+        (t) => t.kind === "table" && t.link && t.id !== fromTabId && t.schema === link.schema && t.table === link.table && gridPendingCount(t.grid) === 0,
+      );
+      const id = existing?.id ?? crypto.randomUUID();
+      if (existing) {
+        set({
+          tabs: get().tabs.map((t) => (t.id === id && t.kind === "table" ? { ...t, link: link.filters, view: "data" as TableViewId, grid: undefined } : t)),
+          activeTabId: id,
+        });
+        persistTabsSoon();
+        return;
+      }
+      const tab: TableTabState = {
+        kind: "table", id, title: objectTabTitle(link.schema, link.table), schema: link.schema, table: link.table, objectType: "table", link: link.filters,
+        columns: null, definition: null, details: null, createScript: null, indexes: null, rowCount: null, prefillWhere: null, error: null, view: "data",
+      };
+      const tabs = [...get().tabs];
+      tabs.splice(tabs.findIndex((t) => t.id === fromTabId) + 1, 0, tab);
+      set({ tabs, activeTabId: id });
+      persistTabsSoon();
+      void fetchTableTabDetails(id, link.schema, link.table, "table");
+    },
+
+    clearTableLink(id) {
+      set({ tabs: get().tabs.map((t) => (t.id === id && t.kind === "table" ? { ...t, link: undefined, grid: undefined } : t)) });
+      persistTabsSoon();
     },
 
     setTableView(id, view) {
@@ -1238,6 +1531,10 @@ export const useStore = create<AppState>((set, get) => {
       const remaining = tabs.filter((t) => !idSet.has(t.id));
       if (remaining.length === tabs.length) return;
       const closing = tabs.filter((t) => idSet.has(t.id) && !(t.kind === "query" && t.parentTabId));
+      if (!opts?.transactions && holdForTransactions(ids.length > 1 ? "close tabs" : "close tab", idSet, () => get().closeTabs(ids, { ...opts, transactions: true }))) {
+        set({ closeConfirm: null });
+        return;
+      }
       if (!opts?.force && get().confirmCloseUnsaved) {
         const titles: string[] = [];
         for (const t of closing) {
@@ -1246,6 +1543,7 @@ export const useStore = create<AppState>((set, get) => {
             const n = gridPendingCount(t.grid);
             if (n > 0) titles.push(`${t.title} — ${n} pending change${n === 1 ? "" : "s"}`);
           }
+          if (t.kind === "design" && designChanged(t)) titles.push(t.title);
         }
         if (titles.length > 0) {
           set({ closeConfirm: { ids, titles } });
@@ -1261,6 +1559,7 @@ export const useStore = create<AppState>((set, get) => {
         nextActive = remaining[Math.min(idx, remaining.length - 1)]?.id ?? null;
       }
       set({ tabs: remaining, activeTabId: nextActive });
+      if (get().capabilities?.transactions) void closeTabSessionsApi([...idSet]).catch(() => {});
       for (const t of tabs) {
         if (idSet.has(t.id) && t.kind === "query") disposeModel(t.id);
       }
@@ -1317,6 +1616,14 @@ export const useStore = create<AppState>((set, get) => {
           case "docs":
             get().openDocsTab();
             break;
+          case "design": {
+            const id = get().openDesignTab(snap.schema, snap.table);
+            if (id && snap.after) patchDesignTab(id, { before: snap.before, after: snap.after });
+            break;
+          }
+          case "sessions":
+            get().openSessionsTab();
+            break;
         }
       }
       persistTabsSoon();
@@ -1324,7 +1631,6 @@ export const useStore = create<AppState>((set, get) => {
 
     activateTab(id) {
       set({ activeTabId: id });
-      void saveWindowState({ activeTabId: id }).catch(() => {});
     },
 
     reorderTab(draggedId, targetId, position) {
@@ -1357,6 +1663,13 @@ export const useStore = create<AppState>((set, get) => {
       if (get().status === "disconnected" || get().status === "connecting") return;
       const sql = opts?.sql ?? tab.content;
       if (!sql.trim()) return;
+      if (opts?.params === undefined) {
+        const names = paramNames(sql, activeDialect(get()));
+        if (names.length > 0) {
+          set({ paramPrompt: { tabId: id, names, run: { ...opts, sql } } });
+          return;
+        }
+      }
 
       set({
         tabs: updateTab(get().tabs, id, {
@@ -1369,6 +1682,8 @@ export const useStore = create<AppState>((set, get) => {
           plan: null,
           version: 0,
           runStartLine: opts?.startLine ?? 1,
+          runSql: sql,
+          runParams: opts?.params ?? undefined,
           queryErrors: [],
         }),
       });
@@ -1391,8 +1706,8 @@ export const useStore = create<AppState>((set, get) => {
               case "plan": {
                 const doc: PlanDoc =
                   chunk.format === "duckdb-json"
-                    ? { format: "duckdb-json", data: chunk.json }
-                    : { format: "showplan-xml", data: chunk.xml };
+                    ? { format: "duckdb-json", data: chunk.json, estimated: chunk.estimated }
+                    : { format: "showplan-xml", data: chunk.xml, estimated: chunk.estimated };
                 patch({ plan: [...(t.plan ?? []), doc] });
                 break;
               }
@@ -1442,7 +1757,15 @@ export const useStore = create<AppState>((set, get) => {
                 patch({ output: [...t.output, { kind: "system", text: "Query cancelled." }] });
                 break;
               case "done": {
-                patch({ stats: { durationMs: chunk.durationMs, status: chunk.status }, running: false, queryId: null });
+                patch({
+                  stats: { durationMs: chunk.durationMs, status: chunk.status },
+                  running: false,
+                  queryId: null,
+                  ...(chunk.transaction ? { transaction: chunk.transaction } : {}),
+                });
+                if (!opts?.estimate && changesObjects(sql, activeDialect(get()))) changedObjects.add(id);
+                // Before the commit no other session sees the change, and on SQL Server the list would wait for it.
+                if (!chunk.transaction?.open) refreshChangedObjects(id);
                 // Traces: BASED-QUERY-BATCH-FAILURE — a failed run opens on its first failure, not on an earlier grid.
                 if (t.queryErrors?.length) {
                   const first = resultSlots(t.resultSets, t.queryErrors).findIndex((sl) => sl.kind === "error");
@@ -1451,15 +1774,15 @@ export const useStore = create<AppState>((set, get) => {
                 // Traces: BASED-TAB-AUTONAME-APPLY — name the tab once, on its first successful
                 // run, from the SQL that actually ran. Only default "Query N" titles qualify, so
                 // file-backed, manually renamed, and already-auto-named tabs are never touched.
-                if (chunk.status === "ok" && !t.filePath && /^Query \d+$/.test(t.title)) {
-                  const title = deriveTabTitle(sql);
+                if (chunk.status === "ok" && !opts?.estimate && !t.filePath && /^Query \d+$/.test(t.title)) {
+                  const title = deriveTabTitle(sql, activeDialect(get()));
                   if (title) patch({ title });
                 }
                 break;
               }
             }
           },
-          { capturePlan, captureStats, rowCap: rowPageSize },
+          { tabId: id, transaction: tab.transaction, capturePlan, captureStats, estimate: opts?.estimate, rowCap: rowPageSize, params: opts?.params ?? undefined },
         );
       } catch (err) {
         const t = current();
@@ -1467,9 +1790,117 @@ export const useStore = create<AppState>((set, get) => {
           running: false,
           queryId: null,
           stats: { durationMs: 0, status: "error" },
+          ...(err instanceof TransactionLostError && t ? { transaction: { ...t.transaction, open: false } } : {}),
           output: [...(t?.output ?? []), { kind: "error", text: err instanceof Error ? err.message : String(err) }],
         });
       }
+    },
+
+    // Traces: BASED-EXPORT-FULL
+    async startFullExport(request, format) {
+      const id = crypto.randomUUID();
+      const abort = new AbortController();
+      const job = (p: Partial<ExportJob>) => set({ exports: get().exports.map((e) => (e.id === id ? { ...e, ...p } : e)) });
+      const drop = () => set({ exports: get().exports.filter((e) => e.id !== id) });
+      set({ exports: [...get().exports, { id, file: `${request.name}.${format}`, rows: 0, state: "choosing", cancel: () => abort.abort() }] });
+      try {
+        await streamFullExport(
+          { ...request, format },
+          (chunk) => {
+            if (chunk.type === "start") job({ state: "running", file: chunk.path.split(/[\\/]/).pop()! });
+            else if (chunk.type === "progress") job({ rows: chunk.rows });
+            else {
+              if (chunk.transaction && request.tabId) patchTransaction(request.tabId, chunk.transaction);
+              if (chunk.type === "cancelled") drop();
+              else if (chunk.type === "error") job({ state: "error", message: chunk.message });
+              else {
+                job({ state: "done", rows: chunk.rows, message: chunk.note ?? undefined });
+                if (!chunk.note) setTimeout(drop, EXPORT_DONE_MS);
+              }
+            }
+          },
+          abort.signal,
+        );
+        const left = get().exports.find((e) => e.id === id)?.state;
+        if (left === "running" || left === "choosing") job({ state: "error", message: "The connection to based's core was lost." });
+      } catch (err) {
+        if (abort.signal.aborted) drop();
+        else job({ state: "error", message: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    // Traces: BASED-TRANSFER
+    async startTransfer(request, to) {
+      const id = crypto.randomUUID();
+      const abort = new AbortController();
+      const connectionId = get().activeConnectionId;
+      const job = (p: Partial<ExportJob>) => set({ exports: get().exports.map((e) => (e.id === id ? { ...e, ...p } : e)) });
+      const drop = () => set({ exports: get().exports.filter((e) => e.id !== id) });
+      set({ exports: [...get().exports, { id, file: request.tables[0]!.name, rows: 0, state: "running", copy: { to, phase: "read" }, cancel: () => abort.abort() }] });
+      const tables: TransferResult[] = [];
+      let ended = false;
+      try {
+        await streamTransfer(
+          request,
+          (chunk) => {
+            if (chunk.type === "progress") return job({ file: chunk.name, rows: chunk.rows, copy: { to, phase: chunk.phase } });
+            if (chunk.type === "table") return void tables.push(chunk.result);
+            ended = true;
+            if (chunk.type === "error") return job({ state: "error", message: chunk.message });
+            job(transferOutcome(tables));
+            if (tables.every((t) => t.outcome === "copied")) setTimeout(drop, EXPORT_DONE_MS);
+          },
+          abort.signal,
+        );
+        if (!ended) job({ state: "error", message: "The connection to based's core was lost." });
+      } catch (err) {
+        if (!abort.signal.aborted) job({ state: "error", message: err instanceof Error ? err.message : String(err) });
+        else if (tables.length === 0) drop();
+        else job({ state: "done", message: `cancelled. These copies are complete: ${tables.map((t) => t.target).join(", ")}` });
+      }
+      if (get().activeConnectionId === connectionId && request.connectionId === connectionId) void get().refreshObjects().catch(() => {});
+    },
+
+    setTransferSource(transferSource) {
+      set({ transferSource });
+    },
+
+    dismissExport(id) {
+      set({ exports: get().exports.filter((e) => e.id !== id) });
+    },
+
+    async setTransactionMode(id, mode) {
+      try {
+        patchTransaction(id, await tabTransactionApi(id, mode));
+      } catch (err) {
+        set({ banner: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    addOutput(id, text) {
+      const tab = get().tabs.find((t) => t.id === id);
+      if (tab?.kind === "query") set({ tabs: updateTab(get().tabs, id, { output: [...tab.output, { kind: "system", text }] }) });
+    },
+
+    async endTransaction(id, action) {
+      try {
+        patchTransaction(id, await tabTransactionApi(id, action));
+        get().addOutput(id, action === "commit" ? "Transaction committed." : "Transaction rolled back.");
+        return true;
+      } catch (err) {
+        set({ banner: err instanceof Error ? err.message : String(err) });
+        return false;
+      }
+    },
+
+    async answerTransactionConfirm(answer) {
+      const pending = get().transactionConfirm;
+      set({ transactionConfirm: null });
+      if (!pending || answer === "cancel") return;
+      if (answer === "commit") {
+        for (const t of pending.tabs) if (!(await get().endTransaction(t.id, "commit"))) return;
+      }
+      pending.proceed();
     },
 
     async cancelQuery(id) {
@@ -1503,6 +1934,17 @@ export const useStore = create<AppState>((set, get) => {
 
     // Traces: BASED-FILE-OPEN-SQL — native dialog + read server-side; the chosen file lands in a
     // new query tab (or focuses the tab already backed by it).
+    async openDatabaseFile(path) {
+      let conn = connectionForFile(get().connections, path);
+      if (!conn) {
+        const input: ConnectionInput = { name: fileName(path), engine: "sqlite", authType: "sqlite-file", database: "", settings: { path } };
+        const test = await get().testConnection(input);
+        if (!test.ok) throw new Error(`${fileName(path)}: ${test.error ?? "The file did not open."}`);
+        conn = await get().saveConnection(input);
+      }
+      await get().connect(conn.id);
+    },
+
     async openSqlFile(path) {
       const state = get();
       if (state.capabilities && !state.capabilities.sql) return;
@@ -1532,6 +1974,16 @@ export const useStore = create<AppState>((set, get) => {
       set({ dialog });
     },
 
+    newTable() {
+      const { capabilities, schemas, schemaFilter } = get();
+      if (!capabilities?.tableDesign) return set({ newTableOpen: true });
+      const usual = { mssql: "dbo", postgres: "public" }[capabilities.engine];
+      get().openDesignTab(usual ? schemaFilter || (schemas.includes(usual) ? usual : (schemas[0] ?? usual)) : "", null);
+    },
+
+    setGoToOpen(goToOpen) {
+      set({ goToOpen: goToOpen && !!get().activeConnectionId });
+    },
     setNewTableOpen(newTableOpen) {
       set({ newTableOpen });
     },
@@ -1588,10 +2040,10 @@ export const useStore = create<AppState>((set, get) => {
       try {
         const { sql, errors } = await postScript(objects, action);
         const title =
-          objects.length === 1 ? `Script: ${objects[0]!.schema}.${objects[0]!.name}` : `Script: ${objects.length} objects`;
+          objects.length === 1 ? `Script: ${objectTabTitle(objects[0]!.schema, objects[0]!.name)}` : `Script: ${objects.length} objects`;
         if (sql.trim()) get().newQueryTabWithContent(title, sql);
         if (errors.length > 0) {
-          get().setBanner(`Could not script ${errors.map((e) => `${e.schema}.${e.name}`).join(", ")}: ${errors[0]!.message}`);
+          get().setBanner(`Could not script ${errors.map((e) => objectTabTitle(e.schema, e.name)).join(", ")}: ${errors[0]!.message}`);
         }
       } catch (err) {
         get().setBanner(err instanceof Error ? err.message : String(err));
@@ -1623,6 +2075,14 @@ export const useStore = create<AppState>((set, get) => {
 
     // Traces: BASED-HELP-DOCS — one help tab per window, deduped by kind (there's nothing else to
     // key it on). Persists with the connection it was opened under, like any other tab.
+    openSessionsTab() {
+      const existing = get().tabs.find((t) => t.kind === "sessions");
+      if (existing) return get().activateTab(existing.id);
+      const tab: SessionsTabState = { kind: "sessions", id: crypto.randomUUID(), title: "Sessions" };
+      set({ tabs: [...get().tabs, tab], activeTabId: tab.id });
+      persistTabsSoon();
+    },
+
     openDocsTab(section) {
       const existing = get().tabs.find((t) => t.kind === "docs");
       if (existing) {
@@ -1632,6 +2092,62 @@ export const useStore = create<AppState>((set, get) => {
       const tab: DocsTabState = { kind: "docs", id: crypto.randomUUID(), title: "Help" };
       set({ tabs: [...get().tabs, tab], activeTabId: tab.id, docsSection: section ?? null });
       persistTabsSoon();
+    },
+
+    // Traces: BASED-TABLE-DESIGN
+    openDesignTab(schema, table) {
+      if (!get().capabilities?.tableDesign) return null;
+      const existing = table != null && get().tabs.find((t) => t.kind === "design" && t.schema === schema && t.table === table);
+      if (existing) {
+        set({ activeTabId: existing.id });
+        return existing.id;
+      }
+      const id = crypto.randomUUID();
+      const title = table == null ? "New table" : `Edit: ${objectTabTitle(schema, table)}`;
+      const tab: DesignTabState = { kind: "design", id, title, schema, table, before: null, after: null, error: null };
+      set({ tabs: [...get().tabs, tab], activeTabId: id });
+      persistTabsSoon();
+      void loadDesign(id);
+      return id;
+    },
+
+    editDesign(id, after) {
+      patchDesignTab(id, { after, error: null });
+      persistTabsSoon();
+    },
+
+    async reloadDesign(id) {
+      patchDesignTab(id, { after: null, before: null, error: null });
+      await loadDesign(id);
+      persistTabsSoon();
+    },
+
+    async scriptDesign(id, run) {
+      const tab = get().tabs.find((t) => t.id === id);
+      if (tab?.kind !== "design" || !tab.after) return;
+      const { before, after, table } = tab;
+      try {
+        // An old view of the table could remove what somebody else added in the meantime.
+        if (before && JSON.stringify(await fetchTableDesign(before.schema, before.name)) !== JSON.stringify(before)) {
+          throw new Error("The table changed in the database after you opened it here. Discard your changes to load it again.");
+        }
+        const { sql, problem } = await fetchDesignSql(before, after);
+        if (problem || !sql) throw new Error(problem ?? "Nothing changed.");
+        const title = `${table == null ? "Create" : "Alter"}: ${objectTabTitle(after.schema, after.name)}`;
+        if (!run) {
+          get().newQueryTabWithContent(title, sql);
+          return;
+        }
+        const connectionId = get().activeConnectionId;
+        const queryId = await get().runSqlInNewTab(sql, title);
+        const ran = get().tabs.find((t) => t.id === queryId);
+        if (get().activeConnectionId !== connectionId || ran?.kind !== "query" || ran.stats?.status !== "ok" || ran.queryErrors?.length) return;
+        patchDesignTab(id, { schema: after.schema, table: after.name, title: `Edit: ${objectTabTitle(after.schema, after.name)}` });
+        await get().reloadDesign(id);
+        for (const t of get().tabs) if (t.kind === "table" && t.schema === after.schema && t.table === after.name) void fetchTableTabDetails(t.id, t.schema, t.table, t.objectType);
+      } catch (err) {
+        patchDesignTab(id, { error: err instanceof Error ? err.message : String(err) });
+      }
     },
 
     setDiagramScope(id, scope) {
@@ -1696,6 +2212,15 @@ export const useStore = create<AppState>((set, get) => {
 // bounded-backoff resume the SSE trigger uses, then reporting whether the session came back so the
 // client can retry the failed request.
 setSessionHealer(() => useStore.getState().resumeSession());
+
+// Traces: BASED-WINDOW-RESTORE — here, because a tab becomes active in many ways besides a click.
+let activeTabTimer: ReturnType<typeof setTimeout> | undefined;
+useStore.subscribe((s, before) => {
+  if (s.activeTabId === before.activeTabId || !s.activeTabId) return;
+  // The delay skips the first tab, which a restored window shows before its last active one.
+  clearTimeout(activeTabTimer);
+  activeTabTimer = setTimeout(() => void saveWindowState({ activeTabId: useStore.getState().activeTabId }).catch(() => {}), 100);
+});
 
 export function activeQueryTab(state: AppState): QueryTabState | null {
   const tab = state.tabs.find((t) => t.id === state.activeTabId);

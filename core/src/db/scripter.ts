@@ -3,7 +3,7 @@
 // unit-testable (the tableEdit.ts doctrine). Identifier quoting here is deliberately NOT
 // tableEdit's strict `quoteIdent`: that regex is an injection guard on the write path and must
 // stay strict; the scripter must handle any legal object name, so it escapes instead.
-import type { ScriptTableColumn, TableDetails } from "./types";
+import type { ScriptTableColumn, TableDetails, TableIndex } from "./types";
 
 export type ScriptAction = "create" | "drop" | "drop-create" | "alter" | "select" | "insert";
 export type ModuleType = "view" | "procedure" | "function" | "trigger";
@@ -35,13 +35,23 @@ export function formatTypeTsql(c: ScriptTableColumn): string {
   return t;
 }
 
-function keyList(keys: Array<{ name: string; descending: boolean }>): string {
+export function keyList(keys: Array<{ name: string; descending: boolean }>): string {
   return keys.map((k) => `${bq(k.name)} ${k.descending ? "DESC" : "ASC"}`).join(", ");
 }
 
 function refAction(kind: "DELETE" | "UPDATE", action: string): string {
   if (!action || action === "NO_ACTION") return "";
   return ` ON ${kind} ${action.replace(/_/g, " ")}`;
+}
+
+/** Null: an index type with options that the catalog rows do not carry, such as XML and spatial. */
+export function scriptIndex(target: string, i: TableIndex): string | null {
+  const where = i.filterDefinition ? ` WHERE ${i.filterDefinition}` : "";
+  if (i.typeDesc === "CLUSTERED COLUMNSTORE") return `CREATE CLUSTERED COLUMNSTORE INDEX ${bq(i.name)} ON ${target};`;
+  if (i.typeDesc === "NONCLUSTERED COLUMNSTORE") return `CREATE NONCLUSTERED COLUMNSTORE INDEX ${bq(i.name)} ON ${target} (${i.includedColumns.map(bq).join(", ")})${where};`;
+  if (!/^(NON)?CLUSTERED$/.test(i.typeDesc)) return null;
+  const include = i.includedColumns.length > 0 ? ` INCLUDE (${i.includedColumns.map(bq).join(", ")})` : "";
+  return `CREATE ${i.isUnique ? "UNIQUE " : ""}${i.typeDesc} INDEX ${bq(i.name)} ON ${target} (${keyList(i.keyColumns)})${include}${where};`;
 }
 
 /** SSMS-style CREATE TABLE: columns (identity/computed/nullability), inline PK/UNIQUE constraints,
@@ -74,14 +84,9 @@ export function scriptCreateTable(d: TableDetails): string {
   const notScripted: string[] = [];
   for (const i of d.indexes) {
     if (i.isPrimaryKey || i.isUniqueConstraint) continue;
-    if (!/^(NON)?CLUSTERED$/.test(i.typeDesc)) {
-      notScripted.push(`index ${i.name} (${i.typeDesc})`);
-      continue;
-    }
-    let stmt = `CREATE ${i.isUnique ? "UNIQUE " : ""}${i.typeDesc} INDEX ${bq(i.name)} ON ${target} (${keyList(i.keyColumns)})`;
-    if (i.includedColumns.length > 0) stmt += ` INCLUDE (${i.includedColumns.map(bq).join(", ")})`;
-    if (i.filterDefinition) stmt += ` WHERE ${i.filterDefinition}`;
-    parts.push(`${stmt};`);
+    const stmt = scriptIndex(target, i);
+    if (stmt) parts.push(stmt);
+    else notScripted.push(`index ${i.name} (${i.typeDesc})`);
   }
 
   for (const df of d.defaultConstraints) {

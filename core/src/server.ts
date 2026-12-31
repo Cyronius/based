@@ -1,3 +1,4 @@
+import type { ParamValues } from "@based/sql";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Database } from "bun:sqlite";
@@ -7,9 +8,10 @@ import { MastraAgent } from "@ag-ui/mastra";
 import { APP_VERSION } from "./version";
 import { openDb } from "./storage/db";
 import { ConnectionStore } from "./storage/connections";
-import { TabStore } from "./storage/tabs";
+import { TabStore, type TabKind } from "./storage/tabs";
 import { WindowStateStore } from "./storage/windowState";
 import { HistoryStore } from "./storage/history";
+import { SavedQueryStore, type SavedQueryInput } from "./storage/savedQueries";
 import { SettingsStore, type AppSettings } from "./storage/settings";
 import { EmbeddingProfileStore, type EmbeddingProfileInput } from "./storage/embeddingProfiles";
 import { RerankerProfileStore, type RerankerProfileInput } from "./storage/rerankerProfiles";
@@ -28,13 +30,16 @@ import {
   setRerankerKey,
   deleteRerankerKey,
 } from "./secrets";
+import { dotted } from "./db/dialect";
 import { createAdapter, engineOf, testConnection } from "./db/adapterFactory";
+import { allTunnelAccounts, HostKeyError, SqliteHostKeyStore, tunnelAccount } from "./db/tunnelConfig";
 import { ENGINE_IDS, defaultCapabilitiesFor, descriptorFor, engineProfiles } from "./engines/registry";
 import { encodeVectorSample } from "./db/vectorWire";
 import { labelClusters, type LabelCluster } from "./agent/labelClusters";
 import { createLspSubsystem } from "./lsp";
 import { resolveEmbeddingProfile, resolveRerankerProfile } from "./db/searchProfileResolve";
 import { buildEditCommands, type TableChangeSet } from "./db/tableEdit";
+import { designSql } from "./db/tableDesign";
 import { joinScripts, type ScriptAction } from "./db/scripter";
 import { scriptWithAdapter } from "./db/scriptDispatch";
 import { createDialogs, filterFor, openWithDefaultApp, ShellDialogBroker } from "./dialogs";
@@ -42,6 +47,10 @@ import { parseCsv } from "./import/csvParse";
 import { runCsvImport, type CsvImportRequest } from "./import/csvImport";
 import { toCsv } from "./export/csv";
 import { writeXlsx } from "./export/xlsx";
+import { ExportCancelled, exportData, type ExportSource } from "./export/exportData";
+import { planTransfer, transferTables, type TransferTable, type WhenExists } from "./transfer/transfer";
+import { EXPORT_FORMATS, type ExportFormat } from "./export/rowWriter";
+import { isReadOnly } from "@based/sql";
 import { AiConfigStore, resolveModel, resolveExecutionDefaults, resolveAiTimeouts, type ProviderKind } from "./agent/provider";
 import { AuditStore } from "./agent/audit";
 import { agentReadiness, listProviderModels } from "./agent/readiness";
@@ -57,16 +66,21 @@ import { mapDbMessagesToAgui } from "./agent/threadMessages";
 import { transcriptMarkdown } from "./agent/transcript";
 import { AgentInstructionsStore } from "./agent/instructionsStore";
 import { collectQuery } from "./agent/runSql";
-import { isReadOnly } from "./db/classify";
 import type {
   ColumnInfo,
+  CatalogObject,
   ConnectionInput,
   ConnectionStatus,
   DatabaseAdapter,
   DbEngine,
+  DbObject,
   ExecuteOptions,
-  LanceSearchRequest,
+  SearchRequest,
+  StopSession,
   QueryExecution,
+  QuerySession,
+  TransactionState,
+  TableDesign,
   TableFilter,
   TableSort,
   WireValue,
@@ -109,6 +123,8 @@ interface SessionState {
   connectionId: string | null;
   database: string | null;
   status: ConnectionStatus;
+  /** Traces: BASED-TAB-SESSION — one database session per query tab that has run, by tab id. */
+  tabs: Map<string, QuerySession>;
 }
 
 const encoder = new TextEncoder();
@@ -124,9 +140,11 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
   const token = opts.token ?? crypto.randomUUID().replace(/-/g, "");
   const db: Database = openDb(opts.dbPath);
   const connections = new ConnectionStore(db);
+  const hostKeys = new SqliteHostKeyStore(db);
   const tabs = new TabStore(db);
   const windowState = new WindowStateStore(db);
   const history = new HistoryStore(db);
+  const savedQueries = new SavedQueryStore(db);
   const aiConfig = new AiConfigStore(db);
   const settings = new SettingsStore(db);
   const embeddingProfiles = new EmbeddingProfileStore(db);
@@ -201,7 +219,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
   function getSession(sid: string): SessionState {
     let s = sessions.get(sid);
     if (!s) {
-      s = { adapter: null, connectionId: null, database: null, status: "disconnected" };
+      s = { adapter: null, connectionId: null, database: null, status: "disconnected", tabs: new Map() };
       sessions.set(sid, s);
     }
     return s;
@@ -251,7 +269,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
     const cfg = connections.get(connectionId);
     if (!cfg) throw new Error(`Unknown connection: ${connectionId}`);
     const nextDatabase = database ?? cfg.database;
-    const adapter = await createAdapter(cfg, getSecret, { database: nextDatabase });
+    const adapter = await createAdapter(cfg, getSecret, { database: nextDatabase, hostKeys });
     // Only the session's current adapter may speak for it; a candidate or a replaced one stays quiet.
     adapter.onStatus((status, detail) => {
       if (session.adapter === adapter) setStatus(sid, status, detail);
@@ -267,9 +285,40 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
     session.connectionId = connectionId;
     session.database = nextDatabase;
     lsp.closeForSession(sid); // the old engine's LSP backend is wrong for the new connection
+    await closeTabSessions(session);
     if (previous) await previous.disconnect().catch(() => {});
     setStatus(sid, "connected");
     windowState.save(sid, { connectionId });
+  }
+
+  async function closeTabSessions(session: SessionState): Promise<void> {
+    const open = [...session.tabs.values()];
+    session.tabs.clear();
+    await Promise.all(open.map((s) => s.close().catch(() => {})));
+  }
+
+  // Traces: BASED-TAB-SESSION
+  function tabSession(sid: string, tabId: string): QuerySession | null {
+    const adapter = requireAdapter(sid);
+    if (!adapter.openSession) return null;
+    const { tabs } = getSession(sid);
+    let tab = tabs.get(tabId);
+    if (!tab) tabs.set(tabId, (tab = adapter.openSession()));
+    return tab;
+  }
+
+  // Traces: BASED-TAB-TRANSACTION
+  async function tabTransaction(sid: string, body: { tabId: string; action: "auto" | "manual" | "commit" | "rollback" }): Promise<Response> {
+    const known = getSession(sid).tabs.has(body.tabId);
+    const tab = tabSession(sid, body.tabId);
+    if (!tab) return json({ error: "This connection has no transactions." }, 400);
+    try {
+      if (body.action === "auto" || body.action === "manual") return json(await tab.setMode(body.action));
+      if (!known) return json({ error: "This tab's transaction is gone, because its session was closed.", transaction: tab.transaction }, 400);
+      return json(await (body.action === "commit" ? tab.commit() : tab.rollback()));
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : String(err), transaction: tab.transaction }, 400);
+    }
   }
 
   function requireAdapter(sid: string): DatabaseAdapter {
@@ -308,6 +357,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
         return await route(req, url, path);
       } catch (err) {
         if (err instanceof SessionLostError) return json({ error: "session-lost" }, 409);
+        if (err instanceof HostKeyError) return json({ error: err.message, hostKey: err.hostKey }, 400);
         return json({ error: err instanceof Error ? err.message : String(err) }, 500);
       }
     },
@@ -331,6 +381,8 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       const input = (await req.json()) as ConnectionInput;
       const saved = connections.save(input);
       if (input.secret) setSecret(saved.id, input.secret);
+      const tunnel = tunnelAccount(saved);
+      if (input.tunnelSecret && tunnel) setSecret(tunnel, input.tunnelSecret);
       return json(saved);
     }
     if (path === "/api/connections/test" && method === "POST") {
@@ -342,13 +394,21 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
         updatedAt: "",
       };
       delete (cfg as { secret?: string }).secret;
-      return json(await testConnection(cfg, getSecret, input.secret));
+      delete (cfg as { tunnelSecret?: string }).tunnelSecret;
+      return json(await testConnection(cfg, getSecret, { transientSecret: input.secret, transientTunnelSecret: input.tunnelSecret, hostKeys }));
+    }
+    // Traces: BASED-TUNNEL-HOST-KEY — the exact key that the user saw, not whatever the host sends next.
+    if (path === "/api/ssh/host-keys" && method === "POST") {
+      const { host, port, key } = (await req.json()) as { host: string; port: number; key: string };
+      hostKeys.trust(host, port, key);
+      return json({ ok: true });
     }
     const connMatch = path.match(/^\/api\/connections\/([^/]+)$/);
     if (connMatch && method === "DELETE") {
       const id = connMatch[1]!;
       connections.delete(id);
-      deleteSecret(id);
+      savedQueries.release(id);
+      for (const account of [id, ...allTunnelAccounts(id)]) deleteSecret(account);
       windowState.deleteByConnection(id);
       // Traces: BASED-CHAT-HISTORY-PICKER — chat history is per-connection, so the connection's
       // deletion is what finally sweeps its conversations (previously they leaked in agent.db
@@ -394,6 +454,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
     if (path === "/api/session/disconnect" && method === "POST") {
       const session = getSession(sid);
       lsp.closeForSession(sid);
+      await closeTabSessions(session);
       if (session.adapter) await session.adapter.disconnect().catch(() => {});
       session.adapter = null;
       session.connectionId = null;
@@ -406,6 +467,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
     if (path === "/api/session/close" && method === "POST") {
       const session = sessions.get(sid);
       lsp.closeForSession(sid);
+      if (session) await closeTabSessions(session);
       if (session?.adapter) await session.adapter.disconnect().catch(() => {});
       sessions.delete(sid);
       windowState.delete(sid);
@@ -427,37 +489,78 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       const [schemas, objects] = await Promise.all([adapter.listSchemas(), adapter.listObjects()]);
       return json({ schemas, objects });
     }
+    // Traces: BASED-EXPLORER-CATALOG
+    if (path === "/api/session/catalog") {
+      const adapter = requireAdapter(sid);
+      const kind = adapter.capabilities.catalog?.find((k) => k === url.searchParams.get("kind"));
+      if (!kind) return json({ error: "This engine does not have this kind of object" }, 400);
+      return json(await adapter.listCatalog!(kind));
+    }
+    // Traces: BASED-SESSION-MONITOR
+    if (path.startsWith("/api/session/activity")) {
+      const adapter = requireAdapter(sid);
+      const ways = adapter.capabilities.stopSession;
+      if (!ways) return json({ error: "This engine does not have a list of sessions" }, 400);
+      if (path === "/api/session/activity" && method === "GET") return json(await adapter.listSessions!());
+      if (path === "/api/session/activity/locks") return json(await adapter.listLocks!(url.searchParams.get("id") ?? ""));
+      if (path === "/api/session/activity/stop" && method === "POST") {
+        const target = (await req.json()) as StopSession;
+        if (!ways.includes(target.how)) return json({ error: ways.length > 0 ? "This engine cannot stop a session in this way" : "This connection is read-only, so it cannot stop a session" }, 400);
+        await adapter.stopSession!(target);
+        return json({ ok: true });
+      }
+    }
     if (path === "/api/session/columns") {
-      const schema = url.searchParams.get("schema") ?? "dbo";
+      const schema = url.searchParams.get("schema") ?? requireAdapter(sid).dialect.defaultSchema;
       const table = url.searchParams.get("table") ?? "";
       return json(await requireAdapter(sid).getTableColumns(schema, table));
     }
     // Traces: BASED-VIEW-DEFINITION, BASED-ROUTINE-DETAILS — SQL definition text for a view/procedure/function.
     if (path === "/api/session/definition") {
-      const schema = url.searchParams.get("schema") ?? "dbo";
+      const schema = url.searchParams.get("schema") ?? requireAdapter(sid).dialect.defaultSchema;
       const name = url.searchParams.get("name") ?? "";
       const definition = (await requireAdapter(sid).getObjectDefinition?.(schema, name)) ?? null;
       return json({ definition });
     }
     // Traces: BASED-ROUTINE-DETAILS — stored procedure / function parameter list.
     if (path === "/api/session/parameters") {
-      const schema = url.searchParams.get("schema") ?? "dbo";
+      const schema = url.searchParams.get("schema") ?? requireAdapter(sid).dialect.defaultSchema;
       const name = url.searchParams.get("name") ?? "";
       const parameters = (await requireAdapter(sid).getRoutineParameters?.(schema, name)) ?? [];
       return json(parameters);
     }
     if (path === "/api/session/query" && method === "POST") {
-      const body = (await req.json()) as { sql: string; capturePlan?: boolean; captureStats?: boolean; rowCap?: number };
-      return streamQuery(sid, body.sql, {
+      const body = (await req.json()) as {
+        sql: string;
+        tabId?: string;
+        /** What the tab shows. This process may have restarted since, and then it knows nothing. */
+        transaction?: TransactionState;
+        capturePlan?: boolean;
+        captureStats?: boolean;
+        estimate?: boolean;
+        rowCap?: number;
+        params?: ParamValues;
+      };
+      const resumed = body.tabId !== undefined && !getSession(sid).tabs.has(body.tabId);
+      const tab = body.tabId ? tabSession(sid, body.tabId) : null;
+      if (tab && resumed && body.transaction) {
+        await tab.setMode(body.transaction.mode);
+        if (body.transaction.open) {
+          return json({ error: "transaction-lost" }, 409);
+        }
+      }
+      return streamQuery(sid, body.sql, tab, {
         capturePlan: !!body.capturePlan,
         captureStats: !!body.captureStats,
+        estimate: !!body.estimate,
         rowCap: body.rowCap,
+        params: body.params,
       });
     }
     // Traces: BASED-TABLE-BROWSE, BASED-TABLE-ORDERBY — paginated table data read for the Data
     // view; optional `sort`/`filters` URL-encoded JSON (server-side ORDER BY / WHERE, adapter-validated).
     if (path === "/api/session/table-data") {
-      const schema = url.searchParams.get("schema") ?? "dbo";
+      const schema = url.searchParams.get("schema") ?? requireAdapter(sid).dialect.defaultSchema;
       const table = url.searchParams.get("table") ?? "";
       const offset = Number(url.searchParams.get("offset") ?? "0");
       const limit = Number(url.searchParams.get("limit") ?? "100");
@@ -482,7 +585,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       if (!adapter.capabilities.countRows || !adapter.countRows) {
         return json({ error: "This engine does not support row counts" }, 400);
       }
-      const schema = url.searchParams.get("schema") ?? "dbo";
+      const schema = url.searchParams.get("schema") ?? requireAdapter(sid).dialect.defaultSchema;
       const table = url.searchParams.get("table") ?? "";
       const where = url.searchParams.get("where") || undefined;
       let filters: TableFilter[] | undefined;
@@ -502,7 +605,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       if (!adapter.capabilities.indexIntrospect || !adapter.getIndexes) {
         return json({ error: "This engine does not expose index metadata" }, 400);
       }
-      const schema = url.searchParams.get("schema") ?? "dbo";
+      const schema = url.searchParams.get("schema") ?? requireAdapter(sid).dialect.defaultSchema;
       const table = url.searchParams.get("table") ?? "";
       return json({ indexes: await adapter.getIndexes(schema, table) });
     }
@@ -523,6 +626,18 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
         createScript: isTable ? await scriptWithAdapter(adapter, { kind: "table", details }, "create") : null,
       });
     }
+    // Traces: BASED-TABLE-DESIGN — both only read or write text; nothing changes the database here.
+    if (path === "/api/session/table-design") {
+      const adapter = requireAdapter(sid);
+      if (!adapter.capabilities.tableDesign) return json({ error: "This engine cannot change tables in a form" }, 400);
+      if (method === "GET") return json(await adapter.getTableDesign!(url.searchParams.get("schema") || adapter.dialect.defaultSchema, url.searchParams.get("table") ?? ""));
+      const { before, after } = (await req.json()) as { before: TableDesign | null; after: TableDesign };
+      try {
+        return json({ sql: designSql(before, after, adapter.dialect), problem: null });
+      } catch (err) {
+        return json({ sql: "", problem: err instanceof Error ? err.message : String(err) });
+      }
+    }
     // Traces: BASED-RELATIONS — bulk tables + FK edges for the ER diagram.
     if (path === "/api/session/relations") {
       const adapter = requireAdapter(sid);
@@ -532,13 +647,24 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       const schema = url.searchParams.get("schema") ?? undefined;
       return json(await adapter.getRelations(schema || undefined));
     }
+    // Traces: BASED-FK-NAVIGATION
+    if (path === "/api/session/table-relations") {
+      const adapter = requireAdapter(sid);
+      const schema = url.searchParams.get("schema") ?? "";
+      const table = url.searchParams.get("table") ?? "";
+      if (!adapter.capabilities.relations || !adapter.getRelations) return json({ foreignKeys: [] });
+      if (adapter.getTableRelations) return json({ foreignKeys: await adapter.getTableRelations(schema, table) });
+      const { foreignKeys } = await adapter.getRelations(schema || undefined);
+      const touches = (s: string, t: string) => s === schema && t === table;
+      return json({ foreignKeys: foreignKeys.filter((k) => touches(k.schema, k.table) || touches(k.refSchema, k.refTable)) });
+    }
     // Traces: BASED-SCRIPT-API — multi-object scripting; per-object failures collect into `errors`
     // while the rest still script, joined with GO in request order.
     if (path === "/api/session/script" && method === "POST") {
       const adapter = requireAdapter(sid);
       if (!adapter.capabilities.script) return json({ error: "This engine does not support object scripting" }, 400);
       const body = (await req.json()) as {
-        objects: Array<{ schema: string; name: string; type: "table" | "view" | "procedure" | "function" }>;
+        objects: Array<DbObject | CatalogObject>;
         action: ScriptAction;
       };
       const scripts: string[] = [];
@@ -548,9 +674,15 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
           if (obj.type === "table") {
             const details = await adapter.getTableDetails!(obj.schema, obj.name);
             scripts.push(await scriptWithAdapter(adapter, { kind: "table", details }, body.action));
+          } else if ("table" in obj) {
+            if (!adapter.catalogDdl) throw new Error("This engine cannot script this object");
+            const { create, drop } = await adapter.catalogDdl(obj);
+            const parts = { create: [create], drop: [drop], "drop-create": [drop, create] }[body.action as string];
+            if (!parts) throw new Error(`"${body.action}" does not apply to this object`);
+            scripts.push(...parts);
           } else {
             const definition = await adapter.getObjectDefinition?.(obj.schema, obj.name);
-            if (definition == null) throw new Error(`No definition found for ${obj.schema}.${obj.name}`);
+            if (definition == null) throw new Error(`No definition found for ${dotted(obj.schema, obj.name)}`);
             const type = obj.type === "view" ? "view" : obj.type === "procedure" ? "procedure" : "function";
             scripts.push(
               await scriptWithAdapter(adapter, { kind: "module", type, schema: obj.schema, name: obj.name, definition }, body.action),
@@ -560,13 +692,27 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
           errors.push({ schema: obj.schema, name: obj.name, message: err instanceof Error ? err.message : String(err) });
         }
       }
-      return json({ sql: joinScripts(scripts), errors });
+      return json({ sql: adapter.capabilities.engine === "mssql" ? joinScripts(scripts) : scripts.join("\n\n"), errors });
     }
     // Traces: BASED-TABLE-DML, BASED-TABLE-COMMIT — build the parameterized commands and (unless
     // previewing) run them in one transaction, recording a history row.
     if (path === "/api/session/table-edit" && method === "POST") {
       const body = (await req.json()) as TableChangeSet & { preview?: boolean };
       return tableEdit(sid, body);
+    }
+    if (path === "/api/session/tab-transaction" && method === "POST") return tabTransaction(sid, (await req.json()) as never);
+    // Traces: BASED-TAB-TRANSACTION-CLOSE — the shell asks before it closes a window.
+    if (path === "/api/session/open-transactions") {
+      const open = [...(sessions.get(sid)?.tabs.values() ?? [])].filter((s) => s.transaction.open);
+      return json({ count: open.length });
+    }
+    if (path === "/api/session/tab-close" && method === "POST") {
+      const { tabIds } = (await req.json()) as { tabIds: string[] };
+      const { tabs: open } = getSession(sid);
+      const closing = tabIds.flatMap((id) => open.get(id) ?? []);
+      for (const id of tabIds) open.delete(id);
+      await Promise.all(closing.map((s) => s.close().catch(() => {})));
+      return json({ ok: true });
     }
     if (path === "/api/session/cancel" && method === "POST") {
       const body = (await req.json()) as { queryId: string };
@@ -619,8 +765,8 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       }
     }
     // Traces: BASED-LANCE-SEARCH-UNIFIED — vector/keyword/hybrid search for the Data tab + agent tools.
-    if (path === "/api/session/lance-search" && method === "POST") {
-      const body = (await req.json()) as LanceSearchRequest;
+    if (path === "/api/session/search" && method === "POST") {
+      const body = (await req.json()) as SearchRequest;
       const adapter = requireAdapter(sid);
       if (!adapter.capabilities.search || !adapter.search) {
         return json({ error: "This connection does not support search." }, 400);
@@ -665,7 +811,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
           content: string;
           filePath: string | null;
           position: number;
-          kind: "query" | "table" | "routine" | "diagram";
+          kind: TabKind;
           meta: unknown | null;
         }>;
       };
@@ -721,6 +867,23 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
     // --- history ---
     if (path === "/api/history" && method === "GET") {
       return json(history.list(url.searchParams.get("connectionId") ?? ""));
+    }
+
+    // --- saved queries (BASED-SAVED-QUERIES) ---
+    if (path === "/api/saved-queries" && method === "GET") {
+      return json(savedQueries.list(url.searchParams.get("connectionId") ?? ""));
+    }
+    if (path === "/api/saved-queries" && method === "POST") {
+      try {
+        return json(savedQueries.save((await req.json()) as SavedQueryInput));
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    }
+    const savedMatch = path.match(/^\/api\/saved-queries\/([^/]+)$/);
+    if (savedMatch && method === "DELETE") {
+      savedQueries.delete(savedMatch[1]!);
+      return json({ ok: true });
     }
 
     // --- app settings (theme, etc.) ---
@@ -929,7 +1092,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
     }
     // Traces: BASED-DIALOG-OPEN-FILE
     if (path === "/api/dialog/open-file" && method === "POST") {
-      const body = (await req.json()) as { kind?: "sql" | "csv" | "xlsx" };
+      const body = (await req.json()) as { kind?: Parameters<typeof filterFor>[0] };
       const path_ = await dialogs.openFile(filterFor(body.kind ?? "csv"));
       return json({ path: path_ });
     }
@@ -951,7 +1114,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       if (!adapter.capabilities.write) return json({ error: "This engine does not support writes" }, 400);
       const body = (await req.json()) as CsvImportRequest;
       const columns = await adapter.getTableColumns(body.schema, body.table);
-      if (columns.length === 0) return json({ error: `No columns for ${body.schema}.${body.table}` }, 400);
+      if (columns.length === 0) return json({ error: `No columns for ${dotted(body.schema, body.table)}` }, 400);
       const connectionId = session.connectionId!;
       const database = session.database ?? "";
       const startedAt = new Date().toISOString();
@@ -971,7 +1134,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
               history.add({
                 connectionId,
                 database,
-                sql: `-- import csv → ${body.schema}.${body.table}: ${result.inserted} rows inserted, ${result.failed} failed (${body.path})`,
+                sql: `-- import csv → ${dotted(body.schema, body.table)}: ${result.inserted} rows inserted, ${result.failed} failed (${body.path})`,
                 startedAt,
                 durationMs: Date.now() - new Date(startedAt).getTime(),
                 status: result.status,
@@ -1057,6 +1220,26 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       return json({ path: target });
     }
 
+    if (path === "/api/export/full" && method === "POST") {
+      const body = (await req.json()) as { source: ExportSource; format: ExportFormat; name: string; tabId?: string };
+      return fullExport(sid, body);
+    }
+
+    // Traces: BASED-TRANSFER
+    if (path === "/api/session/transfer/plan" && method === "POST") {
+      const body = (await req.json()) as TransferBody;
+      return json(
+        await withTarget(sid, body, async (source, target, sameDatabase) => {
+          const databases = await target.listDatabases().catch(() => []);
+          const usual = target.dialect.defaultSchema;
+          const schemas = usual ? await target.listSchemas() : [];
+          const schema = !usual ? "" : body.schema && schemas.includes(body.schema) ? body.schema : schemas.includes(usual) ? usual : (schemas[0] ?? usual);
+          return { databases, database: target.database, schemas, schema, tables: await planTransfer(source, target, schema, body.tables, sameDatabase) };
+        }),
+      );
+    }
+    if (path === "/api/session/transfer/run" && method === "POST") return runTransfer(sid, (await req.json()) as TransferBody);
+
     // --- shell dialog relay ---
     // The Tauri shell subscribes here for the app's lifetime and answers each request with a real
     // native dialog (shell-tauri/src/main.rs). Token-authed like everything else; no sid — dialogs
@@ -1119,7 +1302,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
     return json({ error: "Not found" }, 404);
   }
 
-  function streamQuery(sid: string, sqlText: string, opts: ExecuteOptions): Response {
+  function streamQuery(sid: string, sqlText: string, tab: QuerySession | null, opts: ExecuteOptions): Response {
     const adapter = requireAdapter(sid);
     if (!adapter.capabilities.sql) {
       return json({ error: "This connection does not support raw SQL queries." }, 400);
@@ -1146,7 +1329,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
           }
         };
         send({ type: "start", queryId });
-        const exec = adapter.execute(
+        const exec = (tab ?? adapter).execute(
           sqlText,
           (chunk) => {
             if (chunk.type === "error" && !firstError) {
@@ -1161,7 +1344,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
         executions.set(queryId, exec);
         exec.completion
           .then(({ status, durationMs }) => {
-            history.add({ connectionId, database, sql: sqlText, startedAt, durationMs, status, error: firstError, statementCount, failedStatement });
+            if (!opts.estimate) history.add({ connectionId, database, sql: sqlText, startedAt, durationMs, status, error: firstError, statementCount, failedStatement });
           })
           .catch(() => {})
           .finally(() => {
@@ -1185,6 +1368,109 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
     return new Response(stream, {
       headers: { "content-type": "application/x-ndjson", "x-query-id": queryId },
     });
+  }
+
+  // Traces: BASED-EXPORT-FULL
+  function fullExport(sid: string, body: { source: ExportSource; format: ExportFormat; name: string; tabId?: string }): Response {
+    const adapter = requireAdapter(sid);
+    const { source, format } = body;
+    if (!EXPORT_FORMATS.includes(format)) return json({ error: `Unknown export format: ${format}` }, 400);
+    if (source.kind === "sql" && !isReadOnly(source.sql, adapter.dialect.id)) {
+      return json({ error: "This export runs the query again, so the query must only read data." }, 400);
+    }
+    const session = source.kind === "sql" && body.tabId ? (getSession(sid).tabs.get(body.tabId) ?? null) : null;
+    const abort = new AbortController();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const send = (obj: unknown) => {
+          if (!abort.signal.aborted) controller.enqueue(encoder.encode(JSON.stringify(obj) + "\n"));
+        };
+        const run = async () => {
+          const target = await dialogs.saveFile(`${body.name.replace(/[<>:"/\\|?*]/g, "_")}.${format}`, filterFor(format));
+          if (!target) throw new ExportCancelled();
+          send({ type: "start", path: target });
+          let sent = 0;
+          const { path, rowCount, note } = await exportData(adapter, source, format, target, {
+            session,
+            signal: abort.signal,
+            onProgress(rows) {
+              if (performance.now() - sent < 250) return;
+              sent = performance.now();
+              send({ type: "progress", rows });
+            },
+          });
+          send({ type: "done", path, rows: rowCount, note, transaction: session?.transaction });
+        };
+        void run()
+          .catch((err) => {
+            const end = err instanceof ExportCancelled ? { type: "cancelled" } : { type: "error", message: err instanceof Error ? err.message : String(err) };
+            send({ ...end, transaction: session?.transaction });
+          })
+          .finally(() => {
+            if (!abort.signal.aborted) controller.close();
+          });
+      },
+      cancel: () => abort.abort(),
+    });
+    return new Response(stream, { headers: { "content-type": "application/x-ndjson" } });
+  }
+
+  // Traces: BASED-TRANSFER
+  interface TransferBody {
+    connectionId: string;
+    database?: string;
+    schema?: string;
+    tables: TransferTable[];
+    whenExists?: WhenExists;
+  }
+
+  /** Opens the target only for `work`; the window stays on its own connection. */
+  async function withTarget<T>(sid: string, body: TransferBody, work: (source: DatabaseAdapter, target: DatabaseAdapter, sameDatabase: boolean) => Promise<T>): Promise<T> {
+    const source = requireAdapter(sid);
+    const cfg = connections.get(body.connectionId);
+    if (!cfg) throw new Error("This connection no longer exists.");
+    const target = await createAdapter(cfg, getSecret, { database: body.database || cfg.database, hostKeys });
+    try {
+      await target.connect();
+      return await work(source, target, getSession(sid).connectionId === cfg.id && source.database === target.database);
+    } finally {
+      await target.disconnect().catch(() => {});
+    }
+  }
+
+  function runTransfer(sid: string, body: TransferBody): Response {
+    requireAdapter(sid);
+    const abort = new AbortController();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const send = (obj: unknown) => {
+          if (!abort.signal.aborted) controller.enqueue(encoder.encode(JSON.stringify(obj) + "\n"));
+        };
+        let sent = 0;
+        void withTarget(sid, body, (source, target, sameDatabase) =>
+          transferTables(source, target, body.schema ?? "", body.tables, {
+            whenExists: body.whenExists ?? "skip",
+            sameDatabase,
+            signal: abort.signal,
+            onProgress(p) {
+              if (performance.now() - sent < 250) return;
+              sent = performance.now();
+              send({ type: "progress", ...p });
+            },
+            onTable: (result) => send({ type: "table", result }),
+          }),
+        )
+          .then(
+            () => send({ type: "done" }),
+            (err) => send({ type: "error", message: err instanceof Error ? err.message : String(err) }),
+          )
+          .finally(() => {
+            if (!abort.signal.aborted) controller.close();
+          });
+      },
+      cancel: () => abort.abort(),
+    });
+    return new Response(stream, { headers: { "content-type": "application/x-ndjson" } });
   }
 
   // Traces: BASED-TABLE-DML, BASED-TABLE-COMMIT — builds parameterized commands from a change set,
@@ -1469,6 +1755,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       await lsp.stopAll();
       for (const exec of executions.values()) exec.cancel();
       for (const session of sessions.values()) {
+        await closeTabSessions(session);
         if (session.adapter) await session.adapter.disconnect().catch(() => {});
       }
       // Bounded: after a server-initiated WebSocket close, Bun's stop(force) can wedge forever

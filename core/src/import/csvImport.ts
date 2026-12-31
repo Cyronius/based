@@ -1,8 +1,8 @@
 // Traces: BASED-IMPORT-CSV-RUN
 // Batched, transactional CSV import. The batch builder is pure (unit-tested); the runner streams
 // progress chunks while inserting through the adapter's transactional runCommands.
-import { quoteIdent, qualified } from "../db/tableEdit";
 import type { DatabaseAdapter, DbCommand, TableColumn, WireValue } from "../db/types";
+import { dotted, TSQL_DIALECT, type SqlDialect } from "../db/dialect";
 import { coerceCsv } from "./coerce";
 import { CsvParser } from "./csvParse";
 
@@ -15,14 +15,15 @@ export const BATCH_ROWS = 1000;
 
 /**
  * Pure: pack rows into multi-row parameterized INSERT statements, ≤ PARAM_BUDGET params each.
- * Identifiers go through tableEdit's strict quoteIdent — imports write, so the write path's
+ * Identifiers go through the dialect's strict quoteIdent — imports write, so the write path's
  * injection guard applies.
  */
-export function buildInsertBatches(schema: string, table: string, columns: string[], rows: WireValue[][]): DbCommand[] {
+export function buildInsertBatches(schema: string, table: string, columns: string[], rows: WireValue[][], dialect: SqlDialect = TSQL_DIALECT): DbCommand[] {
   if (columns.length === 0 || rows.length === 0) return [];
   const rowsPerStatement = Math.max(1, Math.floor(PARAM_BUDGET / columns.length));
-  const target = qualified(schema, table);
-  const colList = columns.map(quoteIdent).join(", ");
+  const q = (name: string) => dialect.quoteIdent(name);
+  const target = schema ? `${q(schema)}.${q(table)}` : q(table);
+  const colList = columns.map(q).join(", ");
   const out: DbCommand[] = [];
   for (let start = 0; start < rows.length; start += rowsPerStatement) {
     const slice = rows.slice(start, start + rowsPerStatement);
@@ -31,7 +32,7 @@ export function buildInsertBatches(schema: string, table: string, columns: strin
       const placeholders = row.map((v) => {
         const name = `p${params!.length}`;
         params!.push({ name, value: v });
-        return `@${name}`;
+        return dialect.param(params!.length - 1, name);
       });
       return `(${placeholders.join(", ")})`;
     });
@@ -71,7 +72,7 @@ export async function runCsvImport(
   const byName = new Map(columns.map((c) => [c.name, c]));
   const mapping = req.mapping.map((m) => {
     const col = byName.get(m.column);
-    if (!col) throw new Error(`Unknown column "${m.column}" on ${req.schema}.${req.table}`);
+    if (!col) throw new Error(`Unknown column "${m.column}" on ${dotted(req.schema, req.table)}`);
     return { csvIndex: m.csvIndex, col };
   });
   const targetCols = mapping.map((m) => m.col.name);
@@ -129,7 +130,7 @@ export async function runCsvImport(
   if (rows.length === 0) return finish("ok");
 
   if (rows.length <= ATOMIC_ROW_LIMIT) {
-    const commands = buildInsertBatches(req.schema, req.table, targetCols, rows);
+    const commands = buildInsertBatches(req.schema, req.table, targetCols, rows, adapter.dialect);
     const result = await adapter.runCommands(commands);
     if (result.error) return finish("error", result.error);
     inserted = rows.length;
@@ -139,7 +140,7 @@ export async function runCsvImport(
 
   for (let start = 0; start < rows.length; start += BATCH_ROWS) {
     const slice = rows.slice(start, start + BATCH_ROWS);
-    const commands = buildInsertBatches(req.schema, req.table, targetCols, slice);
+    const commands = buildInsertBatches(req.schema, req.table, targetCols, slice, adapter.dialect);
     const result = await adapter.runCommands(commands);
     if (result.error) {
       return finish("error", `Batch starting at data row ${start + 1} failed (${inserted} rows already committed): ${result.error}`);

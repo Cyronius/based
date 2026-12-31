@@ -18,16 +18,22 @@ export interface FileFilter {
   extensions: string[];
 }
 
-export function filterFor(kind: "sql" | "csv" | "xlsx" | "md"): FileFilter[] {
-  const typed: FileFilter =
-    kind === "sql"
-      ? { name: "SQL files", extensions: ["sql"] }
-      : kind === "csv"
-        ? { name: "CSV files", extensions: ["csv"] }
-        : kind === "md"
-          ? { name: "Markdown files", extensions: ["md"] }
-          : { name: "Excel workbook", extensions: ["xlsx"] };
-  return [typed, { name: "All files", extensions: ["*"] }];
+const FILTERS = {
+  sql: { name: "SQL files", extensions: ["sql"] },
+  csv: { name: "CSV files", extensions: ["csv"] },
+  xlsx: { name: "Excel workbook", extensions: ["xlsx"] },
+  json: { name: "JSON files", extensions: ["json"] },
+  jsonl: { name: "JSON Lines files", extensions: ["jsonl"] },
+  md: { name: "Markdown files", extensions: ["md"] },
+  sqlite: { name: "SQLite databases", extensions: ["db", "sqlite", "sqlite3", "db3", "s3db"] },
+  cert: { name: "Certificates", extensions: ["pem", "crt", "cer"] },
+  faiss: { name: "FAISS indexes", extensions: ["faiss", "index", "bin"] },
+  metadata: { name: "Metadata files", extensions: ["parquet", "csv", "tsv", "json", "jsonl", "ndjson", "db", "sqlite", "sqlite3"] },
+} satisfies Record<string, FileFilter>;
+
+export function filterFor(kind: keyof typeof FILTERS | "key"): FileFilter[] {
+  const all = { name: "All files", extensions: ["*"] };
+  return kind === "key" ? [all] : [FILTERS[kind], all];
 }
 
 /** What rides the SSE stream to the shell (an `id` is stamped on at send time). */

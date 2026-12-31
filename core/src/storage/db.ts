@@ -45,6 +45,13 @@ export function openDb(path?: string): Database {
       id TEXT PRIMARY KEY,
       json TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS ssh_host_keys (
+      host TEXT NOT NULL,
+      port INTEGER NOT NULL,
+      key TEXT NOT NULL,
+      trusted_at TEXT NOT NULL,
+      PRIMARY KEY (host, port)
+    );
     CREATE TABLE IF NOT EXISTS tabs (
       id TEXT PRIMARY KEY,
       connection_id TEXT NOT NULL,
@@ -74,6 +81,13 @@ export function openDb(path?: string): Database {
       error TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_history_connection ON history(connection_id, id DESC);
+    CREATE TABLE IF NOT EXISTS saved_queries (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      sql TEXT NOT NULL,
+      connection_id TEXT,
+      updated_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS ai_config (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       json TEXT NOT NULL

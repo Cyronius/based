@@ -9,8 +9,8 @@ import { OutputPane } from "./OutputPane";
 import { BottomTabPanel, type BottomTab } from "./BottomTabPanel";
 import { CellView } from "./CellView";
 import { ChevronUpIcon } from "./icons";
-import { accel, cancelLabel } from "../platform";
-import { runFromEditor } from "../editorRun";
+import { accel, cancelLabel, formatLabel } from "../platform";
+import { formatFromEditor, runFromEditor } from "../editorRun";
 import { FetchSizeInput } from "./FetchSizeInput";
 import { RunButton } from "./RunButton";
 import { MenuButton } from "./MenuButton";
@@ -41,6 +41,50 @@ const ROWS_AFFECTED = /^\(\d+ rows? affected\)$/;
 function outputWorthShowing(tab: QueryTabState): boolean {
   return tab.output.some(
     (l) => l.kind === "error" || (l.kind === "message" && (!ROWS_AFFECTED.test(l.text) || tab.resultSets.length === 0)),
+  );
+}
+
+// Traces: BASED-TAB-TRANSACTION
+function TransactionControls({ tab }: { tab: QueryTabState }) {
+  const supported = useStore((s) => s.capabilities?.transactions ?? false);
+  const setMode = useStore((s) => s.setTransactionMode);
+  const end = useStore((s) => s.endTransaction);
+  if (!supported) return null;
+  const { mode, open } = tab.transaction;
+  const manual = mode === "manual";
+  return (
+    <>
+      <button
+        className={`${fileBtn} ${manual ? "border-brass/50 text-brass" : ""} disabled:opacity-35`}
+        aria-pressed={!manual}
+        disabled={open || tab.running}
+        title={
+          open
+            ? "Commit or roll back before you change this"
+            : manual
+              ? "Changes wait for Commit. Click to commit each statement automatically."
+              : "Each statement commits by itself. Click to hold changes until you commit."
+        }
+        onClick={() => void setMode(tab.id, manual ? "auto" : "manual")}
+      >
+        {manual ? "Manual commit" : "Auto-commit"}
+      </button>
+      {(manual || open) && (
+        <>
+          <button className={`${fileBtn} disabled:opacity-35`} disabled={!open || tab.running} onClick={() => void end(tab.id, "commit")}>
+            Commit
+          </button>
+          <button className={`${fileBtn} disabled:opacity-35`} disabled={!open || tab.running} onClick={() => void end(tab.id, "rollback")}>
+            Roll back
+          </button>
+        </>
+      )}
+      {open && (
+        <span role="status" className="shrink-0 whitespace-nowrap text-[length:var(--fs-sm)] text-brass @max-3xl:sr-only">
+          Transaction open
+        </span>
+      )}
+    </>
   );
 }
 
@@ -166,28 +210,37 @@ export function QueryTabView({ tab }: { tab: QueryTabState }) {
           />
         )}
         <FetchSizeInput />
+        <TransactionControls tab={tab} />
         <button
-          className={`${fileBtn} @max-xl:hidden`}
+          className={`${fileBtn} @max-2xl:hidden`}
           title={`Open a .sql file (${accel("O")})`}
           onClick={() => void openSqlFile()}
         >
           Open…
         </button>
         <button
-          className={`${fileBtn} @max-xl:hidden`}
+          className={`${fileBtn} @max-2xl:hidden`}
           title={`Save to .sql (${accel("S")})`}
           onClick={() => void saveTab(tab.id)}
         >
           Save{tab.dirty ? " •" : ""}
         </button>
         <button
-          className={`${fileBtn} @max-xl:hidden`}
+          className={`${fileBtn} @max-2xl:hidden`}
           title={`Save to a new .sql file (${accel("Shift+S")})`}
           onClick={() => void saveTab(tab.id, { as: true })}
         >
           Save As…
         </button>
-        <span className="hidden @max-xl:contents">
+        <button
+          className={`${fileBtn} disabled:opacity-35 @max-2xl:hidden`}
+          title={`Format the selection or the whole tab (${formatLabel})`}
+          disabled={!tab.content.trim()}
+          onClick={() => void formatFromEditor(tab.id)}
+        >
+          Format
+        </button>
+        <span className="hidden @max-2xl:contents">
           <MenuButton
             className="grid place-items-center shrink-0 h-7 w-7 rounded text-muted hover:text-paper hover:bg-ink-800/70"
             title="More file actions"
@@ -196,12 +249,13 @@ export function QueryTabView({ tab }: { tab: QueryTabState }) {
               { label: `Open… (${accel("O")})`, run: () => void openSqlFile() },
               { label: `Save${tab.dirty ? " •" : ""} (${accel("S")})`, run: () => void saveTab(tab.id) },
               { label: `Save As… (${accel("Shift+S")})`, run: () => void saveTab(tab.id, { as: true }) },
+              { label: `Format (${formatLabel})`, run: () => void formatFromEditor(tab.id) },
             ]}
           >
             ⋯
           </MenuButton>
         </span>
-        {tab.filePath && <span className="min-w-0 text-[length:var(--fs-sm)] text-faint font-mono truncate @max-xl:hidden">{tab.filePath}</span>}
+        {tab.filePath && <span className="min-w-0 text-[length:var(--fs-sm)] text-faint font-mono truncate @max-2xl:hidden">{tab.filePath}</span>}
         <div className="flex-1" />
         <button
           className={`shrink-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[length:var(--fs-sm)] ${

@@ -2,7 +2,7 @@
   "name": "based",
   "private": true,
   "packageManager": "bun@1.4.4",
-  "description": "AI-first database client for SQL Server, Snowflake, and LanceDB — the agent is a participant in your workspace, not a chat box.",
+  "description": "AI-first database client for SQL Server, PostgreSQL, MySQL, SQLite, Snowflake, LanceDB, and FAISS — the agent is a participant in your workspace, not a chat box.",
   "license": "MIT",
   "author": "Cyrus Attoun",
   "homepage": "https://github.com/Cyronius/based",
@@ -14,6 +14,7 @@
     "url": "https://github.com/Cyronius/based/issues"
   },
   "workspaces": [
+    "sql",
     "core",
     "ui",
     "shell-tauri",
@@ -27,7 +28,9 @@
     "package:linux": "bun run scripts/package-linux.ts",
     "shell": "bun run --cwd shell-tauri dev",
     "test": "bun run --cwd specs test",
-    "typecheck": "bun run --cwd core typecheck && bun run --cwd ui typecheck && bun run --cwd shell-tauri typecheck"
+    "test:e2e": "bun run --cwd specs test:e2e",
+    "check:secrets": "bun scripts/check-secrets.ts",
+    "typecheck": "bun run --cwd sql typecheck && bun run --cwd core typecheck && bun run --cwd ui typecheck && bun run --cwd shell-tauri typecheck"
   },
   "overrides": {
     "zod": "3.25.76"

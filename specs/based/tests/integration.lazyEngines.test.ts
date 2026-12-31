@@ -39,7 +39,7 @@ describe("lazy engine loading", () => {
       proc.exited,
     ]);
     expect(code, err).toBe(0);
-    const report = JSON.parse(out.trim()) as { total: number; mssql: number; lance: number; duckdb: number; snowflake: number };
+    const report = JSON.parse(out.trim()) as { total: number; mssql: number; lance: number; duckdb: number; snowflake: number; servers: number };
     expect(report.total).toBeGreaterThan(0); // require.cache is observable at all
     expect(report.mssql).toBe(0);
     expect(report.lance).toBe(0);
@@ -47,6 +47,7 @@ describe("lazy engine loading", () => {
     // The engine registry statically imports every descriptor, so this is the assertion that keeps
     // a descriptor from reaching for its adapter at module scope instead of inside loadAdapter.
     expect(report.snowflake).toBe(0);
+    expect(report.servers).toBe(0);
   }, 30_000);
 
   test("BASED-LAZY-ENGINES: async createAdapter resolves the right class per engine", async () => {

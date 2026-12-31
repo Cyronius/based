@@ -97,6 +97,20 @@ const fixDuckdbNativeRequire: import("bun").BunPlugin = {
   },
 };
 
+// ssh2 loads two optional native helpers inside try/catch and works without them (BASED-TUNNEL).
+const skipSshNatives: import("bun").BunPlugin = {
+  name: "skip-ssh-natives",
+  setup(build) {
+    build.onLoad({ filter: /cpu-features[\\/]lib[\\/]index\.js$/ }, () => ({ contents: 'throw new Error("not bundled");', loader: "js" }));
+    build.onLoad({ filter: /ssh2[\\/]lib[\\/]protocol[\\/]crypto\.js$/ }, async ({ path }) => {
+      const source = await Bun.file(path).text();
+      const call = "require('./crypto/build/Release/sshcrypto.node')";
+      if (!source.includes(call)) throw new Error("ssh2 changed how it loads sshcrypto.node");
+      return { contents: source.replace(call, "null"), loader: "js" };
+    });
+  },
+};
+
 /** BASED-PACKAGE-WIN / BASED-PACKAGE-MAC: duckdb.node is only a thin N-API shim dynamically linked
  *  against a large companion library shipped beside it in the platform package. Bun's bundler copies
  *  the required .node next to the bundle output but not its dependent library, so the packaged app
@@ -135,10 +149,23 @@ const result = await Bun.build({
   target: "bun",
   naming: "index.[ext]",
   sourcemap: "none",
-  plugins: [fixNapiKeyringCreateRequire, fixLibsqlNativeRequire, fixDuckdbNativeRequire],
+  plugins: [fixNapiKeyringCreateRequire, fixLibsqlNativeRequire, fixDuckdbNativeRequire, skipSshNatives],
 });
 if (!result.success) {
   for (const log of result.logs) console.error(log);
+  process.exit(1);
+}
+
+// Each SQLite session runs in its own process (core/src/db/sqliteSession.ts), so it needs its own file.
+const sqliteChild = await Bun.build({
+  entrypoints: [join(root, "core", "src", "db", "sqliteChild.ts")],
+  outdir: join(outRoot, "core"),
+  target: "bun",
+  naming: "sqlite-child.[ext]",
+  sourcemap: "none",
+});
+if (!sqliteChild.success) {
+  for (const log of sqliteChild.logs) console.error(log);
   process.exit(1);
 }
 

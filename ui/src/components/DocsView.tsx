@@ -3,7 +3,7 @@
 // state is a one-shot "scroll to this section" request from a ? button elsewhere.
 import { useEffect, type ReactNode } from "react";
 import { useStore } from "../store";
-import { accel, cancelLabel, isMac } from "../platform";
+import { accel, cancelLabel, formatLabel, isMac } from "../platform";
 
 function Kbd({ children }: { children: ReactNode }) {
   return (
@@ -35,7 +35,9 @@ function Rows({ rows }: { rows: Array<[ReactNode, ReactNode]> }) {
 const SHORTCUTS: Array<[ReactNode, ReactNode]> = [
   [<Kbd>F5</Kbd>, "Run the selection, or the whole query tab when nothing is selected"],
   [<Kbd>{accel("Enter")}</Kbd>, "Run the selection, or the statement at the cursor"],
+  [<Kbd>{accel("L")}</Kbd>, "Show the estimated plan of the selection, or of the whole query tab, without a run"],
   [<Kbd>{cancelLabel}</Kbd>, "Cancel the running query"],
+  [<Kbd>{formatLabel}</Kbd>, "Format the selection, or the whole query tab when nothing is selected"],
   [
     <Kbd>{accel("S")}</Kbd>,
     <>
@@ -54,6 +56,7 @@ const SHORTCUTS: Array<[ReactNode, ReactNode]> = [
       Open a <Mono>.sql</Mono> file
     </>,
   ],
+  [<Kbd>{accel("P")}</Kbd>, "Go to a table, view, procedure, or function by name"],
   [<Kbd>{accel("T")}</Kbd>, "New query tab"],
   [<Kbd>{accel("W")}</Kbd>, "Close the active tab"],
   [<Kbd>{accel("Shift+T")}</Kbd>, "Reopen the last closed tab (or the whole batch from Close All)"],
@@ -92,15 +95,17 @@ const VIM_COMMANDS: Array<[ReactNode, ReactNode]> = [
 ];
 
 const SEARCH_MODES_HELP: Array<[ReactNode, ReactNode]> = [
-  ["Keyword", "Full-text search (BM25) over a column with a full-text index. Rows that use your words rank first."],
+  ["Keyword", "Full-text search. Rows that use your words rank first. LanceDB needs a full-text index. PostgreSQL works without one, but is slower then. FAISS has no keyword search."],
   ["Vector", "Finds rows whose embedding is closest in meaning to your text. Needs an embedding profile (Settings → Search) to turn the text into a vector."],
-  ["Hybrid", "Runs Keyword and Vector and merges the two rankings. Needs both a full-text index and a vector column."],
+  ["Hybrid", "Runs Keyword and Vector and merges the two rankings. Needs a vector column, and what Keyword needs."],
 ];
 
 const TUNING_HELP: Array<[ReactNode, ReactNode]> = [
   ["Where", <>A filter applied before the search, written like SQL: <Mono>priority &gt; 2</Mono>.</>],
   ["Keep", "How many results the search returns (10 by default). A full result says \"top 10\"."],
   ["Embedding, Vector column", "Which embedding profile turns your text into a vector, and which vector column to search."],
+  ["Distance", "How to measure closeness. Auto uses the measure of the vector index, or the engine's default."],
+  ["HNSW candidates, IVF probes", "How much of the vector index to search. More finds better matches but is slower. Each one shows only when the table has that kind of index."],
   ["Min score, Max gap", "Drop weak results: below a score, or too far behind the best one."],
   ["Reranker, Rerank column, Top n, Temperature", "Reorder the results with a reranker model, reading the chosen text column."],
   ["Pool", "How many candidates to fetch before reranking and filtering."],
@@ -157,7 +162,7 @@ export function DocsView() {
         </section>
 
         <section id="help-search" className="mt-11 scroll-mt-6">
-          <h1 className="font-display font-semibold text-xl text-paper mb-3">Searching a LanceDB table</h1>
+          <h1 className="font-display font-semibold text-xl text-paper mb-3">Searching a table</h1>
           <p className="text-paper-dim mb-1">
             In a table's Data tab, press <Kbd>{accel("F")}</Kbd> or click Search rows…, pick a mode, and type.
           </p>

@@ -16,7 +16,8 @@ import {
   resolveAiTimeouts,
 } from "../agent/aiTimeouts";
 import { parseSqlBlocks } from "../lib/sqlBlocks";
-import { isReadOnly } from "../lib/sqlText";
+import { isReadOnly } from "@based/sql";
+import { activeDialect } from "../lib/engineProfile";
 import { classifySettledTurn, describeRunError, isAbortError } from "../agent/runError";
 import { CapiAvatar, useIdleMs } from "./CapiAvatar";
 import { IconButton } from "./IconButton";
@@ -155,6 +156,7 @@ function SqlActions({ text }: { text: string }) {
   const insert = useStore((s) => s.insertSqlIntoEditor);
   const run = useStore((s) => s.runSqlInNewTab);
   const open = useStore((s) => s.newQueryTabWithContent);
+  const dialect = useStore(activeDialect);
   const blocks = parseSqlBlocks(text);
   if (blocks.length === 0) return null;
   return (
@@ -169,7 +171,7 @@ function SqlActions({ text }: { text: string }) {
               Insert
             </button>
             {/* BASED-CHAT-SQL-RUN-GATE: agent-written SQL that may change data never runs on one click. */}
-            {isReadOnly(b.sql) ? (
+            {isReadOnly(b.sql, dialect) ? (
               <RunButton size="sm" onClick={() => void run(b.sql)} />
             ) : (
               <button

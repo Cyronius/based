@@ -8,7 +8,11 @@
     "./mssql": "./src/db/mssqlAdapter.ts",
     "./lancedb": "./src/db/lanceAdapter.ts",
     "./lancedb-sql": "./src/db/lanceSql.ts",
-    "./snowflake": "./src/db/snowflakeAdapter.ts"
+    "./snowflake": "./src/db/snowflakeAdapter.ts",
+    "./sqlite": "./src/db/sqliteAdapter.ts",
+    "./postgres": "./src/db/pgAdapter.ts",
+    "./mysql": "./src/db/mysqlAdapter.ts",
+    "./faiss": "./src/db/faissAdapter.ts"
   },
   "scripts": {
     "dev": "bun run --watch src/dev.ts",
@@ -23,6 +27,7 @@
     "@ai-sdk/openai": "^4.0.20",
     "@ai-sdk/openai-compatible": "^3.0.14",
     "@azure/identity": "^4.10.0",
+    "@based/sql": "workspace:*",
     "@duckdb/node-api": "^1.5.5-r.1",
     "@lancedb/lancedb": "^0.24.0",
     "@mastra/core": "^1.51.0",
@@ -32,12 +37,19 @@
     "ai": "^7.0.34",
     "exceljs": "^4.4.0",
     "mssql": "^11.0.1",
+    "mysql2": "^3.24.0",
+    "pg": "^8.23.1",
+    "pg-cursor": "^2.22.1",
     "snowflake-sdk": "^3.1.0",
+    "ssh2": "^1.17.0",
     "zod": "^3.25.0"
   },
   "devDependencies": {
     "@types/bun": "^1.2.0",
     "@types/mssql": "^9.1.5",
+    "@types/pg": "^8.23.1",
+    "@types/pg-cursor": "^2.7.2",
+    "@types/ssh2": "^1.15.6",
     "typescript": "^5.6.0"
   }
 }

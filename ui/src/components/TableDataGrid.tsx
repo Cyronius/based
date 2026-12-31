@@ -4,7 +4,7 @@
 // generated parameterized SQL (Review SQL), and commits it in one transaction. Pending edits, new rows,
 // and deletions live in the tab's grid session in the store (BASED-TABLE-EDIT-RETAIN), so they
 // outlive this component; nothing touches the DB until Commit.
-// When `searchCapable` (LanceDB), the search toolbar (vector/keyword/hybrid) is always shown above
+// When `searchCapable` (LanceDB, pgvector), the search toolbar (vector/keyword/hybrid) is always shown above
 // the browse toolbar. The grid itself shows the raw browsed page until a search is run; the search
 // result then takes over (read-only) until cleared, by normalizing SearchRows into a TablePage shape
 // (BASED-LANCE-SEARCH-UI).
@@ -21,27 +21,29 @@ import {
 import type { TableGridSession, TableTabState } from "../store";
 import { useStore } from "../store";
 import { gridPendingCount } from "../lib/gridPending";
-import { commitTableEdit, fetchTablePage, previewTableEdit, runLanceSearch } from "../api/client";
+import { commitTableEdit, fetchTablePage, fetchTableRelations, previewTableEdit, searchTable } from "../api/client";
 import {
   cellText,
   vecHeaderSuffix,
   vecValues,
   type DbCommandPreview,
-  type LanceSearchMode,
+  type SearchMode,
   type SearchRows,
   type TableChangeSet,
   type TableFilter,
   type TablePage,
   type TableSort,
   type WireValue,
+  type RelationsForeignKey,
 } from "../api/types";
 import { gridCellOverrides } from "../theme";
 import { computeSelectionSlice, selectionContains } from "../gridSelectionText";
-import { parseFilterToTableFilter } from "../gridView";
+import { NUMERIC_TYPES, parseFilterToTableFilter } from "../gridView";
 import { cellDisplayText, DataGrid, type DataGridColumnDef } from "./DataGrid";
 import { GridColumnMenu } from "./GridColumnMenu";
 import { GridContextMenu } from "./GridContextMenu";
-import { GridToolbarActions, useGridExportActions } from "./GridToolbarActions";
+import { describeLink, rowLinks, type RowLink } from "../lib/rowLinks";
+import { GridToolbarActions, useGridExportActions, type FullExport } from "./GridToolbarActions";
 import { ImportCsvDialog } from "./ImportCsvDialog";
 import { IconButton } from "./IconButton";
 import { TrashIcon } from "./icons";
@@ -53,14 +55,17 @@ import { defaultSearchMode } from "../lib/searchDefault";
 import { formatScore, matchRanges, queryTerms, SCORE_COLUMN } from "../lib/searchDisplay";
 import { plural } from "../lib/plural";
 
-const NUMERIC_TYPES = /^(int|bigint|smallint|tinyint|decimal|numeric|float|real|money|smallmoney)$/;
 
 type DisplayRef = { kind: "existing"; orig: number } | { kind: "new"; idx: number };
 
 /** Coerce an overlay-edited string to the wire value: numbers for numeric columns, string otherwise. */
 function coerceCell(colType: string, raw: string): WireValue {
-  if (NUMERIC_TYPES.test(colType) && raw.trim() !== "" && Number.isFinite(Number(raw))) return Number(raw);
-  return raw;
+  // MySQL stores the text "1" as its character code; a Postgres bit string such as "0101" stays text.
+  if (colType === "bit" && String(Number(raw)) === raw) return Number(raw);
+  if (!NUMERIC_TYPES.test(colType) || raw.trim() === "" || !Number.isFinite(Number(raw))) return raw;
+  const n = Number(raw);
+  // A JS number would change the last digits of a long value, so that one goes as text.
+  return raw.replace(/\D/g, "").length > 15 ? raw.trim() : n;
 }
 
 /** Normalize a search result into the same shape the browse path already renders — every column comes
@@ -141,7 +146,7 @@ function useGridField<K extends keyof TableGridSession>(tabId: string, key: K, i
   return [(stored === undefined ? initialRef.current : stored) as TableGridSession[K], set];
 }
 
-const SEARCH_MODES: { id: LanceSearchMode; short: string; label: string; icon: (props: { className?: string }) => ReactElement }[] = [
+const SEARCH_MODES: { id: SearchMode; short: string; label: string; icon: (props: { className?: string }) => ReactElement }[] = [
   {
     id: "vector",
     short: "Vector",
@@ -209,7 +214,7 @@ export function TableDataGrid({
   const [browseWhere, setBrowseWhere] = useGridField(tab.id, "browseWhere", tab.prefillWhere ?? "");
   const [filterExprs, setFilterExprs] = useGridField(tab.id, "filterExprs", {});
   const [headerMenu, setHeaderMenu] = useState<{ col: number; x: number; y: number } | null>(null);
-  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; cell: Item } | null>(null);
   const [gateNotice, setGateNotice] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const capabilities = useStore((s) => s.capabilities);
@@ -231,6 +236,9 @@ export function TableDataGrid({
   const [minScoreText, setMinScoreText] = useGridField(tab.id, "minScoreText", "");
   const [maxGapText, setMaxGapText] = useGridField(tab.id, "maxGapText", "");
   const [vectorColumn, setVectorColumn] = useGridField(tab.id, "vectorColumn", "");
+  const [distanceType, setDistanceType] = useGridField(tab.id, "distanceType", "");
+  const [ef, setEf] = useGridField(tab.id, "ef", "");
+  const [nprobes, setNprobes] = useGridField(tab.id, "nprobes", "");
   const [searchResult, setSearchResult] = useGridField(tab.id, "searchResult", null);
   const [searchTerms, setSearchTerms] = useGridField(tab.id, "searchTerms", []);
   // Traces: BASED-LANCE-SEARCH-UI — the Data tab leads with rows; the search row opens on demand.
@@ -302,11 +310,11 @@ export function TableDataGrid({
 
   const pendingCount = useMemo(() => gridPendingCount({ edits, newRows, deleted }), [edits, newRows, deleted]);
 
-  /** Structured server-side filters from the per-column expressions (empty → undefined). */
+  /** Structured server-side filters: the followed key and the per-column expressions (empty → undefined). */
   const buildFilters = useCallback(
     (exprs: Record<string, string>, cols: TablePage["columns"] | undefined): TableFilter[] | undefined => {
-      if (!cols) return undefined;
-      const out: TableFilter[] = [];
+      if (!cols) return tab.link;
+      const out: TableFilter[] = [...(tab.link ?? [])];
       for (const [name, expr] of Object.entries(exprs)) {
         const col = cols.find((c) => c.name === name);
         if (!col) continue;
@@ -315,7 +323,7 @@ export function TableDataGrid({
       }
       return out.length > 0 ? out : undefined;
     },
-    [],
+    [tab.link],
   );
 
   const loadSeq = useRef(0);
@@ -437,6 +445,20 @@ export function TableDataGrid({
     getRows: () => displayRows,
     getSlice: () => computeSelectionSlice(selection, effectivePage?.columns.length ?? 0),
   });
+
+  const full: FullExport | undefined = hasSearchResult
+    ? undefined
+    : {
+        source: {
+          kind: "table",
+          schema: tab.schema,
+          table: tab.table,
+          sort: sort ? [sort] : undefined,
+          filters: buildFilters(filterExprs, page?.columns),
+          where: browseWhere || undefined,
+        },
+        name: tab.table,
+      };
 
   const headerInteractive = orderedBrowse && !hasSearchResult;
   const columns = useMemo<DataGridColumnDef[]>(
@@ -596,10 +618,31 @@ export function TableDataGrid({
           rows: CompactSelection.empty(),
         });
       }
-      setCtxMenu(pos);
+      setCtxMenu({ ...pos, cell });
     },
     [selection, handleSelectionChange],
   );
+
+  // Traces: BASED-FK-NAVIGATION
+  const [foreignKeys, setForeignKeys] = useState<RelationsForeignKey[]>([]);
+  const hasRelations = capabilities?.relations === true && tab.objectType === "table";
+  useEffect(() => {
+    setForeignKeys([]);
+    if (!hasRelations) return;
+    let live = true;
+    fetchTableRelations(tab.schema, tab.table).then((r) => live && setForeignKeys(r.foreignKeys), () => {});
+    return () => {
+      live = false;
+    };
+  }, [hasRelations, activeConnectionId, tab.schema, tab.table]);
+  const linksAt = ([col, row]: Item) => {
+    const cols = effectivePage?.columns ?? [];
+    const ref = display[row];
+    if (!ref || !cols[col]) return undefined;
+    const values = Object.fromEntries(cols.map((c, i) => [c.name, valueAt(ref, i)]));
+    const links = rowLinks(foreignKeys, { schema: tab.schema, table: tab.table, column: cols[col].name }, values);
+    return { ...links, open: (link: RowLink) => useStore.getState().openLinkedRows(tab.id, link) };
+  };
 
   const addRow = () => setNewRows((prev) => [...prev, {}]);
 
@@ -688,10 +731,20 @@ export function TableDataGrid({
 
   // Traces: BASED-LANCE-SEARCH-UI — offer only the modes this table can run. Unknown (indexes not
   // loaded, no page yet) leaves a mode on; the server error still explains a miss.
-  const hasFts = tab.indexes == null ? null : tab.indexes.some((i) => /INVERTED|FTS/i.test(i.typeDesc));
+  const needsTextIndex = capabilities?.textSearchNeedsIndex === true;
+  const engineModes = capabilities?.searchModes;
+  const modes = engineModes ? SEARCH_MODES.filter((m) => engineModes.includes(m.id)) : SEARCH_MODES;
+  const hasFts = engineModes?.includes("text") === false
+    ? false
+    : needsTextIndex
+    ? tab.indexes == null ? null : tab.indexes.some((i) => /INVERTED|FTS/i.test(i.typeDesc))
+    : page ? page.columns.some((c) => !c.isVector && /text|char|tsvector/i.test(c.type)) : null;
+  const vectorIndexes = tab.indexes?.filter((i) => i.distanceType).map((i) => i.typeDesc) ?? [];
+  const hasHnsw = vectorIndexes.some((t) => /HNSW/i.test(t));
+  const hasIvf = vectorIndexes.some((t) => /IVF/i.test(t));
   const hasVectorColumn = page ? vectorColumnOptions.length > 0 : null;
-  const modeBlock = (m: LanceSearchMode): string | null => {
-    if ((m === "text" || m === "hybrid") && hasFts === false) return "Needs a full-text index on a text column";
+  const modeBlock = (m: SearchMode): string | null => {
+    if ((m === "text" || m === "hybrid") && hasFts === false) return needsTextIndex ? "Needs a full-text index on a text column" : "Needs a text column";
     if ((m === "vector" || m === "hybrid") && hasVectorColumn === false) return "Needs a vector column";
     return null;
   };
@@ -734,7 +787,7 @@ export function TableDataGrid({
   // Candidate "document text" columns for the reranker — the table's string columns (from the
   // browsed page, which always has the base schema; search results add score columns).
   const rerankColumnOptions = useMemo(
-    () => (page?.columns ?? []).filter((c) => /utf8|string/i.test(c.type)).map((c) => c.name),
+    () => (page?.columns ?? []).filter((c) => !c.isVector && /utf8|string|text|char/i.test(c.type)).map((c) => c.name),
     [page?.columns],
   );
 
@@ -750,6 +803,9 @@ export function TableDataGrid({
       reset: () => setEmbeddingProfileId(defaultEmbeddingId),
     });
   if (hasEmbedding && vectorColumn) tuningChips.push({ key: "vcol", name: "vector column", label: `vector ${vectorColumn}`, reset: () => setVectorColumn("") });
+  if (hasEmbedding && distanceType) tuningChips.push({ key: "metric", name: "distance", label: `distance ${distanceType}`, reset: () => setDistanceType("") });
+  if (hasEmbedding && ef.trim()) tuningChips.push({ key: "ef", name: "HNSW candidates", label: `HNSW candidates ${ef.trim()}`, reset: () => setEf("") });
+  if (hasEmbedding && nprobes.trim()) tuningChips.push({ key: "probes", name: "IVF probes", label: `IVF probes ${nprobes.trim()}`, reset: () => setNprobes("") });
   if (hasEmbedding && minScoreText.trim()) tuningChips.push({ key: "min", name: "min score", label: `min score ${minScoreText.trim()}`, reset: () => setMinScoreText("") });
   if (hasEmbedding && maxGapText.trim()) tuningChips.push({ key: "gap", name: "max gap", label: `max gap ${maxGapText.trim()}`, reset: () => setMaxGapText("") });
   if (hasEmbedding && rerankerProfileId !== defaultRerankerId)
@@ -773,13 +829,16 @@ export function TableDataGrid({
     setSelection(undefined);
     onCellTextChange?.(null);
     try {
-      const res = await runLanceSearch({
+      const res = await searchTable({
         schema: tab.schema || undefined,
         table: tab.table,
         mode: searchMode,
         query: query.trim() || undefined,
         where: whereText.trim() || undefined,
         vectorColumn: hasEmbedding && vectorColumn ? vectorColumn : undefined,
+        distanceType: hasEmbedding && distanceType ? distanceType : undefined,
+        ef: hasEmbedding ? numOrUndef(ef) : undefined,
+        nprobes: hasEmbedding ? numOrUndef(nprobes) : undefined,
         // Core caps Keep at the pool, so without a reranker the pool grows to fit Keep.
         candidatePool: hasReranker ? numOrUndef(candidatePool) : Math.max(Number(DEFAULT_POOL), numOrUndef(keepSize) ?? 0),
         keepSize: numOrUndef(keepSize),
@@ -823,7 +882,7 @@ export function TableDataGrid({
                 className="shrink-0 flex items-center gap-1 px-2 h-[26px] rounded border border-brass-soft/60 bg-brass/10 text-brass hover:bg-brass/20"
                 title={`Search mode: ${currentMode.label}`}
                 label={`Search mode: ${currentMode.short}`}
-                items={SEARCH_MODES.map((m) => {
+                items={modes.map((m) => {
                   const blocked = modeBlock(m.id);
                   return {
                     label: m.short,
@@ -927,7 +986,7 @@ export function TableDataGrid({
                     placeholder={wherePlaceholder(tab.columns)}
                     value={whereText}
                     onChange={(e) => setWhereText(e.target.value)}
-                    title="LanceDB filter predicate applied before the search"
+                    title="Filter applied before the search, written as an SQL condition"
                   />
                 </label>
                 <label className={tuneLabel}>
@@ -972,6 +1031,34 @@ export function TableDataGrid({
                         </option>
                       ))}
                     </select>
+                  </label>
+                )}
+                {hasEmbedding && (
+                  <label className={tuneLabel}>
+                    <span className="text-muted">Distance</span>
+                    <select
+                      className={`${tuneField} pr-7`}
+                      value={distanceType}
+                      onChange={(e) => setDistanceType(e.target.value as typeof distanceType)}
+                      title="How to measure closeness. Auto uses the vector index's own measure; another one does not use the index"
+                    >
+                      <option value="">Auto</option>
+                      <option value="cosine">Cosine</option>
+                      <option value="l2">L2</option>
+                      <option value="dot">Dot</option>
+                    </select>
+                  </label>
+                )}
+                {hasEmbedding && hasHnsw && (
+                  <label className={tuneLabel}>
+                    <span className="text-muted">HNSW candidates</span>
+                    <input className={`${tuneField} w-14`} value={ef} onChange={(e) => setEf(e.target.value)} title="How many candidates the HNSW index looks at (ef). More finds better matches but is slower" />
+                  </label>
+                )}
+                {hasEmbedding && hasIvf && (
+                  <label className={tuneLabel}>
+                    <span className="text-muted">IVF probes</span>
+                    <input className={`${tuneField} w-14`} value={nprobes} onChange={(e) => setNprobes(e.target.value)} title="How many partitions of the IVF index to search (nprobes). More finds better matches but is slower" />
                   </label>
                 )}
                 {hasEmbedding && (
@@ -1083,10 +1170,19 @@ export function TableDataGrid({
             </button>
             <span className="text-faint font-mono">
               {rangeLabel}
-              {tab.rowCount != null && page && page.rows.length > 0 && ` of ${tab.rowCount.toLocaleString()}`}
+              {!tab.link && tab.rowCount != null && page && page.rows.length > 0 && ` of ${tab.rowCount.toLocaleString()}`}
             </span>
             {/* Traces: BASED-LANCE-SCAN, BASED-AGENT-SHOW-RESULTS — the browse predicate is visible
                 and clearable, so a filtered grid never silently looks like the whole table. */}
+            {tab.link && (
+              <button
+                className="rounded-full border border-brass px-2 py-px text-[length:var(--fs-xs)] text-brass hover:bg-brass/10 font-mono max-w-[24rem] truncate"
+                title={`Only the linked rows: ${describeLink(tab.link)} — click to show all rows`}
+                onClick={() => (pendingCount > 0 ? showGateNotice() : useStore.getState().clearTableLink(tab.id))}
+              >
+                {describeLink(tab.link)} · clear
+              </button>
+            )}
             {browseWhere && (
               <button
                 className="rounded-full border border-brass px-2 py-px text-[length:var(--fs-xs)] text-brass hover:bg-brass/10 font-mono max-w-[24rem] truncate"
@@ -1126,10 +1222,10 @@ export function TableDataGrid({
                 className="shrink-0 w-56 flex items-center justify-between gap-2 px-2 py-1 rounded border border-line bg-ink-950 text-muted hover:border-brass-soft cursor-text disabled:opacity-50 disabled:cursor-not-allowed"
                 disabled={!anyModeRuns}
                 aria-keyshortcuts="Control+F"
-                title={anyModeRuns ? `Search this table (${accel("F")})` : "Search needs a vector column or a full-text index"}
+                title={anyModeRuns ? `Search this table (${accel("F")})` : `Search needs a vector column or a ${needsTextIndex ? "full-text index" : "text column"}`}
                 onClick={openSearch}
               >
-                <span>{anyModeRuns ? "Search rows…" : "No search index"}</span>
+                <span>{anyModeRuns ? "Search rows…" : needsTextIndex ? "No search index" : "Nothing to search"}</span>
                 {anyModeRuns && <span className="text-[length:var(--fs-xs)] text-faint font-mono">{accel("F")}</span>}
               </button>
             )}
@@ -1169,7 +1265,7 @@ export function TableDataGrid({
 
             <div className="flex-1" />
 
-            {page && <GridToolbarActions actions={exportActions} onFitColumns={() => fitFnRef.current()} />}
+            {page && <GridToolbarActions actions={exportActions} full={full} onFitColumns={() => fitFnRef.current()} />}
 
             {editable && pendingCount > 0 && <span className="text-brass font-mono text-[length:var(--fs-sm)]">{pendingCount} pending</span>}
             {editable && (
@@ -1258,7 +1354,7 @@ export function TableDataGrid({
           />
         )}
       </div>
-      {ctxMenu && <GridContextMenu x={ctxMenu.x} y={ctxMenu.y} actions={exportActions} onClose={() => setCtxMenu(null)} />}
+      {ctxMenu && <GridContextMenu x={ctxMenu.x} y={ctxMenu.y} actions={exportActions} links={linksAt(ctxMenu.cell)} onClose={() => setCtxMenu(null)} />}
       {importOpen && page && (
         <ImportCsvDialog
           schema={tab.schema}

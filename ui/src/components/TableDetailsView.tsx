@@ -104,7 +104,7 @@ function IndexSection({ indexes, isVectorEngine }: { indexes: TableIndex[]; isVe
   const hasMetric = indexes.some((i) => i.distanceType);
   const headers = isVectorEngine
     ? ["Name", "Type", "Columns", ...(hasMetric ? ["Metric"] : []), "Rows indexed", "Rows not indexed"]
-    : ["Name", "Type", "Key columns", "Included", "Filter"];
+    : ["Name", "Type", "Key columns", ...(hasMetric ? ["Metric"] : []), "Included", "Filter"];
   return (
     <div className="mx-5 mb-4">
       <div className="ledger-label mb-1.5">Indexes</div>
@@ -137,9 +137,9 @@ function IndexSection({ indexes, isVectorEngine }: { indexes: TableIndex[]; isVe
               <td className={`${td} font-mono text-paper-dim`}>
                 {i.keyColumns.map((k) => `${k.name}${k.descending ? " desc" : ""}`).join(", ")}
               </td>
+              {hasMetric && <td className={`${td} text-muted`}>{i.distanceType ?? ""}</td>}
               {isVectorEngine ? (
                 <>
-                  {hasMetric && <td className={`${td} text-muted`}>{i.distanceType ?? ""}</td>}
                   <td className={`${td} font-mono text-paper-dim`}>{i.numIndexedRows?.toLocaleString() ?? ""}</td>
                   <td className={`${td} font-mono ${i.numUnindexedRows ? "text-warn" : "text-faint"}`}>
                     {i.numUnindexedRows?.toLocaleString() ?? ""}
@@ -392,13 +392,14 @@ function TableTabError({ tab }: { tab: TableTabState }) {
 
 export function TableDetailsView({ tab }: { tab: TableTabState }) {
   const setTableView = useStore((s) => s.setTableView);
+  const openDesignTab = useStore((s) => s.openDesignTab);
   const linkedSqlTab = useStore((s) => s.tabs.find((t) => t.kind === "query" && t.parentTabId === tab.id));
   const capabilities = useStore((s) => s.capabilities);
   const sqlCapable = capabilities?.sql ?? true;
   const searchCapable = capabilities?.search ?? false;
 
   // Traces: BASED-EMBED-UI — the Embeddings sub-view exists only where it can work: a search-
-  // capable engine (LanceDB) and a table that actually has a vector column.
+  // capable connection and a table that actually has a vector column.
   const embedCapable = searchCapable && (tab.columns?.some((c) => c.isVector) ?? false);
 
   const views: Array<{ id: TableViewId; label: string }> = [
@@ -429,6 +430,11 @@ export function TableDetailsView({ tab }: { tab: TableTabState }) {
         <div className="flex items-center gap-1.5">
           <Tabs label="Table view" tabs={views} value={tab.view} onChange={(v) => setTableView(tab.id, v)} />
           {capabilities?.script && <ScriptDropdown schema={tab.schema} name={tab.table} type={tab.objectType} />}
+          {capabilities?.tableDesign && tab.objectType === "table" && (
+            <IconButton title="Edit table" aria-label="Edit table" className="text-faint hover:text-brass" onClick={() => openDesignTab(tab.schema, tab.table)}>
+              ✎
+            </IconButton>
+          )}
         </div>
       </div>
 
@@ -450,7 +456,7 @@ export function TableDetailsView({ tab }: { tab: TableTabState }) {
         >
           {tab.view === "sql" && linkedSqlTab?.kind === "query" && <QueryTabView key={linkedSqlTab.id} tab={linkedSqlTab} />}
           {tab.view === "data" && <DataView key={tab.id} tab={tab} searchCapable={searchCapable} />}
-          {tab.view === "details" && <ColumnsTable tab={tab} isVectorEngine={searchCapable} />}
+          {tab.view === "details" && <ColumnsTable tab={tab} isVectorEngine={capabilities?.engine === "lancedb"} />}
           {tab.view === "embeddings" && embedCapable && <EmbeddingsView key={tab.id} tab={tab} />}
         </ErrorBoundary>
       )}

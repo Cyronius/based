@@ -1,4 +1,5 @@
 // Type-only imports, so the scripter/dialect ↔ types cycle is erased at build time.
+import type { ParamValues } from "@based/sql";
 import type { SqlDialect } from "./dialect";
 import type { LanceColumnSpec } from "./lanceSchema";
 import type { ScriptAction, ScriptInput } from "./scripter";
@@ -17,11 +18,15 @@ export type AuthType =
   // and external-browser SSO needs no stored secret at all.
   | "snowflake-password"
   | "snowflake-keypair"
-  | "snowflake-oauth";
+  | "snowflake-oauth"
+  | "sqlite-file"
+  | "postgres-password"
+  | "mysql-password"
+  | "faiss-file";
 
 /** Which database engine a connection targets. Absent on legacy configs → treated as "mssql"
  *  (see engineOf in adapterFactory). Never read cfg.engine directly; always go through engineOf. */
-export type DbEngine = "mssql" | "lancedb" | "snowflake";
+export type DbEngine = "mssql" | "lancedb" | "snowflake" | "sqlite" | "postgres" | "mysql" | "faiss";
 
 // Traces: BASED-AGENT-SURFACE-VARIANT — the engine alone doesn't determine what a connection can
 // do: the three LanceDB shapes differ on SQL, on folder qualification, and on what a table name
@@ -32,7 +37,11 @@ export type ConnectionVariant =
   | "lancedb-local"
   | "lancedb-basefolder"
   | "lancedb-cloud"
-  | "snowflake";
+  | "snowflake"
+  | "sqlite"
+  | "postgres"
+  | "mysql"
+  | "faiss";
 
 export interface ConnectionConfig {
   id: string;
@@ -66,6 +75,20 @@ export interface ConnectionConfig {
 export interface ConnectionInput extends Omit<ConnectionConfig, "id" | "createdAt" | "updatedAt"> {
   id?: string;
   secret?: string;
+  /** The SSH password, key passphrase, or proxy password; stored apart from the settings like `secret`. */
+  tunnelSecret?: string;
+}
+
+/** Traces: BASED-TUNNEL-HOST-KEY */
+export interface HostKeyInfo {
+  host: string;
+  port: number;
+  type: string;
+  fingerprint: string;
+  /** The key in base64: what the user trusts, and what later connections compare. */
+  key: string;
+  /** The fingerprint that was trusted before, when the key changed. */
+  known: string | null;
 }
 
 export type DbObjectType = "table" | "view" | "procedure" | "function";
@@ -86,12 +109,12 @@ export interface TableColumn {
   isPrimaryKey: boolean;
   isForeignKey: boolean;
   fkTarget: string | null;
-  /** Vector-engine metadata (LanceDB). Absent/false for relational columns. */
+  /** Vector metadata (LanceDB, pgvector). Absent/false for other columns. */
   isVector?: boolean;
   /** Fixed-size-list length, e.g. 768 or 1536. */
   vectorDimension?: number | null;
   /** ANN index distance metric, if the column is indexed. */
-  vectorMetric?: "l2" | "cosine" | "dot" | null;
+  vectorMetric?: "l2" | "cosine" | "dot" | "l1" | null;
   /** Element type of a vector column, e.g. "float32". */
   elementType?: string | null;
 }
@@ -122,8 +145,8 @@ export type QueryChunk =
   | { type: "resultset"; columns: ColumnInfo[] }
   | { type: "rows"; rows: WireValue[][] }
   | { type: "resultsetEnd"; rowCount: number; truncated: boolean }
-  | { type: "plan"; format: "showplan-xml"; xml: string }
-  | { type: "plan"; format: "duckdb-json"; json: string }
+  | { type: "plan"; format: "showplan-xml"; xml: string; estimated?: boolean }
+  | { type: "plan"; format: "duckdb-json"; json: string; estimated?: boolean }
   | { type: "message"; text: string }
   /** `line` is batch-relative, `textLine` is in the submitted text; `statement` = the script stopped there, `batch` = later batches still ran. */
   | {
@@ -140,7 +163,21 @@ export type QueryChunk =
     }
   | { type: "cancelled" }
   /** `statementCount`: how many statements (or GO batches) the text held, when the engine split it. */
-  | { type: "done"; durationMs: number; status: "ok" | "error" | "cancelled"; statementCount?: number };
+  | {
+      type: "done";
+      durationMs: number;
+      status: "ok" | "error" | "cancelled";
+      statementCount?: number;
+      /** How the run left the tab's session (BASED-TAB-TRANSACTION); absent when the run had no session. */
+      transaction?: TransactionState;
+    };
+
+/** "manual": the first statement opens a transaction, and only Commit or Rollback ends it. */
+export type TransactionMode = "auto" | "manual";
+export interface TransactionState {
+  mode: TransactionMode;
+  open: boolean;
+}
 
 /** Per-run overrides for execute(). `capturePlan`/`captureStats` wrap the batch with
  *  SET STATISTICS XML/IO/TIME ON; `rowCap` overrides the adapter's default row cap
@@ -148,7 +185,15 @@ export type QueryChunk =
 export interface ExecuteOptions {
   capturePlan?: boolean;
   captureStats?: boolean;
+  /** Ask for the plan of each statement and run none of them. */
+  estimate?: boolean;
   rowCap?: number;
+  /** Ask the engine itself to refuse writes. Engines without such a mode ignore it. */
+  readOnly?: boolean;
+  /** Send whole binary values and vectors, not previews. For a file, never for the grid. */
+  fullValues?: boolean;
+  /** Values for the placeholders in the text (BASED-QUERY-PARAMS). Without them the text runs as it is. */
+  params?: ParamValues;
 }
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "reconnecting";
@@ -156,6 +201,19 @@ export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "re
 export interface QueryExecution {
   cancel(): void;
   completion: Promise<{ status: "ok" | "error" | "cancelled"; durationMs: number }>;
+}
+
+/** One query tab's own database session (BASED-TAB-SESSION). Opens on the first run. */
+export interface QuerySession {
+  readonly transaction: TransactionState;
+  /** Throws when a run is still active. */
+  execute(sql: string, onChunk: (chunk: QueryChunk) => void, opts?: ExecuteOptions): QueryExecution;
+  /** Throws when a transaction is open. */
+  setMode(mode: TransactionMode): Promise<TransactionState>;
+  commit(): Promise<TransactionState>;
+  rollback(): Promise<TransactionState>;
+  /** Cancels a run and drops the connection, which rolls back an open transaction. */
+  close(): Promise<void>;
 }
 
 /** A parameterized command for the transactional write path. `value` is the JSON-safe wire form;
@@ -206,7 +264,7 @@ export interface TableIndex {
   // is the usual explanation for "search got slow" or "search can't find a row I just added": those
   // rows are scanned exactly (or missed) rather than served from the ANN index.
   /** ANN distance metric, when the index is a vector index. */
-  distanceType?: "l2" | "cosine" | "dot" | null;
+  distanceType?: "l2" | "cosine" | "dot" | "l1" | null;
   numIndexedRows?: number | null;
   numUnindexedRows?: number | null;
   /** Sub-index count (LanceDB splits large indices). */
@@ -290,6 +348,7 @@ export interface TestResult {
   error?: string;
   serverVersion?: string;
   identity?: string;
+  hostKey?: HostKeyInfo;
 }
 
 /** A search result set: column metadata plus rows (vector cells summarized as {$:"vec"}). Score
@@ -299,7 +358,7 @@ export interface SearchRows {
   rows: WireValue[][];
 }
 
-export type LanceSearchMode = "text" | "vector" | "hybrid";
+export type SearchMode = "text" | "vector" | "hybrid";
 
 /** A resolved (secret-fetched) embedding backend — never carries a bare profile id past the server
  *  route boundary; the wire request only ever has `embeddingProfileId`. */
@@ -344,12 +403,12 @@ export interface RerankerRunOptions {
  *  *ids*, not resolved secrets. Vector (semantic), full-text (keyword), and hybrid search all go
  *  through this one shape; `where` is an engine filter predicate, not SQL DML, and applies to all
  *  three modes. */
-export interface LanceSearchRequest {
+export interface SearchRequest {
   /** Base-folder name (the `folder` the agent passes) — disambiguates a table name that exists in
    *  more than one folder. Ignored on single-database and cloud connections. */
   schema?: string;
   table: string;
-  mode: LanceSearchMode;
+  mode: SearchMode;
   /** Text query. Required for text/hybrid; for vector mode, required unless `vector` is given. */
   query?: string;
   /** Raw query embedding. If given for vector/hybrid, `embeddingProfileId` is not consulted. */
@@ -400,9 +459,9 @@ export interface LanceSearchRequest {
   distanceRangeUpper?: number;
 }
 
-/** Adapter-level params: same shape as LanceSearchRequest, but with resolved embedding/reranker
+/** Adapter-level params: same shape as SearchRequest, but with resolved embedding/reranker
  *  backends instead of ids. Only server.ts (and the agent tools) build this from a request. */
-export interface LanceSearchParams extends Omit<LanceSearchRequest, "embeddingProfileId" | "rerankerProfileId"> {
+export interface SearchParams extends Omit<SearchRequest, "embeddingProfileId" | "rerankerProfileId"> {
   embeddingProfile?: ResolvedEmbeddingProfile;
   rerankerProfile?: ResolvedRerankerProfile;
 }
@@ -436,11 +495,129 @@ export interface VectorSampleResult {
  *  these rather than assuming every engine supports SQL or writes. `execute`/`runCommands` still
  *  exist on every adapter, but on an engine that lacks a capability they return a graceful error
  *  (an error QueryChunk / a CommandResult with `error`) rather than doing work. */
+// Traces: BASED-TABLE-DESIGN
+export interface DesignColumn {
+  /** Stays the same when the name changes; indexes and keys point to it. */
+  id: string;
+  /** The name in the database, or null for a new column. */
+  was: string | null;
+  name: string;
+  /** As the engine writes it, such as "varchar(50)". */
+  type: string;
+  nullable: boolean;
+  /** An SQL expression, or "" for none. */
+  default: string;
+  identity: boolean;
+  /** The expression of a computed column. The form can only rename or remove it. */
+  computed: string | null;
+  /** Engine text that a changed definition must not lose, such as ON UPDATE or a comment. */
+  keep?: string;
+  /** The same for text types only: character set and collation. */
+  textKeep?: string;
+  defaultName?: string;
+}
+
+export interface DesignIndex {
+  id: string;
+  was: string | null;
+  name: string;
+  columns: Array<{ column: string; descending: boolean }>;
+  unique: boolean;
+  /** Set when the index has more than the form can show. It can stay or go. */
+  locked: string | null;
+  constraint?: boolean;
+  keep?: string;
+}
+
+export interface DesignForeignKey {
+  id: string;
+  was: string | null;
+  name: string;
+  columns: string[];
+  refSchema: string;
+  refTable: string;
+  refColumns: string[];
+  onDelete: string;
+  onUpdate: string;
+  keep?: string;
+}
+
+export interface TableDesign {
+  schema: string;
+  name: string;
+  columns: DesignColumn[];
+  primaryKey: string[];
+  primaryKeyName: string | null;
+  primaryKeyKeep?: string;
+  indexes: DesignIndex[];
+  foreignKeys: DesignForeignKey[];
+  /** SQLite: the text of the table, its indexes, and its triggers, for a rebuild. */
+  source?: { table: string; others: Array<{ name: string; sql: string }>; foreignKeys: boolean };
+  /** Rules that stay as they are. */
+  notes?: string[];
+}
+
+/** Traces: BASED-EXPLORER-CATALOG */
+export type CatalogKind = "index" | "trigger" | "sequence" | "synonym" | "type";
+
+export interface CatalogObject {
+  type: CatalogKind;
+  schema: string;
+  name: string;
+  /** The table of an index or a trigger. */
+  table: string | null;
+  detail: string | null;
+}
+
+// Traces: BASED-SESSION-MONITOR
+export interface ServerSessionInfo {
+  id: string;
+  /** Tells two sessions with the same id apart, because a server can use an id again. */
+  token: string;
+  user: string;
+  host: string | null;
+  program: string | null;
+  database: string | null;
+  state: "running" | "waiting" | "idle" | "idle in transaction" | "unknown";
+  waitingFor: string | null;
+  blockedBy: string[];
+  inTransaction: boolean;
+  /** How long the session has been in this state. */
+  seconds: number | null;
+  /** The statement that runs, or the last one. */
+  sql: string | null;
+}
+
+export interface ServerActivity {
+  sessions: ServerSessionInfo[];
+  /** What this account cannot see. */
+  note: string | null;
+}
+
+export interface ServerLock {
+  object: string;
+  kind: string;
+  mode: string;
+  granted: boolean;
+  count: number;
+}
+
+export interface StopSession {
+  id: string;
+  token: string;
+  /** "cancel" stops the statement; "end" also closes the session. */
+  how: "cancel" | "end";
+}
+
 export interface EngineCapabilities {
   /** Arbitrary SQL via execute() and the raw-SQL editor. */
   sql: boolean;
   /** Vector / keyword / hybrid search via search(). */
   search: boolean;
+  /** The searches this engine can run. Default: all three. */
+  searchModes?: SearchMode[];
+  /** Keyword search cannot run without a full-text index. */
+  textSearchNeedsIndex?: boolean;
   /** Row writes via runCommands() / the editable grid. */
   write: boolean;
   /** Table creation via the adapter's createTable() (BASED-LANCE-CREATE-TABLE). Deliberately
@@ -472,8 +649,16 @@ export interface EngineCapabilities {
   countRows: boolean;
   /** takeRows() (fetch by key values) is implemented. */
   takeByKey: boolean;
+  /** openSession() is implemented: each query tab has its own session and can hold a transaction. */
+  transactions: boolean;
   /** getIndexes() is implemented — what makes "IVF or HNSW?" a lookup instead of a guess. */
   indexIntrospect: boolean;
+  /** getTableDesign() is implemented, and designSql() knows the dialect. */
+  tableDesign?: boolean;
+  /** The kinds that listCatalog() and catalogDdl() know. Absent: none. */
+  catalog?: CatalogKind[];
+  /** The ways to stop another session. Absent: the engine has no session list. */
+  stopSession?: Array<StopSession["how"]>;
 }
 
 export interface DatabaseAdapter {
@@ -498,7 +683,7 @@ export interface DatabaseAdapter {
   readTablePage(
     schema: string,
     table: string,
-    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[]; where?: string },
+    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[]; where?: string; fullValues?: boolean },
   ): Promise<TablePage>;
   /** Row count, optionally narrowed. Present when `capabilities.countRows` is true. `where` is the
    *  engine predicate (LanceDB); `filters` is the structured, parameterized form (SQL Server).
@@ -523,9 +708,20 @@ export interface DatabaseAdapter {
    *  rebuild it from catalog rows, and this keeps scripter.ts from growing a dialect per engine.
    *  Traces: BASED-SNOWFLAKE-SCRIPT. */
   scriptObject?(input: ScriptInput, action: ScriptAction): Promise<string>;
+  /** Traces: BASED-TABLE-DESIGN. Present when `capabilities.tableDesign` is true. */
+  getTableDesign?(schema: string, name: string): Promise<TableDesign>;
+  /** Traces: BASED-EXPLORER-CATALOG. Indexes that a key made are left out: they belong to the table. */
+  listCatalog?(kind: CatalogKind): Promise<CatalogObject[]>;
+  catalogDdl?(object: CatalogObject): Promise<{ create: string; drop: string }>;
+  /** Traces: BASED-SESSION-MONITOR. Present when `capabilities.stopSession` is. */
+  listSessions?(): Promise<ServerActivity>;
+  listLocks?(sessionId: string): Promise<ServerLock[]>;
+  stopSession?(target: StopSession): Promise<void>;
   /** Bulk tables + FK edges for the ER diagram (BASED-RELATIONS). Present when
    *  capabilities.relations is true. */
   getRelations?(schemaFilter?: string): Promise<RelationsGraph>;
+  /** The foreign keys from and to one table. Without it, callers filter getRelations(). */
+  getTableRelations?(schema: string, table: string): Promise<RelationsForeignKey[]>;
   /** Stored procedure / function parameter list. Present when capabilities.sql is true. */
   getRoutineParameters?(schema: string, name: string): Promise<RoutineParameter[]>;
   /** Run parameterized commands in a single all-or-nothing transaction. On an engine without `write`
@@ -533,15 +729,17 @@ export interface DatabaseAdapter {
   runCommands(commands: DbCommand[]): Promise<CommandResult>;
   /** Stream a query. On an engine without `sql` capability this emits an error chunk rather than running. */
   execute(sql: string, onChunk: (chunk: QueryChunk) => void, opts?: ExecuteOptions): QueryExecution;
+  /** A session for one query tab. Present when `capabilities.transactions` is true. */
+  openSession?(): QuerySession;
   /** Unified vector/keyword/hybrid search, with based-side prefiltering, optional external
    *  reranking, and floor/delta score filtering. Present when capabilities.search is true. */
-  search?(params: LanceSearchParams): Promise<SearchRows>;
+  search?(params: SearchParams): Promise<SearchRows>;
   /** Create an empty table with an explicit schema. Present when `capabilities.createTable` is
    *  true. `folder` targets (or creates) a base-folder sub-database on connections that have them
    *  (BASED-LANCE-CREATE-TABLE). */
   createTable?(spec: { name: string; folder?: string; columns: LanceColumnSpec[] }): Promise<{ columns: TableColumn[] }>;
   /** Full-precision sample of one vector column for the Embeddings visualization
-   *  (BASED-EMBED-VECTORS). Present only on engines that store vectors (LanceDB). */
+   *  (BASED-EMBED-VECTORS). Present only on engines that store vectors. */
   readVectorSample?(
     schema: string,
     table: string,

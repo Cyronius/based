@@ -10,5 +10,6 @@ console.log(
     lance: hit(/lanceAdapter|@lancedb/i).length,
     duckdb: hit(/lanceSql|@duckdb/i).length,
     snowflake: hit(/snowflakeAdapter|[\/]node_modules[\/].*snowflake-sdk/i).length,
+    servers: hit(/pgAdapter|mysqlAdapter|db[\\/]tunnel\.ts|[\\/]node_modules[\\/](pg|mysql2|ssh2)[\\/]/i).length,
   }),
 );

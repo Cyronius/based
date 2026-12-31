@@ -5,6 +5,7 @@ import { TSQL_DIALECT } from "../db/dialect";
 import { MSSQL_PERSONA, mssqlBriefing } from "../agent/tools/mssql";
 import { TSQL_KEYWORDS } from "../lsp/keywords";
 import type { EngineDescriptor } from "./descriptor";
+import { TUNNEL_FIELDS } from "./tunnelFields";
 
 export const MSSQL_ENGINE: EngineDescriptor = {
   profile: {
@@ -33,6 +34,7 @@ export const MSSQL_ENGINE: EngineDescriptor = {
       },
       { key: "encrypt", label: "Encrypt connection", kind: "checkbox", default: true },
       { key: "trustServerCertificate", label: "Trust server certificate", kind: "checkbox", default: false },
+      ...TUNNEL_FIELDS,
     ],
     authModes: [
       { id: "entra-interactive", label: "Microsoft Entra (interactive)", secretLabel: null },
@@ -50,6 +52,7 @@ export const MSSQL_ENGINE: EngineDescriptor = {
     },
     subtitleField: "server",
     quote: { open: "[", close: "]", escape: "]]" },
+    dialect: "tsql",
     defaultCapabilities: {
       sql: true,
       search: false,
@@ -65,13 +68,14 @@ export const MSSQL_ENGINE: EngineDescriptor = {
       structuredFilters: true,
       countRows: true,
       takeByKey: false,
+      transactions: true,
       indexIntrospect: true,
     },
   },
   dialect: TSQL_DIALECT,
   loadAdapter: async (cfg, getSecret, opts) => {
     const { MssqlAdapter } = await import("../db/mssqlAdapter");
-    return new MssqlAdapter(cfg, getSecret, { database: opts?.database });
+    return new MssqlAdapter(cfg, getSecret, { database: opts?.database, tunnel: opts?.tunnel });
   },
   briefing: mssqlBriefing,
   persona: MSSQL_PERSONA,
@@ -80,14 +84,14 @@ export const MSSQL_ENGINE: EngineDescriptor = {
   // adapter, so every auth type works (Entra included). listAllColumns is an MssqlAdapter method,
   // not part of the engine-agnostic DatabaseAdapter, so the structural cast lives here.
   loadLsp: async (adapter, send) => {
-    const { MssqlLspServer } = await import("../lsp/mssqlLsp");
+    const { SqlLspServer } = await import("../lsp/sqlLsp");
     const source = adapter as typeof adapter & {
       listAllColumns(): Promise<Array<{ schema: string; table: string; column: string; type: string; isPrimaryKey: boolean }>>;
     };
-    return new MssqlLspServer(
+    return new SqlLspServer(
       { listObjects: () => adapter.listObjects(), listAllColumns: () => source.listAllColumns() },
       send as never,
-      TSQL_KEYWORDS,
+      { dialect: TSQL_DIALECT, keywords: TSQL_KEYWORDS },
     );
   },
   agentProse: {

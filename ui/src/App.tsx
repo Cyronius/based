@@ -11,15 +11,24 @@ import { TableDetailsView } from "./components/TableDetailsView";
 import { RoutineDetailsView } from "./components/RoutineDetailsView";
 import { DiagramView } from "./components/DiagramView";
 import { DocsView } from "./components/DocsView";
+import { TableDesignView } from "./components/TableDesignView";
 import { ErrorBoundary, ErrorPanel, panelBtn } from "./components/ErrorBoundary";
 import { RightRail } from "./components/RightRail";
 import { toggleCapi } from "./railLayout";
 import { StatusBar } from "./components/StatusBar";
 import { ConnectionDialog } from "./components/ConnectionDialog";
+import { GoToObjectDialog } from "./components/GoToObjectDialog";
 import { NewTableDialog } from "./components/NewTableDialog";
+import { TransferDialog } from "./components/TransferDialog";
 import { CloseConfirmDialog } from "./components/CloseConfirmDialog";
+import { ParamsDialog } from "./components/ParamsDialog";
+import { SavedQueryDialog } from "./components/SavedQueryDialog";
+import { SessionsView } from "./components/SessionsView";
+import { TransactionConfirmDialog } from "./components/TransactionConfirmDialog";
+import { HostKeyDialog } from "./components/HostKeyDialog";
 import { ConnectFailureBanner } from "./components/ConnectFailureBanner";
 import { runFromEditor } from "./editorRun";
+import { isDatabaseFile } from "./lib/databaseFile";
 import { IconButton } from "./components/IconButton";
 
 // BASED-OPEN-SQL-ARGV: a window created for an OS file-open carries one `open=<path>` hash param
@@ -62,8 +71,18 @@ async function drainFileOpens(): Promise<void> {
   }
 }
 
+let bootDatabaseOpened = false;
+
+// BASED-SQLITE-FILE-OPEN: the shell gives each database file its own window.
+async function openBootDatabase(): Promise<void> {
+  const path = bootOpenPaths.find(isDatabaseFile);
+  if (!path || bootDatabaseOpened) return;
+  bootDatabaseOpened = true;
+  await useStore.getState().openDatabaseFile(path).catch((err: unknown) => useStore.getState().setBanner(err instanceof Error ? err.message : String(err)));
+}
+
 function queueFileOpens(paths: string[]): void {
-  for (const p of paths) if (p && !pendingFileOpens.includes(p)) pendingFileOpens.push(p);
+  for (const p of paths) if (p && !isDatabaseFile(p) && !pendingFileOpens.includes(p)) pendingFileOpens.push(p);
   void drainFileOpens();
 }
 
@@ -122,6 +141,9 @@ export function App() {
   const banner = useStore((s) => s.banner);
   const setBanner = useStore((s) => s.setBanner);
 
+  // Traces: BASED-SAVED-QUERIES
+  useEffect(() => void useStore.getState().loadSavedQueries(), [activeConnectionId]);
+
   useEffect(() => {
     void loadSettings();
     // BASED-ENGINE-PROFILE-WIRE: the engine catalog drives the connection dialog, the object tree
@@ -131,7 +153,7 @@ export function App() {
     void loadRerankerProfiles();
     void loadAiProfiles();
     // BASED-WINDOW-RESTORE: reconnect to whatever this window last showed, once connections are loaded.
-    void loadConnections().then(() => void restoreWindow());
+    void loadConnections().then(restoreWindow).then(openBootDatabase);
     const es = openEvents((event) => {
       if (event.type === "open-files") {
         // BASED-SQL-OPEN-TARGET: the shell routed a file-open batch to this window via core.
@@ -185,6 +207,9 @@ export function App() {
       if (e.key === "F5" || (e.key === "Enter" && isAccel(e))) {
         e.preventDefault();
         if (tab) runFromEditor(tab.id, e.key === "F5" ? "all" : "statement");
+      } else if (e.key.toLowerCase() === "l" && isAccel(e) && !e.shiftKey) {
+        e.preventDefault();
+        if (tab) runFromEditor(tab.id, "all", { estimate: true });
       } else if (e.key.toLowerCase() === "s" && isAccel(e)) {
         e.preventDefault();
         if (tab) void state.saveTab(tab.id, { as: e.shiftKey });
@@ -255,9 +280,18 @@ export function App() {
       // Scrolling up is a negative deltaY and means bigger text.
       state.setFontScale(state.fontScale - steps * FONT_SCALE_STEP);
     };
+    // Capture phase, because vim mode uses Ctrl+P itself.
+    const onGoTo = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "p" || !isAccel(e) || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!document.querySelector('[role="dialog"]')) useStore.getState().setGoToOpen(true);
+    };
+    window.addEventListener("keydown", onGoTo, true);
     window.addEventListener("keydown", onKey);
     window.addEventListener("wheel", onWheel, { passive: false, capture: true });
     return () => {
+      window.removeEventListener("keydown", onGoTo, true);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("wheel", onWheel, { capture: true });
     };
@@ -302,6 +336,8 @@ export function App() {
                 {activeTab?.kind === "routine" && <RoutineDetailsView tab={activeTab} />}
                 {activeTab?.kind === "diagram" && <DiagramView tab={activeTab} />}
                 {activeTab?.kind === "docs" && <DocsView />}
+                {activeTab?.kind === "design" && <TableDesignView key={activeTab.id} tab={activeTab} />}
+                {activeTab?.kind === "sessions" && <SessionsView key={activeConnectionId} />}
                 {!activeTab && <div className="flex-1" />}
               </ErrorBoundary>
             </>
@@ -314,7 +350,13 @@ export function App() {
       <StatusBar />
       {dialog.mode !== "closed" && <ConnectionDialog />}
       <NewTableDialog />
+      <TransferDialog />
+      <GoToObjectDialog />
       <CloseConfirmDialog />
+      <TransactionConfirmDialog />
+      <ParamsDialog />
+      <SavedQueryDialog />
+      <HostKeyDialog />
     </div>
   );
 }

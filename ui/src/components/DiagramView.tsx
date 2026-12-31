@@ -27,7 +27,7 @@ function TableNode({ data, selected }: NodeProps) {
     >
       <Handle type="target" position={Position.Left} className="!bg-brass-soft !border-0 !w-1.5 !h-1.5" />
       <div className="px-2 py-1.5 border-b border-line bg-ink-900 rounded-t text-paper truncate font-semibold">
-        <span className="text-muted">{table.schema}.</span>
+        {table.schema && <span className="text-muted">{table.schema}.</span>}
         {table.name}
       </div>
       <div className="py-1">
@@ -87,19 +87,21 @@ export function DiagramView({ tab }: { tab: DiagramTabState }) {
     <div className="flex-1 min-h-0 flex flex-col bg-ink-900">
       <div className="px-5 pt-4 pb-3 flex items-center gap-3 shrink-0">
         <h1 className="font-display text-xl text-paper">{tab.title}</h1>
-        <select
-          className="px-2 py-1 rounded border border-line bg-ink-900 text-paper text-[length:var(--fs-base)] focus:outline-none focus:border-brass-soft"
-          value={tab.schemaScope}
-          onChange={(e) => setDiagramScope(tab.id, e.target.value)}
-          title="Schema scope"
-        >
-          <option value="">All schemas</option>
-          {schemas.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
+        {schemas.length > 0 && (
+          <select
+            className="px-2 py-1 rounded border border-line bg-ink-900 text-paper text-[length:var(--fs-base)] focus:outline-none focus:border-brass-soft"
+            value={tab.schemaScope}
+            onChange={(e) => setDiagramScope(tab.id, e.target.value)}
+            title="Schema scope"
+          >
+            <option value="">All schemas</option>
+            {schemas.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        )}
         {tab.graph && !tooBig && (
           <span className="text-[length:var(--fs-sm)] text-faint font-mono">
             {tab.graph.tables.length} tables · {layout?.edges.length ?? 0} relations

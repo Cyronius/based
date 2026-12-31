@@ -24,13 +24,14 @@ import type { AuditSink } from "../audit";
 import type { EmbeddingProfileStore } from "../../storage/embeddingProfiles";
 import type { RerankerProfileStore } from "../../storage/rerankerProfiles";
 import { catalog as skillCatalog, get as getSkill } from "../skills";
-import { isReadOnly } from "../../db/classify";
+import { isReadOnly } from "@based/sql";
 import { describeLanceSchema } from "../../db/lanceDescribe";
 import type { ScriptAction } from "../../db/scripter";
 import { scriptWithAdapter } from "../../db/scriptDispatch";
 import { collectQuery, AGENT_ROW_CAP } from "../runSql";
 import { boundRows, payloadBudget } from "../toolPayload";
 import { exportData, sanitizeExportFileName, EXPORT_ROW_CAP } from "../../export/exportData";
+import { EXPORT_FORMATS, type ExportFormat } from "../../export/rowWriter";
 import {
   MAX_SAVE_FILE_BYTES,
   SAVE_FILE_EXTENSIONS,
@@ -226,7 +227,7 @@ function describeTableTool(deps: ToolDeps, caps: EngineCapabilities, prose: Engi
         if (!obj) {
           return {
             error: `Unknown object ${qualify(ns, args.table)}`,
-            validNames: objects.map((o) => `${o.schema}.${o.name}`).slice(0, 200),
+            validNames: objects.map((o) => qualify(o.schema, o.name)).slice(0, 200),
           };
         }
         const action = (format === "ddl" ? "create" : format) as ScriptAction;
@@ -547,7 +548,7 @@ function runQueryTool(deps: ToolDeps, caps: EngineCapabilities, prose: EngineAge
     inputSchema: z.object({ sql: z.string().describe(sqlParam) }),
     execute: async ({ sql }) => {
       const adapter = deps.getAdapter();
-      if (!isReadOnly(sql)) {
+      if (!isReadOnly(sql, adapter.dialect.id)) {
         return {
           refused: true,
           reason: caps.write
@@ -555,7 +556,7 @@ function runQueryTool(deps: ToolDeps, caps: EngineCapabilities, prose: EngineAge
             : "run_query only executes read-only SELECT/CTE statements; this database is read-only.",
         };
       }
-      const result = await collectQuery(adapter, sql, { rowCap: AGENT_ROW_CAP });
+      const result = await collectQuery(adapter, sql, { rowCap: AGENT_ROW_CAP, readOnly: true });
       auditRead(deps, sql, result.status === "ok" ? "ok" : "error", result.durationMs, result.errors[0] ?? null);
       if (result.status === "error") return { error: result.errors.join("; ") || "Query failed" };
       // One budget across every result set: a batch returning five of them must not be allowed to
@@ -602,9 +603,9 @@ function exportDataTool(deps: ToolDeps, caps: EngineCapabilities, prose: EngineA
   const sources = caps.sql ? "`sql` (a read-only SELECT) or `table` (exports the whole table" : "`table` (exports the whole table";
   return createTool({
     id: "export_data",
-    description: `Export data to a CSV or XLSX file on the user's machine and return the file path. Provide ${caps.sql ? "exactly one of " : ""}${sources}, capped at ${EXPORT_ROW_CAP.toLocaleString("en-US")} rows). The file is written to the user's Downloads folder; set openAfter to open it immediately.`,
+    description: `Export data to a CSV, XLSX, JSON, JSON Lines, or SQL INSERT file on the user's machine and return the file path. Provide ${caps.sql ? "exactly one of " : ""}${sources}, capped at ${EXPORT_ROW_CAP.toLocaleString("en-US")} rows). The file is written to the user's Downloads folder; set openAfter to open it immediately.`,
     inputSchema: z.object({
-      format: z.enum(["csv", "xlsx"]).describe("Output file format"),
+      format: z.enum(EXPORT_FORMATS).describe("Output file format; sql writes INSERT statements"),
       ...when(caps.sql, { sql: z.string().optional().describe("A read-only SELECT to export (exactly one of sql/table)") }),
       table: z.string().optional().describe(caps.sql ? "Table to export in full (exactly one of sql/table)" : "Table to export in full"),
       ...namespaceFields(caps, prose),
@@ -614,7 +615,7 @@ function exportDataTool(deps: ToolDeps, caps: EngineCapabilities, prose: EngineA
     execute: async (raw) => {
       const adapter = deps.getAdapter();
       const args = raw as {
-        format: "csv" | "xlsx";
+        format: ExportFormat;
         sql?: string;
         table?: string;
         schema?: string;
@@ -628,7 +629,7 @@ function exportDataTool(deps: ToolDeps, caps: EngineCapabilities, prose: EngineA
       if ((sql == null) === (table == null)) {
         return { error: caps.sql ? "Provide exactly one of `sql` or `table`." : "Provide `table`." };
       }
-      if (sql != null && !isReadOnly(sql)) {
+      if (sql != null && !isReadOnly(sql, adapter.dialect.id)) {
         return { refused: true, reason: "export_data only exports read-only SELECT results; nothing was run." };
       }
       const ns = namespaceOf(caps, prose, args);

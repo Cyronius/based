@@ -151,24 +151,29 @@ function buildOperator(relOp: XmlNode): PlanOperator {
   };
 }
 
-/** Parse one ShowPlanXML document (one statement's plan, as captured per QueryChunk) into its root
- *  operator(s) — normally exactly one, one per StmtSimple. */
+/** Every statement in document order, also those inside IF, ELSE, and a called procedure. */
+function statementsOf(node: XmlNode): XmlNode[] {
+  const out: XmlNode[] = [];
+  for (const [key, value] of Object.entries(node)) {
+    if (key.startsWith("@_") || key === "RelOp") continue;
+    for (const child of asArray(value as XmlNode | XmlNode[])) {
+      if (!child || typeof child !== "object") continue;
+      if ("QueryPlan" in child) out.push(child["@_StatementId"] ? child : { ...child, "@_StatementId": node["@_StatementId"] });
+      if (key !== "QueryPlan") out.push(...statementsOf(child));
+    }
+  }
+  return out;
+}
+
+/** The root operator of each statement in one ShowPlanXML document. An actual plan has one document for
+ *  each statement; an estimated plan has one for the whole batch. */
 export function parsePlanXml(xml: string): PlanOperator[] {
   const doc = parser.parse(xml) as XmlNode;
   const showPlan = doc.ShowPlanXML as XmlNode | undefined;
-  const batchSequence = showPlan?.BatchSequence as XmlNode | undefined;
-  const batches = asArray(batchSequence?.Batch as XmlNode | XmlNode[] | undefined);
-  const roots: PlanOperator[] = [];
-  for (const batch of batches) {
-    const statements = batch.Statements as XmlNode | undefined;
-    const stmts = asArray(statements?.StmtSimple as XmlNode | XmlNode[] | undefined);
-    for (const stmt of stmts) {
-      const qp = stmt.QueryPlan as XmlNode | undefined;
-      const relOp = qp && asArray(qp.RelOp as XmlNode | XmlNode[])[0];
-      if (relOp) roots.push(buildOperator(relOp));
-    }
-  }
-  return roots;
+  return statementsOf((showPlan?.BatchSequence as XmlNode | undefined) ?? {})
+    .sort((a, b) => (num(a["@_StatementId"]) ?? 0) - (num(b["@_StatementId"]) ?? 0))
+    .flatMap((stmt) => asArray((stmt.QueryPlan as XmlNode).RelOp as XmlNode | XmlNode[]).slice(0, 1))
+    .map(buildOperator);
 }
 
 /** Simplified Reingold-Tilford tree layout: y from depth, x from the average of each node's

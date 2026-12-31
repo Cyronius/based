@@ -1,5 +1,6 @@
 // Traces: BASED-AGENT-EXPORT — the collect/write pipeline and filename sanitization, against a
 // fake adapter (no DB, no dialogs). The end-to-end tool path is covered in integration.lancedb.
+import { TSQL_DIALECT } from "../../../core/src/db/dialect";
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,6 +11,7 @@ import type { DatabaseAdapter, EngineCapabilities, TablePage, ToolDeps } from "@
 function fakeTableAdapter(rowCount: number): { adapter: DatabaseAdapter; pageCalls: number[] } {
   const pageCalls: number[] = [];
   const adapter = {
+    dialect: TSQL_DIALECT,
     capabilities: { sql: false, search: false, write: false, orderedBrowse: false, script: false, relations: false },
     database: "d",
     async readTablePage(_s: string, _t: string, opts: { offset: number; limit: number }): Promise<TablePage> {

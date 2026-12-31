@@ -1,5 +1,5 @@
 // Traces: BASED-LANCE-EMBED-PROFILES, BASED-LANCE-RERANK-PROFILES, BASED-LANCE-CONN-DEFAULT-PROFILES
-// Shared by server.ts's /api/session/lance-search route and the agent's vector/text/hybrid_search
+// Shared by server.ts's /api/session/search route and the agent's vector/text/hybrid_search
 // tools: turn a wire profile id into a resolved (secret-fetched) profile the adapter can use.
 //
 // `defaultId` is the connected connection's default profile. The two ids fail differently on

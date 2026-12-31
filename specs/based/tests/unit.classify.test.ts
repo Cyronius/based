@@ -1,6 +1,9 @@
 // Traces: BASED-AGENT-RUNQUERY (read-only classifier)
 import { describe, expect, test } from "bun:test";
-import { isReadOnly, firstKeyword } from "@based/core";
+import { firstKeyword as keyword, isReadOnly as readOnly } from "@based/sql";
+
+const isReadOnly = (sql: string) => readOnly(sql, "tsql");
+const firstKeyword = (sql: string) => keyword(sql, "tsql");
 
 describe("BASED-AGENT-RUNQUERY: isReadOnly classifier", () => {
   test("plain SELECT and leading CTE are read-only", () => {

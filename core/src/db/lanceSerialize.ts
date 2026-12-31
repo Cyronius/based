@@ -15,11 +15,11 @@ function isSequence(v: unknown): v is Iterable<unknown> {
   return typeof v === "object" && v !== null && typeof (v as Record<symbol, unknown>)[Symbol.iterator] === "function";
 }
 
-export function serializeLanceValue(v: unknown, isVector: boolean): WireValue {
+export function serializeLanceValue(v: unknown, isVector: boolean, full = false): WireValue {
   if (v === null || v === undefined) return null;
   if (isVector && isSequence(v)) {
     const nums = Array.from(v as Iterable<number>, (x) => Number(x));
-    return { $: "vec", dim: nums.length, preview: nums.slice(0, VEC_PREVIEW) };
+    return { $: "vec", dim: nums.length, preview: full ? nums : nums.slice(0, VEC_PREVIEW) };
   }
   // A non-vector sequence or a nested struct → compact JSON summary (serializeValue would flatten it).
   if (isSequence(v)) {
@@ -36,5 +36,5 @@ export function serializeLanceValue(v: unknown, isVector: boolean): WireValue {
       return "[unrenderable]";
     }
   }
-  return serializeValue(v);
+  return serializeValue(v, full);
 }

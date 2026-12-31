@@ -8,8 +8,11 @@
 // what its namespaces are CALLED will live in the engine descriptor. Keep those apart — conflating
 // them is what produced the mssql-vs-everything-else branches this replaces.
 
+import type { DialectId } from "@based/sql";
+
 export interface SqlDialect {
-  id: string;
+  /** Also picks the lexing rules in @based/sql. */
+  id: DialectId;
   /** Agent-facing name of the dialect, e.g. "T-SQL". Used verbatim in tool descriptions. */
   name: string;
   /** Strict-guarded quoting for the write path. Throws on anything outside the safe charset —
@@ -28,12 +31,11 @@ export interface SqlDialect {
   page(offset: number, limit: number): string;
   /** What an unquoted identifier becomes in the catalog. Snowflake upper-cases; SQL Server keeps
    *  the declared case. Consumers must match the stored form rather than normalizing defensively. */
-  identifierCase: "preserve" | "upper";
+  identifierCase: "preserve" | "upper" | "lower";
   /** Namespace used when the caller names none. */
   defaultSchema: string;
-  /** Whether `INSERT INTO t DEFAULT VALUES` exists. Where it doesn't (Snowflake), inserting an
-   *  all-defaults row is refused with a clear error rather than emitted as invalid SQL. */
-  supportsDefaultValues: boolean;
+  /** What follows `INSERT INTO t` for a row of defaults, or null where no such form exists (Snowflake). */
+  defaultRow: string | null;
 }
 
 /** Column/table names containing only letters, digits, spaces, underscores — rejects `;`, brackets,
@@ -59,7 +61,7 @@ export const TSQL_DIALECT: SqlDialect = {
   page: (offset, limit) => `OFFSET ${offset} ROWS FETCH NEXT ${limit} ROWS ONLY`,
   identifierCase: "preserve",
   defaultSchema: "dbo",
-  supportsDefaultValues: true,
+  defaultRow: "DEFAULT VALUES",
 };
 
 export const SNOWFLAKE_DIALECT: SqlDialect = {
@@ -76,7 +78,82 @@ export const SNOWFLAKE_DIALECT: SqlDialect = {
   page: (offset, limit) => `LIMIT ${limit} OFFSET ${offset}`,
   identifierCase: "upper",
   defaultSchema: "PUBLIC",
-  supportsDefaultValues: false,
+  defaultRow: null,
+};
+
+/** A name for people to read. An engine without schemas shows no leading dot. */
+export function dotted(schema: string, name: string): string {
+  return schema ? `${schema}.${name}` : name;
+}
+
+const RESERVED = new Set(
+  ("ALL AND AS ASC BETWEEN BY CASE CHECK COLUMN CREATE DEFAULT DELETE DESC DISTINCT DROP ELSE END EXISTS FOR FOREIGN FROM GRANT GROUP " +
+    "HAVING IN INSERT INTO IS JOIN KEY LEFT LIKE LIMIT NOT NULL OFFSET ON OR ORDER PRIMARY REFERENCES RIGHT SELECT SESSION_USER SET TABLE " +
+    "THEN TO UNION UNIQUE UPDATE USER USING VALUES WHEN WHERE WINDOW WITH").split(" "),
+);
+const BARE = { preserve: /^[A-Za-z_][A-Za-z0-9_$]*$/, upper: /^[A-Z_][A-Z0-9_$]*$/, lower: /^[a-z_][a-z0-9_$]*$/ };
+
+/** The name as a person types it: quoted only when the bare form would not find the object. */
+export function typedIdent(dialect: SqlDialect, name: string): string {
+  return BARE[dialect.identifierCase].test(name) && !RESERVED.has(name.toUpperCase()) ? name : dialect.escapeIdent(name);
+}
+
+export const POSTGRES_DIALECT: SqlDialect = {
+  id: "postgres",
+  name: "PostgreSQL",
+  quoteIdent(name) {
+    if (!name || name.includes("\0")) throw new Error(`Invalid identifier: ${JSON.stringify(name)}`);
+    return this.escapeIdent(name);
+  },
+  escapeIdent: (name) => `"${name.replace(/"/g, '""')}"`,
+  qualified(schema, name) {
+    return schema ? `${this.escapeIdent(schema)}.${this.escapeIdent(name)}` : this.escapeIdent(name);
+  },
+  param: (i) => `$${i + 1}`,
+  positionalParams: true,
+  page: (offset, limit) => `LIMIT ${limit} OFFSET ${offset}`,
+  identifierCase: "lower",
+  defaultSchema: "public",
+  defaultRow: "DEFAULT VALUES",
+};
+
+export const MYSQL_DIALECT: SqlDialect = {
+  id: "mysql",
+  name: "MySQL",
+  quoteIdent(name) {
+    if (!name || name.includes("\0")) throw new Error(`Invalid identifier: ${JSON.stringify(name)}`);
+    return this.escapeIdent(name);
+  },
+  escapeIdent: (name) => `\`${name.replace(/`/g, "``")}\``,
+  qualified(schema, name) {
+    return schema ? `${this.escapeIdent(schema)}.${this.escapeIdent(name)}` : this.escapeIdent(name);
+  },
+  param: () => `?`,
+  positionalParams: true,
+  page: (offset, limit) => `LIMIT ${limit} OFFSET ${offset}`,
+  identifierCase: "preserve",
+  defaultSchema: "",
+  defaultRow: "() VALUES ()",
+};
+
+export const SQLITE_DIALECT: SqlDialect = {
+  id: "sqlite",
+  name: "SQLite SQL",
+  // Doubled quotes make every name safe, and SQLite files often hold names like "order-items".
+  quoteIdent(name) {
+    if (!name || name.includes("\0")) throw new Error(`Invalid identifier: ${JSON.stringify(name)}`);
+    return this.escapeIdent(name);
+  },
+  escapeIdent: (name) => `"${name.replace(/"/g, '""')}"`,
+  qualified(schema, name) {
+    return schema ? `${this.escapeIdent(schema)}.${this.escapeIdent(name)}` : this.escapeIdent(name);
+  },
+  param: () => `?`,
+  positionalParams: true,
+  page: (offset, limit) => `LIMIT ${limit} OFFSET ${offset}`,
+  identifierCase: "preserve",
+  defaultSchema: "",
+  defaultRow: "DEFAULT VALUES",
 };
 
 /** DuckDB (the LanceDB SQL bridge). Present so no consumer has to special-case a missing dialect;
@@ -94,5 +171,5 @@ export const DUCKDB_DIALECT: SqlDialect = {
   page: (offset, limit) => `LIMIT ${limit} OFFSET ${offset}`,
   identifierCase: "preserve",
   defaultSchema: "main",
-  supportsDefaultValues: false,
+  defaultRow: null,
 };

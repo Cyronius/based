@@ -6,7 +6,6 @@ export { startServer, type ServerOptions, type RunningServer } from "./server";
 export { serializeLanceValue } from "./db/lanceSerialize";
 export { encodeVectorSample, decodeVectorSample } from "./db/vectorWire";
 export { createAdapter, engineOf, testConnection } from "./db/adapterFactory";
-export { splitBatches, splitBatchesWithLines } from "./db/batch";
 export { serializeValue, serializeRow, formatSqlDate } from "./db/serialize";
 export { buildEditCommands, quoteIdent, qualified, type TableChangeSet, type EditColumnMeta } from "./db/tableEdit";
 export { isRetryableError, withReconnect, MAX_RECONNECT_ATTEMPTS } from "./db/retry";
@@ -17,6 +16,8 @@ export { openDb, dataDir, appDataRoot } from "./storage/db";
 export { ConnectionStore } from "./storage/connections";
 export { TabStore, type TabRecord, type TabKind } from "./storage/tabs";
 export { WindowStateStore, type WindowStateRecord } from "./storage/windowState";
+export { designSql } from "./db/tableDesign";
+export { SavedQueryStore, type SavedQuery, type SavedQueryInput } from "./storage/savedQueries";
 export { HistoryStore, type HistoryEntry } from "./storage/history";
 export { SettingsStore, DEFAULT_SETTINGS, type AppSettings } from "./storage/settings";
 export {
@@ -40,7 +41,6 @@ export { AiProfileStore, type AiProfile, type AiProfileInput } from "./storage/a
 export { resolveEmbeddingProfile, resolveRerankerProfile } from "./db/searchProfileResolve";
 export { embedQuery } from "./db/embeddings";
 export { rerank, parseCohereRerankResults, scoreFromTopLogprobs, type RerankResult } from "./db/reranker";
-export { isReadOnly, firstKeyword, stripSqlComments, stripStringLiterals } from "./db/classify";
 export { wrapBatch, skipsWrap } from "./db/planWrap";
 export {
   scriptObject,
@@ -92,6 +92,10 @@ export { createSubagentRunner, taggedAudit, SUBAGENT_CORE, type SubagentRunnerOp
 export { mssqlBriefing, MSSQL_PERSONA } from "./agent/tools/mssql";
 export { lanceBriefing, LANCE_PERSONA } from "./agent/tools/lancedb";
 export { snowflakeBriefing, SNOWFLAKE_PERSONA } from "./agent/tools/snowflake";
+export { postgresBriefing, POSTGRES_PERSONA } from "./agent/tools/postgres";
+export { mysqlBriefing, MYSQL_PERSONA } from "./agent/tools/mysql";
+export { faissBriefing, FAISS_PERSONA } from "./agent/tools/faiss";
+export { sqliteBriefing, SQLITE_PERSONA } from "./agent/tools/sqlite";
 // Traces: BASED-ENGINE-REGISTRY — the registry itself, so tests can assert every engine is complete
 // rather than enumerating engines a second time and drifting from it.
 export {
@@ -113,6 +117,7 @@ export { migrateConnection, settingBool, settingStr } from "./db/connectionSetti
 export {
   DUCKDB_DIALECT,
   SNOWFLAKE_DIALECT,
+  SQLITE_DIALECT,
   TSQL_DIALECT,
   type SqlDialect,
 } from "./db/dialect";
@@ -142,7 +147,11 @@ export {
 } from "./agent/contextRecovery";
 export { describeLanceSchema } from "./db/lanceDescribe";
 export { buildLanceSchema, MAX_VECTOR_DIM, type LanceColumnSpec, type LanceSchemaLike } from "./db/lanceSchema";
-export { exportData, sanitizeExportFileName, EXPORT_ROW_CAP, type ExportSource, type ExportResult } from "./export/exportData";
+export { parentsFirst, planTransfer, transferTables, type TransferPlanTable, type TransferTable, type WhenExists } from "./transfer/transfer";
+export { meaningOf, transferLiteral, typeFor } from "./transfer/columnTypes";
+export { exportData, sanitizeExportFileName, EXPORT_ROW_CAP, ExportCancelled, type ExportSource, type ExportResult } from "./export/exportData";
+export { jsonKeys, type ExportFormat } from "./export/rowWriter";
+export { InsertScript, sqlLiteral } from "./export/insert";
 export {
   sanitizeSaveFileName,
   isAllowedSaveExtension,

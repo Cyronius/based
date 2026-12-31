@@ -6,7 +6,7 @@
 
 [Website](https://cyronius.github.io/based/) · [Download](https://github.com/Cyronius/based/releases/latest)
 
-SQL Server, Snowflake, and LanceDB — vector, hybrid, and keyword search included — one workbench,
+SQL Server, PostgreSQL, MySQL, SQLite, Snowflake, LanceDB, and FAISS — vector, hybrid, and keyword search included — one workbench,
 running entirely on your machine.
 
 [![Latest release](https://img.shields.io/github/v/release/Cyronius/based?style=flat-square)](https://github.com/Cyronius/based/releases/latest)
@@ -121,7 +121,7 @@ listens on loopback behind a per-launch token; there is no telemetry. See
 
 ### See your embeddings
 
-A LanceDB table with a vector column gets an **Atlas**: full-precision vectors streamed in a
+A LanceDB, pgvector, or FAISS table with a vector column gets an **Atlas**: full-precision vectors streamed in a
 zero-copy binary format, reduced through PCA and UMAP in a web worker, and rendered with deck.gl in
 2D or 3D. The layout streams as it converges, so you watch the galaxy condense out of noise. Lasso a
 region into a grid, find nearest neighbours by cosine similarity, let the model name the clusters.
@@ -211,8 +211,9 @@ Service and data directory as the Fedora build. For releases that list only an R
 
 1. **Add a connection.** Connection selector → *+ New connection*. For Azure SQL, `Azure CLI
    credential` is the least friction if you're already `az login`'d; `Entra ID interactive` opens
-   your browser. For Snowflake, it's your account identifier plus a database, with password,
-   key-pair, or browser-SSO auth. For LanceDB, point it at a local folder or a `db://` cloud URI.
+   your browser. For PostgreSQL and MySQL or MariaDB, it's a host, a database, and a password. For
+   SQLite and FAISS, choose a file. For Snowflake, it's your account identifier plus a database, with
+   password, key-pair, or browser-SSO auth. For LanceDB, point it at a local folder or a `db://` cloud URI.
    **Test connection**, then Save.
 2. **Point it at a model.** Gear → **Agent** → add a profile. If LM Studio is running with a model
    loaded, `http://localhost:1234/v1` as the base URL works with no API key — or use any other
@@ -233,7 +234,7 @@ Everything below is real, shipped behavior — each item traces to a numbered re
 procedure. That file is the authoritative feature list; this section is the readable version of it.
 
 <details>
-<summary><b>Connecting — SQL Server, Snowflake, and LanceDB</b></summary>
+<summary><b>Connecting — SQL Server, PostgreSQL, MySQL, SQLite, Snowflake, LanceDB, and FAISS</b></summary>
 
 **SQL Server / Azure SQL**, over an in-process `tedious` driver (no sidecar process), with four
 authentication modes:
@@ -256,6 +257,27 @@ when the connection is.
   a schema (`folder.table`), and cross-folder joins work through the local SQL engine.
 - **Cloud** (`db://slug`) — API key stored the same way as a SQL Server secret, never in the
   connection record.
+
+**FAISS**: choose an index file. A FAISS index holds only vectors and IDs, so you can add a metadata file
+(Parquet, CSV, TSV, JSON, JSONL, or SQLite) with the text and other columns. The connection is read-only.
+based does not open pickle files, such as LangChain's `index.pkl`, because they can run code.
+
+**PostgreSQL**, with a username and password. Encryption is on and checks the certificate by default;
+you can give a CA certificate file, accept any certificate, or turn encryption off for a local server.
+
+**MySQL and MariaDB**, with the same sign-in and encryption choices as PostgreSQL.
+
+**Read-only connection**: turn this on in the connection dialog, for example for a production database. based then
+refuses every write from the editor, the grid, an import, and the agent. On SQL Server and Snowflake this is a check
+of the SQL text, so also use a login without write permission there.
+
+**SSH tunnel or SOCKS5 proxy**: SQL Server, PostgreSQL, and MySQL connections can go through either one. SSH
+signs in with a password, a private key file, or your SSH agent. based shows the server's key fingerprint
+the first time and warns you if the key changes.
+
+**SQLite**: choose a database file. based can also create a new file. Each query tab is its own
+connection to the file, so transactions, temporary tables, and `PRAGMA` settings stay in the tab, and
+Cancel always stops a query. A table without a primary key is edited by its `rowid`.
 
 **Snowflake**, over the official `snowflake-sdk`, with three authentication modes:
 
@@ -291,9 +313,9 @@ built in-house because nothing suitable existed:
 - **DuckDB / DataFusion** — there was no language server anywhere for this dialect, so based sources
   completions from `sql_auto_complete()` plus `duckdb_tables/columns/functions` against the live
   attached LanceDB catalog, and calls out a column's vector dimension on hover.
-- **Snowflake** reuses the T-SQL server's catalog-backed completion — object and column completion
-  is dialect-neutral — with Snowflake's keyword list swapped in, so the editor never suggests `TOP`
-  or `GETDATE()` on a connection that would reject them.
+- **PostgreSQL, MySQL, SQLite, and Snowflake** reuse the T-SQL server's catalog-backed completion —
+  object and column completion is dialect-neutral — each with its own keyword list, so the editor never
+  suggests `TOP` or `GETDATE()` on a connection that would reject them.
 
 Both degrade gracefully — if the LSP server is down, refused an upgrade, or times out, the editor
 just behaves as if LSP were never wired in. No crash, no stuck spinner.
@@ -303,6 +325,18 @@ doesn't kill the rest), multiple result sets per run each with their own grid an
 mid-query (toolbar button or Ctrl+Break), and real SQL Server error text with line numbers, never a
 generic failure. A `Query 3` tab renames itself to something like `select Customers` on its first
 successful run, derived from the SQL by a simple tokenizer (deliberately not a full parser).
+
+**Transactions**: on SQL Server, PostgreSQL, MySQL, MariaDB, and SQLite, each query tab has its own database
+session. Auto-commit is the default. Switch a tab to **Manual commit** to look at a change first, then choose
+**Commit** or **Roll back**. based asks before you close a tab with an open transaction.
+
+**Format** (Shift+Alt+F) tidies the selection or the whole tab, in the SQL dialect of the connection.
+
+Placeholders: a query with `:name` (or the engine's own form, such as `@name`, `$1`, or `?`) asks for its values
+before it runs. based sends them as values, never as SQL code, and remembers the last ones for each connection.
+
+Saved queries: right-click in the editor and choose **Save Query…** to keep a query under a name, for one connection
+or for all. Find it in the **Saved** tab of the left rail, or type its name in the editor.
 </details>
 
 <details>
@@ -320,6 +354,8 @@ implementation and one action set:
   and **Open in Excel** — available from the toolbar and from a right-click context menu, both
   selection-scoped. All four are **WYSIWYG**: they read the currently sorted and filtered view, not
   raw arrival order.
+- **Export all rows** — reads the query or the table again and writes every row to CSV, Excel, JSON, JSON
+  Lines, or SQL `INSERT` statements, with progress and cancel. Binary values and vectors are complete.
 - **Safe rendering** for the cell types that crash naive grids: `NULL`, `varbinary` (shown as a
   length + preview, not raw bytes), XML, geography/geometry, and vector columns (`vec[1024] [0.02,
   -0.18, …]`).
@@ -344,14 +380,29 @@ default):
   unsaved edits to a re-sort was judged unacceptable.
 - **SQL** — a real query tab, prepopulated with `SELECT * FROM [schema].[table]`, that autoruns once
   and caches its result across sub-view switches.
-- **Embeddings** — only on LanceDB tables with a vector column; see the Atlas section below.
+- **Foreign keys** — right-click a cell in the Data view to open the row it points at, or the rows in other
+  tables that point at this row.
+- **Embeddings** — only on LanceDB, pgvector, and FAISS tables with a vector column; see the Atlas section below.
 
 A **Script ▾** dropdown gives SSMS-style templates — create / drop / drop-create / alter (modules
 only) / SELECT / INSERT — opened into a new tab, never executed automatically. The object explorer
 supports multi-select (click, ctrl-click, shift-range) so "Script as" can apply to several objects
-at once, joined by `GO`.
+at once, joined by `GO` on SQL Server. Below tables, views, and routines it also lists indexes, triggers,
+sequences, synonyms, and types, as far as the engine has them, and scripts them in the same way. Type in the
+filter box to find an object, or press Ctrl+P from anywhere. The list follows a `CREATE`, `ALTER`, or `DROP` that
+you run in a query tab.
+
+**Sessions** in the status bar lists who is on a SQL Server, PostgreSQL, MySQL, or MariaDB server, who blocks whom,
+and which locks each session holds. From there you can cancel a statement or end a session, after a question.
 
 <img src="docs/screenshots/details.png" width="800" alt="Table Details view showing columns, indexes, foreign keys and the DDL block">
+
+**The table designer** creates and changes tables in a form: columns, keys, indexes, and foreign keys. It writes
+the SQL for SQL Server, PostgreSQL, MySQL, MariaDB, or SQLite, and never runs it by itself. On SQLite, which cannot
+change a column in place, the script rebuilds the table and keeps its rules, triggers, and rows.
+
+**Copy to a connection…** copies tables to another saved connection, also to another engine: for example from SQL
+Server to SQLite, or from LanceDB to pgvector. You see the new types first. Each table is one transaction.
 
 **ER diagrams** are their own tab kind: a `dagre`-laid-out canvas with PK/FK glyphs on table nodes
 (capped around 25 columns with a "+N more"), FK edges that show a detail card on selection, and a
@@ -367,10 +418,13 @@ tab: an interactive, pannable/zoomable operator tree (built on `@xyflow/react`).
 its detail card — logical/physical operator, estimated vs. actual row counts, estimated IO/CPU,
 subtree cost, and predicate. Multi-statement batches get a "Statement 1/2/…" picker.
 
-The same viewer renders **both** SQL Server's ShowPlan XML and DuckDB's JSON query profiles through
+The same viewer renders the plans of SQL Server, PostgreSQL, MySQL, MariaDB, SQLite, and DuckDB through
 one shared operator-tree model — a join plan against Azure SQL and a scan plan against local LanceDB
-look and behave the same way. Snowflake has no equivalent plan artifact, so the capture toggle
-there tells you to use `EXPLAIN` or `QUERY_HISTORY` instead of pretending.
+look and behave the same way. SQLite gives the steps of its plan, but no row counts. Snowflake has no equivalent plan artifact, so the capture toggle
+there tells you to use the estimated plan or `QUERY_HISTORY` instead of pretending.
+
+**Show estimated plan** (Ctrl+L) asks the engine for its plan and runs nothing, so you can look at a slow
+query or a `DELETE` first. It works on every engine.
 
 **Client statistics** (`SET STATISTICS IO, TIME ON`) are available as a separate capture toggle, for
 when you want the numbers without the visual plan.
@@ -394,10 +448,10 @@ what the connection can actually do:
 | `read_table` | Paginated row reads, with `where`/`orderBy` on connections that support it |
 | `count_rows` | Cheap row counts, used before paging or before proposing a delete |
 | `get_indexes` | Index and key metadata for a table |
-| `run_query` | Read-only SQL (T-SQL, Snowflake SQL, or DuckDB, depending on engine) — mutations are rejected outright |
-| `vector_search` / `text_search` / `hybrid_search` | LanceDB search, with the full tuning surface |
+| `run_query` | Read-only SQL in the dialect of the engine (DuckDB SQL for LanceDB and FAISS) — mutations are rejected outright |
+| `vector_search` / `text_search` / `hybrid_search` | LanceDB and pgvector search, with the full tuning surface; FAISS has `vector_search` |
 | `script_object` | Generates CREATE/DROP/ALTER/SELECT/INSERT DDL as text — never executes it |
-| `sample_rows` / `export_data` | Quick previews; write a CSV/XLSX to Downloads |
+| `sample_rows` / `export_data` | Quick previews; write a CSV, XLSX, JSON, or SQL INSERT file to Downloads |
 | `get_connection_info` | The whole capability picture in one call, so limits are known, not discovered |
 | `load_skill` | Pulls a skill's full body on demand — the system prompt advertises only names |
 | `run_mutation` *(frontend)* | Proposes an INSERT/UPDATE/DELETE/DDL statement — renders an approval card |
@@ -428,19 +482,27 @@ the agent builds from real query results rather than guessing at row counts.
 </details>
 
 <details>
-<summary><b>LanceDB search & reranking</b></summary>
+<summary><b>LanceDB, pgvector, and FAISS search & reranking</b></summary>
 
 Vector, full-text, and hybrid search run through one unified pipeline, in three modes, over two
 surfaces.
 
-**In the search bar**, above any LanceDB table: the mode toggle, a `where` predicate (applied as a
+**In the search bar**, above any table of a LanceDB database or of a PostgreSQL database with the
+pgvector extension: the mode toggle, a `where` predicate (applied as a
 *prefilter* — it narrows the candidate set before the ANN search), the query, which embedding and
 reranker profile to use, which vector column to search on tables with more than one, a **min score**
 and **max gap** floor (both direction-aware, so they mean the right thing whether you're looking at
 `_distance` or at relevance), and the reranker's own text column, `top_n`, temperature, candidate
-pool, and keep size.
+pool, and keep size. Tuning also has the distance metric, and the HNSW candidates or IVF probes when
+the table has such an index.
 
-**On `vector_search` / `hybrid_search` and the local `POST /api/session/lance-search` route**: the
+**On PostgreSQL**, vector search uses your HNSW or IVFFlat index, also one on a cast to `halfvec`.
+Keyword search uses PostgreSQL full-text search and needs no index. Hybrid merges the two.
+
+**On FAISS**, there is vector search only. It is exact when the file holds the vectors (Flat, HNSW, IVF Flat).
+A compressed index (PQ, SQ) needs a DuckDB extension, which downloads on the first search.
+
+**On `vector_search` / `hybrid_search` and the local `POST /api/session/search` route**: the
 rest of the Lance tuning surface, which most tools don't expose anywhere — distance metric
 (`l2|cosine|dot`), `nprobes` (IVF partitions to probe: the primary recall/latency dial), refine
 factor (re-rank *this*×k candidates against exact vectors), `ef` (HNSW's search-time candidate-list
@@ -478,7 +540,7 @@ answers from what comes back — no separate RAG pipeline to build.
 <details open>
 <summary><b>The Embeddings Atlas</b></summary>
 
-Any LanceDB table with a vector column gets a fourth sub-view: a full visualization of its embedding
+Any LanceDB, pgvector, or FAISS table with a vector column gets a fourth sub-view: a full visualization of its embedding
 space.
 
 Vectors are streamed from the server in a **zero-copy binary wire format** —
@@ -513,6 +575,7 @@ tab does — so you can flip to the Data tab and back without losing your place.
 Pick a file (native dialog) → columns auto-map by name, with warnings for unmapped `NOT NULL` or
 identity targets → a coerced preview highlights per-cell type/parse errors before anything runs →
 import streams progress over NDJSON with a running error list → a summary, then the grid reloads.
+It works on SQL Server, PostgreSQL, MySQL, MariaDB, SQLite, and Snowflake.
 
 The parser is a hand-rolled, dependency-free, streaming RFC-4180 implementation. Inserts are packed
 as multi-row parameterized statements sized to respect SQL Server's 2,100-parameter limit; imports up
@@ -566,13 +629,14 @@ with no server round-trip, and flushes any unsaved editor edits first rather tha
 - Table edits are built as **parameterized commands with identifier validation** — a stray `;`,
   bracket, or quote in a column name is rejected before any SQL is even assembled, and every
   referenced column is checked against the table's real column list first.
-- `.sql` file association is registered as an *available* handler only — it never overwrites
-  whatever your system already opens `.sql` files with.
+- `.sql` and SQLite files (`.db`, `.sqlite`, `.sqlite3`, `.db3`, `.s3db`) get based as an *available* handler
+  only — it never overwrites whatever your system already opens them with. A SQLite file opens in its own window.
 
 Row caps exist at three independent layers so nothing — a runaway `SELECT *`, an agent tool call, an
 export — can accidentally pull an unbounded result set into memory: 50,000 rows displayed per result
 set (SQL Server keeps counting the true total past that point; DuckDB/LanceDB simply stop scanning),
-1,000 rows fetched / 50 previewed back to the agent per tool call, and 100,000 rows per export.
+1,000 rows fetched / 50 previewed back to the agent per tool call, and 100,000 rows per agent export.
+Your own "All rows" export has no cap: it writes each row to disk as it arrives.
 </details>
 
 ## Keyboard shortcuts
@@ -580,6 +644,9 @@ set (SQL Server keeps counting the true total past that point; DuckDB/LanceDB si
 | Shortcut | Action |
 |---|---|
 | `F5` / `Ctrl+Enter` | Run the current query |
+| `Ctrl+L` | Show the estimated plan, without a run |
+| `Ctrl+P` | Go to a table, view, procedure, or function by name |
+| `Shift+Alt+F` | Format the selection, or the whole query tab |
 | `Ctrl+Break` | Cancel the running query |
 | `Ctrl+O` | Open a `.sql` file |
 | `Ctrl+S` | Save the current tab |
@@ -596,13 +663,13 @@ weeks old, not years. Specifically:
 - **macOS (Apple Silicon) is experimental.** It builds, ships as an unsigned `.dmg` and a
   Homebrew cask, and works — but it is a preview, not a finished port. Intel Macs are out.
 - **Linux x86_64** has an RPM for Fedora 43+ and a pacman package for Arch Linux and Omarchy.
-- **SQL Server / Azure SQL, Snowflake, and LanceDB.** The engine registry is built for more —
-  adding an engine is a descriptor plus an adapter — but these three are what's implemented.
+- **SQL Server / Azure SQL, PostgreSQL, MySQL / MariaDB, SQLite, Snowflake, LanceDB, and FAISS.** The engine registry is built for more —
+  adding an engine is a descriptor plus an adapter — but these are what's implemented.
 - **The installer is unsigned** — see the SmartScreen note above.
 - **No auto-update.** Watch releases, or check the version in the status bar against the latest.
 - Expect rough edges, and please [file them](https://github.com/Cyronius/based/issues).
 
-What isn't rough: there are **164 numbered requirements** in
+What isn't rough: there are **more than 260 numbered requirements** in
 [specs/based/spec.md](specs/based/spec.md), each with either an executable test or a written
 verification procedure. If you want to know exactly what's specified to work, that's the file.
 
@@ -614,7 +681,7 @@ Tailwind 4 · [Monaco](https://microsoft.github.io/monaco-editor/) ·
 [Mastra](https://mastra.ai) · [AG-UI](https://github.com/ag-ui-protocol/ag-ui) ·
 [lm-ag-ui](https://github.com/Cyronius/lm-ag-ui) · [tedious](https://tediousjs.github.io/tedious/) ·
 [snowflake-sdk](https://github.com/snowflakedb/snowflake-connector-nodejs) ·
-[LanceDB](https://lancedb.com) · [DuckDB](https://duckdb.org)
+[node-postgres](https://node-postgres.com) · [MySQL2](https://github.com/sidorares/node-mysql2) · [pgvector](https://github.com/pgvector/pgvector) · [SQLite](https://sqlite.org) · [LanceDB](https://lancedb.com) · [DuckDB](https://duckdb.org)
 
 Architecture and the reasoning behind it: [docs/architecture.md](docs/architecture.md).
 

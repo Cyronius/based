@@ -1,6 +1,9 @@
 // Traces: BASED-QUERY-ERROR-LINE
 import { describe, expect, test } from "bun:test";
-import { duckErrorLine, duckErrorPosition, statementStartLines } from "../../../core/src/db/errorLine";
+import { splitStatements } from "@based/sql";
+import { duckErrorLine, duckErrorPosition } from "../../../core/src/db/errorLine";
+
+const statementStartLines = (sql: string) => splitStatements(sql, "duckdb").map((s) => s.line);
 
 describe("BASED-QUERY-ERROR-LINE duckErrorLine", () => {
   test("reads the LINE n: suffix of a DuckDB parser error", () => {

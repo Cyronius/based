@@ -1,11 +1,11 @@
 // Traces: BASED-LANCE-SEARCH-DEFAULT — open on a mode that can run now; null capability = unknown = allowed.
-import type { LanceSearchMode } from "../api/types";
+import type { SearchMode } from "../api/types";
 
 export function defaultSearchMode(t: {
   hasFts: boolean | null;
   hasVectorColumn: boolean | null;
   hasEmbeddingProfile: boolean;
-}): LanceSearchMode | null {
+}): SearchMode | null {
   const vector = t.hasVectorColumn !== false;
   const text = t.hasFts !== false;
   if (vector && t.hasEmbeddingProfile) return "vector";

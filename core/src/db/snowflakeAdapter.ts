@@ -13,6 +13,7 @@
 // SNOWFLAKE_DISABLE_PLATFORM_DETECTION first — see snowflakeEnv.ts for why, and why a side-effect
 // import ordered above a static `import snowflake from "snowflake-sdk"` is not good enough here.
 // `import type` is fully erased, so this also keeps BASED-LAZY-ENGINES honest.
+import { createBinder } from "@based/sql";
 import type snowflake from "snowflake-sdk";
 import { disableSdkPlatformDetection } from "./snowflakeEnv";
 
@@ -38,6 +39,8 @@ import type {
   ConnectionStatus,
   DatabaseAdapter,
   DbCommand,
+  CatalogKind,
+  CatalogObject,
   DbObject,
   DbObjectType,
   EngineCapabilities,
@@ -138,6 +141,32 @@ function byConstraintThenSeq(a: Record<string, unknown>, b: Record<string, unkno
   return ka !== kb ? (ka < kb ? -1 : 1) : showNum(a, "key_sequence") - showNum(b, "key_sequence");
 }
 
+interface SnowflakeOperation {
+  id: number;
+  operation: string;
+  parent?: number;
+  parentOperators?: number[];
+  objects?: string[];
+  expressions?: string[];
+}
+
+/** The operator list of EXPLAIN USING JSON as the tree that the plan view draws. Every step has its own list. */
+export function snowflakePlanTree(plan: unknown): Array<Record<string, unknown>> {
+  const steps = (plan as { Operations?: SnowflakeOperation[][] } | null)?.Operations ?? [];
+  return steps.flatMap((operations) => {
+    const parentOf = (o: SnowflakeOperation) => o.parentOperators?.[0] ?? o.parent;
+    const build = (o: SnowflakeOperation): Record<string, unknown> => ({
+      operator_type: o.operation,
+      extra_info: {
+        ...(o.objects?.length ? { Table: o.objects.join(", "), Type: o.objects.join(", ") } : {}),
+        ...(o.expressions?.length ? { Condition: o.expressions } : {}),
+      },
+      children: operations.filter((c) => parentOf(c) === o.id).map(build),
+    });
+    return operations.filter((o) => parentOf(o) === undefined).map(build);
+  });
+}
+
 export class SnowflakeAdapter implements DatabaseAdapter {
   // Traces: BASED-AGENT-SURFACE-VARIANT — Snowflake is SQL + write + ordered browse + scripting +
   // relations. indexIntrospect is false on purpose: Snowflake has no user-defined indexes (clustering
@@ -158,7 +187,9 @@ export class SnowflakeAdapter implements DatabaseAdapter {
     structuredFilters: true,
     countRows: true,
     takeByKey: false,
+    transactions: false,
     indexIntrospect: false,
+    catalog: ["sequence"],
   };
   readonly dialect: SqlDialect = SNOWFLAKE_DIALECT;
   readonly database: string;
@@ -402,6 +433,21 @@ export class SnowflakeAdapter implements DatabaseAdapter {
     return rows.map((r) => ({ schema: String(r.SCHEMA_NAME), name: String(r.OBJECT_NAME), type: r.OBJ_TYPE }));
   }
 
+  // Traces: BASED-EXPLORER-CATALOG
+  async listCatalog(kind: CatalogKind): Promise<CatalogObject[]> {
+    if (kind !== "sequence") return [];
+    const rows = await this.query<{ SCH: string; NAME: string }>(
+      `SELECT SEQUENCE_SCHEMA AS SCH, SEQUENCE_NAME AS NAME FROM ${this.dialect.escapeIdent(this.database)}.INFORMATION_SCHEMA.SEQUENCES ORDER BY 1, 2`,
+    );
+    return rows.map((r) => ({ type: kind, schema: String(r.SCH), name: String(r.NAME), table: null, detail: null }));
+  }
+
+  async catalogDdl(o: CatalogObject): Promise<{ create: string; drop: string }> {
+    const target = this.qualify(o.schema, o.name);
+    const [row] = await this.query<{ DDL: string }>("SELECT GET_DDL('SEQUENCE', ?, TRUE) AS DDL", [target]);
+    return { create: String(row?.DDL ?? "").trim(), drop: `DROP SEQUENCE IF EXISTS ${target};` };
+  }
+
   // Traces: BASED-SNOWFLAKE-ENGINE — the identifier-case seam. Snowflake stores unquoted names
   // upper-cased, so a caller passing "customers" (from a hand-typed agent argument) must still find
   // CUSTOMERS, while a genuinely lower-case quoted name must still match exactly. Try the literal
@@ -602,7 +648,7 @@ export class SnowflakeAdapter implements DatabaseAdapter {
   async readTablePage(
     schema: string,
     table: string,
-    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[] },
+    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[]; fullValues?: boolean },
   ): Promise<TablePage> {
     const { columns, requireCol } = await this.columnIndex(schema, table);
     const target = await this.resolveObject(schema, table);
@@ -629,7 +675,7 @@ export class SnowflakeAdapter implements DatabaseAdapter {
     );
     return {
       columns,
-      rows: rows.map((row) => columns.map((c) => serializeValue(row[c.name]))),
+      rows: rows.map((row) => columns.map((c) => serializeValue(row[c.name], opts.fullValues))),
       orderBy: stableCols,
     };
   }
@@ -911,20 +957,29 @@ export class SnowflakeAdapter implements DatabaseAdapter {
     let statement: Statement | null = null;
     const start = performance.now();
 
-    if (opts.capturePlan || opts.captureStats) {
+    if (!opts.estimate && (opts.capturePlan || opts.captureStats)) {
       onChunk({
         type: "message",
-        text: "Plan/stats capture is not available on Snowflake — run EXPLAIN or query QUERY_HISTORY instead.",
+        text: "Plan/stats capture is not available on Snowflake. Use the estimated plan, or query QUERY_HISTORY.",
       });
     }
 
     const completion = (async () => {
       try {
-        await this.withConnection(
+        // Traces: BASED-ESTIMATED-PLAN
+        if (opts.estimate) {
+          const { text, values } = createBinder("snowflake", opts.params)(sqlText);
+          const [row] = await this.query<Record<string, unknown>>(`EXPLAIN USING JSON ${text}`, values.map((v) => v.value));
+          const plan = Object.values(row ?? {})[0];
+          const tree = snowflakePlanTree(typeof plan === "string" ? JSON.parse(plan) : plan);
+          if (tree.length > 0) onChunk({ type: "plan", format: "duckdb-json", json: JSON.stringify(tree), estimated: true });
+        } else await this.withConnection(
           (conn) =>
             new Promise<void>((resolve, reject) => {
+              const { text, values } = createBinder("snowflake", opts.params)(sqlText);
               const stmt = conn.execute({
-                sqlText,
+                sqlText: text,
+                ...(values.length > 0 ? { binds: values.map((v) => v.value) } : {}),
                 streamResult: true,
                 complete: (err, s) => {
                   if (err) {
@@ -965,7 +1020,7 @@ export class SnowflakeAdapter implements DatabaseAdapter {
                   const stream = s.streamRows();
                   stream.on("data", (row: Record<string, unknown>) => {
                     if (cancelled) return;
-                    collector.push(serializeRow(columns.map((c) => row[c.name])));
+                    collector.push(serializeRow(columns.map((c) => row[c.name]), opts.fullValues));
                   });
                   stream.on("error", (streamErr: unknown) => {
                     errored = true;

@@ -120,3 +120,18 @@ describe("BASED-EXEC-PLAN: layoutPlan", () => {
     expect(total).toBeCloseTo(100, 5);
   });
 });
+
+describe("BASED-ESTIMATED-PLAN: one document for a whole batch", () => {
+  test("statements come out in order, also those inside IF and ELSE", () => {
+    const op = (name: string) => `<QueryPlan><RelOp NodeId="0" PhysicalOp="${name}" /></QueryPlan>`;
+    const xml = `<ShowPlanXML><BatchSequence><Batch><Statements>
+      <StmtSimple StatementId="1">${op("First")}</StmtSimple>
+      <StmtCond StatementId="2"><Condition />
+        <Then><Statements><StmtSimple StatementId="3">${op("Then")}</StmtSimple></Statements></Then>
+        <Else><Statements><StmtSimple StatementId="4">${op("Else")}</StmtSimple></Statements></Else>
+      </StmtCond>
+      <StmtSimple StatementId="5">${op("Last")}</StmtSimple><StmtSimple StatementId="6" />
+    </Statements></Batch></BatchSequence></ShowPlanXML>`;
+    expect(parsePlanXml(xml).map((r) => r.physicalOp)).toEqual(["First", "Then", "Else", "Last"]);
+  });
+});

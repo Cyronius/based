@@ -41,13 +41,31 @@ export interface EngineAgentSurface {
  *  subagent — that it is NOT a second copy of Capi, and reaches nothing on the client. */
 const DELEGATION_BRIEFING = `Delegation: you can hand self-contained investigation tasks to subagents with the delegate tool. A subagent runs on this same connection with these same database tools, but it is not you: it cannot see this conversation, the workspace, or any tool result you already hold, and it has none of the tools that reach the user's screen (show_results, list_tabs, get_tab, open_query_tab, run_mutation, import_csv). It reports back a summary and, when useful, artifacts — including queries it validated, which you can hand to show_results yourself. Delegate when the digging would cost you more context than the answer is worth; do it yourself when it's a call or two.`;
 
+const READ_ONLY_BRIEFING = `- The user made this connection read-only. No tool here changes data, tables, or files on the server, and you cannot turn that off. If the user asks for a change, say so and give the SQL as a code block for them to run somewhere else.`;
+
+/** The text without the clauses that point to a tool that this connection does not have. */
+function withoutProposals(text: string): string {
+  return text
+    .split("\n")
+    .filter((line) => !/^- (import_csv proposes|You cannot write to the database directly)/.test(line))
+    .join("\n")
+    .replace(/(?::|;|,| —| -) [^.:;—\n]*\brun_mutation\b[^.\n]*/g, "");
+}
+
 /** Assemble the agent surface for a live connection, binding tools to the session via `deps`. */
 export function agentSurfaceFor(caps: EngineCapabilities, deps: ToolDeps): EngineAgentSurface {
   const engine = descriptorFor(caps.engine);
   const core = sharedTools(deps, caps, engine.agentProse);
-  const briefing = engine.briefing(caps);
+  const tools: ToolSet = { ...core, ...(engine.tools?.(deps, caps) ?? {}) };
+  let briefing = engine.briefing(caps);
+  if (engine.profile.defaultCapabilities.write && !caps.write) {
+    briefing = `${withoutProposals(briefing)}\n${READ_ONLY_BRIEFING}`;
+    for (const tool of Object.values(tools) as Array<{ description?: string }>) {
+      if (tool.description) tool.description = withoutProposals(tool.description);
+    }
+  }
   return {
-    tools: { ...core, ...(engine.tools?.(deps, caps) ?? {}) },
+    tools,
     briefing: deps.runSubagent ? `${briefing}\n\n${DELEGATION_BRIEFING}` : briefing,
     persona: engine.persona,
     skillTags: engine.skillTags,

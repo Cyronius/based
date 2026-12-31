@@ -12,6 +12,8 @@
 //
 // Adapter and LSP construction are behind loaders so this module never pulls a native stack
 // (BASED-LAZY-ENGINES): importing the registry must stay free.
+import type { Tunnel } from "../db/tunnel";
+import type { DialectId } from "@based/sql";
 import type { SqlDialect } from "../db/dialect";
 import type { SecretProvider } from "../db/entra";
 import type {
@@ -49,7 +51,11 @@ export interface FieldSpec {
   help?: string;
   default?: string | boolean;
   options?: Array<{ value: string; label: string }>;
-  /** Show this field only when another field holds one of these values (e.g. region only on
+  /** Which file types the Browse button of a "file" field offers. */
+  fileKind?: "sqlite" | "cert" | "key" | "faiss" | "metadata";
+  /** Fields that few connections need. They come after the sign-in, each section below a line. */
+  section?: "tunnel" | "search";
+  /** Show this field only when another visible field holds one of these values (e.g. region only on
    *  lancedb-cloud). Absent = always visible. */
   visibleWhen?: { field: string; equals: string[] };
 }
@@ -86,6 +92,8 @@ export interface NamespaceProfile {
   objectNounPlural: string;
   /** Object explorer layout: "typed" groups tables/views/procedures/functions; "flat" is one list. */
   grouping: "typed" | "flat";
+  /** True for an engine that has no stored procedures or functions, so the explorer omits them. */
+  noRoutines?: boolean;
 }
 
 export interface EngineProfile {
@@ -98,6 +106,8 @@ export interface EngineProfile {
   subtitleField: string;
   /** Identifier quoting, so the webview can build SQL snippets without importing a dialect. */
   quote: { open: string; close: string; escape: string };
+  /** Lexing rules for SQL text; equals the descriptor's `dialect.id`. */
+  dialect: DialectId;
   /** What a connection of this engine can do before one is live. Real sessions always use the
    *  adapter's own capabilities, which is the only thing that knows cloud from local. */
   defaultCapabilities: EngineCapabilities;
@@ -153,7 +163,7 @@ export interface EngineDescriptor {
   loadAdapter: (
     cfg: ConnectionConfig,
     getSecret: SecretProvider,
-    opts?: { database?: string },
+    opts?: { database?: string; tunnel?: Tunnel | null },
   ) => Promise<DatabaseAdapter>;
   /** Generated facts about a live connection. Injected between the core instructions and the
    *  persona and NEVER user-editable — a fact that can be forked into a fixed string is a fact that

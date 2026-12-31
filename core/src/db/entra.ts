@@ -46,6 +46,10 @@ export function createCredential(cfg: ConnectionConfig, getSecret: SecretProvide
     case "snowflake-password":
     case "snowflake-keypair":
     case "snowflake-oauth":
+    case "sqlite-file":
+    case "postgres-password":
+    case "mysql-password":
+    case "faiss-file":
       return null;
   }
 }

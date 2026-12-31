@@ -3,7 +3,7 @@
 Requirement prefix: `BASED`. Home repo: `based`.
 Architecture reference: [.claude/plans/feasibility-and-architecture.md](../../.claude/plans/feasibility-and-architecture.md).
 
-Test infrastructure: `bun test` from `specs/` (`bun test` is the doctrine deviation recorded in the Phase 1 plan — app runtime is Bun). Integration tests target a real Azure SQL dev DB via AzureCliCredential and self-skip when unavailable.
+Test infrastructure: `bun test` from `specs/` (`bun test` is the doctrine deviation recorded in the Phase 1 plan — app runtime is Bun). Integration tests target a real Azure SQL dev DB via AzureCliCredential and self-skip when unavailable. Category `e2e`: Playwright tests in `specs/based/tests/e2e` use the built app in a headless browser (`bun run test:e2e`).
 
 ---
 
@@ -108,7 +108,7 @@ No consumer shall select behaviour by comparing an engine id. In particular the 
 **Applies to:** based (core, ui)
 **Test category:** integration
 
-`GET /api/engines` shall return each engine's `EngineProfile`: id, label, `fields` (a `FieldSpec[]` describing the connection form), `authModes`, `namespace` (key, default, object nouns, tree grouping), `subtitleField`, identifier `quote` characters, and `defaultCapabilities`. The webview shall enumerate no engines of its own: the connection dialog renders from `fields` by `kind` alone, and `DbEngine`/`AuthType`/`ConnectionVariant` are opaque strings in `ui/src/api/types.ts`.
+`GET /api/engines` shall return each engine's `EngineProfile`: id, label, `fields` (a `FieldSpec[]` describing the connection form), `authModes`, `namespace` (key, default, object nouns, tree grouping), `subtitleField`, identifier `quote` characters, the lexing `dialect` (BASED-SQL-LEX), and `defaultCapabilities`. The webview shall enumerate no engines of its own: the connection dialog renders from `fields` by `kind` alone, and `DbEngine`/`AuthType`/`ConnectionVariant` are opaque strings in `ui/src/api/types.ts`.
 
 Field kinds are a closed set: `text`, `password`, `select`, `checkbox`, `directory`, `file`, `embedding-profile`, `reranker-profile`. Required-field validation, conditional visibility (`visibleWhen`), defaults, help text and per-auth-mode notes all come from the profile.
 
@@ -152,6 +152,25 @@ For a given table/view the adapter shall return columns with name, type name, ma
 - A known dev-DB table returns ≥1 column; its PK column reports `isPrimaryKey: true`
 - A varchar column reports its length; a nullable column reports `nullable: true`
 
+### BASED-SQL-LEX: One dialect-aware lexer for all SQL text
+**Applies to:** based (sql, core, ui)
+**Test category:** unit
+
+`@based/sql` (`sql/src`) is a pure TypeScript package that core and the webview both import. It holds
+one lexer and its rules as data (`LEX_RULES`) for T-SQL, Postgres, SQLite, MySQL, Snowflake, and
+DuckDB: quoted names, line and nested block comments, backslash escapes, `E'…'` strings, dollar
+quotes, `GO` lines, MySQL's `DELIMITER`, and `BEGIN … END` bodies. It is not a parser, so SQL that a
+grammar would reject still gives tokens. Statement splitting, the statement at the cursor, the
+read-only check, statement risk, tab titles, and completion context all read these tokens. No other
+code scans SQL text by hand. An engine picks its rules through `dialect` in its `EngineProfile`.
+
+**Acceptance criteria (`unit.sqlLex.test.ts`):**
+- The tokens of any text join back to exactly that text; the lexer never throws
+- `;` inside a string, quoted name, comment, or parentheses does not split a statement, in any dialect
+- Postgres `$tag$` and `BEGIN ATOMIC` bodies, SQLite trigger bodies, MySQL and Snowflake procedure bodies → one statement
+- `BEGIN;` and `END;` as SQLite transaction commands → separate statements
+- MySQL `DELIMITER $$` changes the terminator, and neither the command nor the delimiter is part of a statement
+
 ### BASED-BATCH-GO: Client-side GO batch splitting
 **Applies to:** based (core)
 **Test category:** unit
@@ -163,6 +182,7 @@ SQL text shall split into batches on lines containing only `GO` (case-insensitiv
 - `"SELECT 1\ngo  -- comment\nSELECT 2"` → 2 batches
 - `"SELECT 'GO'"` and `"SELECT 1 GO"` → 1 batch (GO not alone on a line)
 - `"SELECT 1\nGO\n\nGO"` → 1 batch
+- A `GO` line inside a string or a block comment → not a separator
 
 ### BASED-MULTI-RESULTSET: Multiple result sets per execution
 **Applies to:** based (core)
@@ -182,6 +202,84 @@ A running execution shall be cancellable; cancellation ends the stream promptly 
 **Acceptance criteria:**
 - Cancel during `WAITFOR DELAY '00:00:30'` completes the execution as cancelled in < 5 s
 - A subsequent `SELECT 1` on the same adapter succeeds
+
+### BASED-TAB-SESSION: One database session per query tab
+**Applies to:** based (core, ui)
+**Test category:** unit + integration + e2e (`transactions.e2e.ts`)
+
+On an engine with `capabilities.transactions`, each query tab shall have its own database
+connection. It opens on the tab's first run and serves every later run, so temporary tables, `SET`
+options, and transactions carry over to the next run and stay out of other tabs. The exception is
+`SET STATISTICS`, which based sets for each batch (BASED-EXEC-PLAN, BASED-CLIENT-STATS).
+
+- A tab runs one text at a time; a second run is refused.
+- An idle session with no open transaction closes after 30 minutes. An idle connection keeps an
+  Azure SQL serverless database awake, which costs money.
+- A session whose connection was lost opens a new one on the next run and says that temporary tables
+  and `SET` options are gone. If a transaction was open, BASED-TAB-TRANSACTION applies instead.
+- Closing the tab, switching the connection or database, and closing the window close the session.
+- A run with no tab (the agent, an export) uses the shared pool. If it leaves a transaction open,
+  based rolls it back and reports an error, because the next caller gets the same connection.
+
+**Acceptance criteria (unit — `unit.mssqlSession.test.ts`):**
+- Two runs in one tab → one connection
+- Connection lost, no open transaction → the next run succeeds on a new connection, with a notice
+- A second run, Commit, or Rollback during a run → refused
+- Close → the connection closes and the session opens no other
+
+**Acceptance criteria (integration — `integration.mssql.test.ts`, live server):**
+- `#t` made in tab A → the next run in A reads it, and tab B gets an error
+- `BEGIN TRAN; SELECT 1` with no tab → error, and the next pooled run sees `@@TRANCOUNT` 0
+
+### BASED-TAB-TRANSACTION: Auto-commit, manual commit, Commit, and Roll back
+**Applies to:** based (core, ui)
+**Test category:** unit + integration + manual + e2e (`transactions.e2e.ts`)
+
+Auto-commit is the default. In manual mode the first statement opens a transaction, and only Commit
+or Roll back ends it. The mode belongs to the tab and is not saved. The tab reports the state that the
+server gives, so a `BEGIN TRAN` typed in the editor shows as open too.
+
+- While a transaction is open, the tab strip marks the tab, the toolbar shows "Transaction open",
+  and the mode cannot change.
+- Commit and Roll back end every nesting level.
+- **A lost connection never retries work from an open transaction.** The next run or Commit fails,
+  says that the server rolled the transaction back, and sends nothing. This also applies when core
+  restarted: the run request carries the state that the tab shows, and core answers
+  `409 transaction-lost`.
+- When an error ends the transaction (a deadlock, `XACT_ABORT`), the run says so.
+
+**Acceptance criteria:**
+- `BEGIN TRAN` → `{ mode: "auto", open: true }`; Roll back → open `false`, and the change is gone
+- Manual mode → the server gets `SET IMPLICIT_TRANSACTIONS ON` before the first statement
+- Mode change with an open transaction → refused
+- Connection lost with an open transaction → the next run is an error and opens no connection; Commit
+  is an error; the run after that succeeds
+- API: `POST /api/session/tab-transaction` `{ tabId, action }` returns the new state
+
+### BASED-TAB-TRANSACTION-CLOSE: Ask before an open transaction is lost
+**Applies to:** based (core, ui, shell-tauri)
+**Test category:** unit + integration + manual + e2e (`transactions.e2e.ts`)
+
+Before an action ends the session of a tab with an open transaction, based shall ask. The actions are:
+close tabs, switch connection, switch database, delete the active connection, and close the window.
+The question has no setting, because the loss cannot be undone. In the app, the answers are Cancel,
+Roll back, and Commit; the action continues only after a successful Commit. A manual-mode run in
+progress counts as open. For a window, the shell asks core for the count
+(`GET /api/session/open-transactions`) and shows a native dialog with "Close and roll back" and
+Cancel. No answer from core within 1 second closes the window.
+
+**Acceptance criteria (unit — `unit.tabTransactions.test.ts`):**
+- Only query tabs with an open transaction, or a manual run in progress, are held
+- Closing a subset looks only at that subset
+
+**Verification procedure (manual):**
+1. SQL Server tab → click Auto-commit → run an `UPDATE` → the tab shows the mark and "Transaction open"
+2. Close the tab → Cancel keeps it → close again → "Commit and close tab" → another tab reads the change
+3. Open a transaction → switch database → the same question appears
+4. Open a transaction → close the window → the native dialog appears → Cancel keeps the window
+   → "Close and roll back" closes it, and the change is gone
+
+**Known limit:** Quit from the macOS menu does not ask.
 
 ### BASED-ERROR-TEXT: Real SQL error text
 **Applies to:** based (core)
@@ -205,6 +303,102 @@ SQL errors (syntax, permissions, timeout, runtime) shall surface as error chunks
 - A multi-statement batch with `capturePlan: true` → one plan chunk per statement
 - Cancelling a capture-enabled run does not leak `SET STATISTICS XML/IO/TIME ON` onto the pooled connection: a second query run afterward is completely clean (no plan chunks, no stray stats messages) — the very next query may carry one harmless echoed stats message (inherent SQL Server behavior: a statement executed while STATISTICS TIME is still on prints its own stats, even the OFF statement that turns it off)
 - A batch starting with `CREATE PROCEDURE` with `capturePlan`/`captureStats` requested still runs successfully and emits a "capture skipped" message rather than erroring
+
+### BASED-ESTIMATED-PLAN: Plan without a run
+**Applies to:** based (core, ui)
+**Test category:** unit + integration + e2e (`queryTools.e2e.ts`, `servers.e2e.ts`)
+
+**Show estimated plan** (Ctrl+L, and a button in the tab strip beside the actual-plan toggle) asks the engine for
+the plan of the selection, or of the whole tab, and runs nothing. It uses the tab's own session, so its temporary tables and
+open transaction count.
+
+| Engine | Source |
+|---|---|
+| SQL Server | `SET SHOWPLAN_XML ON`, one document for each batch. It is turned off after the run; a connection that keeps it is closed. |
+| PostgreSQL | `EXPLAIN (COSTS, FORMAT JSON)` in a read-only transaction, or in a savepoint of the open one |
+| MySQL, MariaDB | `EXPLAIN FORMAT=TREE`, or `FORMAT=JSON` where the server has no tree |
+| SQLite | `EXPLAIN QUERY PLAN` |
+| Snowflake | `EXPLAIN USING JSON` |
+| LanceDB, FAISS | DuckDB `EXPLAIN (FORMAT JSON)` |
+
+- The plan opens in the Plan view, with one tab for each statement and a line that says it is an estimate. The
+  same line shows when a measured plan was not possible (BASED-PG-ENGINE, BASED-MYSQL-ENGINE).
+- A statement without a plan, such as `CREATE TABLE`, gives a message and does not run. A later statement that
+  needs it then fails.
+- An estimate does not go into the history and does not name the tab.
+
+**Acceptance criteria** (SQLite, SQL Server, PostgreSQL, MySQL, MariaDB):
+- `SELECT …; DELETE …` → two plans, no rows, and the table still has all its rows
+- The next normal run in the tab returns rows
+- An unknown column in the second statement → an error on its line
+- In manual mode, an estimate that fails leaves the open transaction as it was
+- SQL Server: `IF … SELECT … ELSE DELETE …` → a plan for both sides; `CREATE PROCEDURE` creates nothing
+
+### BASED-SQL-FORMAT: Format SQL
+**Applies to:** based (sql, ui)
+**Test category:** unit + manual + e2e (`queryTools.e2e.ts`)
+
+**Format** in the query toolbar, Shift+Alt+F, and **Format SQL** in the editor's menu lay out the SQL of the tab. With
+a selection, only the queries that it touches change. The dialect is that of the connection.
+
+- Only the space between tokens can change (BASED-SQL-LEX). based takes the line breaks from `sql-formatter` and writes
+  the original tokens back, so keywords keep their case, and text in strings and comments stays as it is.
+- Only queries change: `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, and `CREATE TABLE`, also inside a procedure, a
+  trigger, or a view. Everything between them stays, with its indentation: `DECLARE`, `IF`, `BEGIN`, `EXEC`, `GO`.
+- On SQL Server a query also ends where a new statement starts on the next line, because `;` is optional.
+- A space can decide the meaning, so it stays where the user had it: MySQL's `count (*)`, a PostgreSQL operator such as
+  `+++`, and `- -1`.
+- A query that the library cannot read stays as written, and so does text past 500,000 characters. The Output panel names the lines.
+- One undo step takes the change back, and the cursor stays at the same token.
+
+**Acceptance criteria:**
+- For each dialect, the tokens before and after are equal, and a second run changes nothing
+- T-SQL: a procedure keeps `IF`, `BEGIN`, and `END`, and its queries are laid out at their own indentation
+- A line break inside a string does not change
+- A selection in the second query leaves the first one as it is
+- Text that is not valid SQL stays, and its line is in `skipped`
+
+**Verification procedure:**
+1. Type two queries and press Shift+Alt+F → both are laid out; Ctrl+Z takes it back in one step
+2. Put the cursor in a word and format → the cursor is still in that word
+3. Type `select from from where` and a valid query, then format → the Output panel names the first line
+
+### BASED-QUERY-PARAMS: Values for placeholders
+**Applies to:** based (sql, core, ui)
+**Test category:** unit + integration + manual + e2e (`queryTools.e2e.ts`)
+
+A run whose text has placeholders first asks for their values. One name is asked once, also when it occurs in
+several statements, and names do not depend on case.
+
+| Dialect | Placeholders |
+|---|---|
+| All | `:name` |
+| SQL Server | `@name`, when the batch does not declare it |
+| PostgreSQL | `$1` |
+| SQLite | `?`, `?1`, `@name`, `$name` |
+| MySQL, MariaDB, Snowflake | `?` |
+| DuckDB (LanceDB, FAISS) | `?`, `$1`, `$name` |
+
+- These are not placeholders: text in strings, comments, and quoted names; `a::int`, `a[1:n]`, and Snowflake's `col:path`;
+  the argument name in `EXEC p @a = 1`; and everything in `CREATE`, `ALTER`, `PREPARE`, or a Snowflake block.
+- The dialog has a type for each value. **Auto** sends a plain number as a number and everything else as text, so `007`
+  stays text. **Run as written** sends the text without values. Enter runs, Esc stops.
+- The last values stay on this computer for each connection and name, until the connection is deleted.
+- Values never become SQL code. PostgreSQL, SQLite, DuckDB, and Snowflake bind them. SQL Server gets `sp_executesql` for
+  a batch that only reads, and `DECLARE` for any other, so that a `#temp` table or a transaction stays. MySQL gets text as a hex literal.
+- The history keeps the text without the values.
+
+**Acceptance criteria** (SQLite, SQL Server, PostgreSQL, MySQL, MariaDB; DuckDB for the first two):
+- A value with `'`, `\`, `; DROP TABLE`, and an emoji is stored and found again as the same text
+- Two statements that share a name both run; `?` marks count through the whole run
+- NULL, a negative decimal, a date, and text for a number column work
+- An error in the second statement is on its line, and plan capture gives a plan
+- SQL Server: `SELECT @a AS a INTO #t` → the next run in the tab reads `#t`
+
+**Verification procedure:**
+1. Run `select * from t where id = :id` → the dialog asks for `id`; type 1 and press Enter → the row shows
+2. Run it again → the value is there and selected
+3. Choose Number and type `x` → a message shows, and the run does not start
 
 ### BASED-CLIENT-STATS: Client statistics capture
 **Applies to:** based (core)
@@ -287,7 +481,7 @@ Tabs of every kind — query (content, optional file path), table/view (schema, 
 
 ### BASED-WINDOW-RESTORE: Per-window session restore
 **Applies to:** based (core, ui, shell)
-**Test category:** manual
+**Test category:** manual + e2e (`connections.e2e.ts`)
 
 On launch, the app shall reopen one native window per window that was still open when it last exited (cleanly or via kill), each reconnecting to its last connection and restoring its active tab and schema filter. A window that was closed cleanly before the app exited shall not be reopened. Each window's state (connection id, active tab id, schema filter) is keyed by the same per-window session id (`sid`) the backend already uses to give each window an independent DB session — the shell reuses a window's prior `sid` across restarts instead of minting a fresh one, so window state and DB session share one durable key.
 
@@ -329,7 +523,7 @@ App-wide user preferences (the active theme id; `fontScale`, the app-wide text-s
 
 ### BASED-THEME-CONTRAST: Secondary text is readable in every theme
 **Applies to:** based (ui)
-**Test category:** unit
+**Test category:** unit + e2e (`workspace.e2e.ts`)
 
 In every theme in `ui/src/theme.ts`, the `muted` and `faint` text tokens reach a WCAG contrast
 ratio of at least 4.5:1 against `bg0`, `bg1`, and `bg2` (the surfaces they are drawn on). Text on
@@ -413,7 +607,7 @@ The UI shall offer a theme picker (LeftRail header) listing all themes grouped d
 
 ### BASED-UI-FONT-ZOOM: App-wide text zoom from the wheel and the keyboard
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`workspace.e2e.ts`)
 
 The app-wide font size is one setting (`fontScale`, persisted per BASED-SETTINGS) applied by writing
 `--font-scale` onto `<html>`; every `--fs-*` size and the Monaco editor's `fontSize` derive from it.
@@ -517,6 +711,60 @@ A result set shall export to a valid `.xlsx` (header row + data rows) that round
 - NULL cells are empty; numbers stay numeric
 - A cell containing a lone surrogate or U+FFFF reads back with those characters removed (file opens without repair); valid surrogate pairs (emoji) survive
 
+### BASED-EXPORT-FULL: Export all rows of a query or a table
+**Applies to:** based (core, ui)
+**Test category:** unit + integration + e2e (`export.e2e.ts`)
+
+The grid holds at most the fetched rows. **Export ▾ → All rows to CSV / Excel / JSON / JSON Lines / SQL INSERT…**
+reads the source again and writes every row to the chosen file.
+
+- **Results grid:** the text of the last run executes again in the tab's own session, so its temporary tables and
+  its open transaction count. Only the active result set is written. A text that is not read-only
+  (`isReadOnly`) cannot be exported this way; the menu says so, and the server refuses it too.
+- **Data tab:** the whole table with the active sort, filters, and `where`. Unsaved edits are not part of it.
+  Search results have no "All rows" items.
+- Rows go to disk as they arrive. There is no row cap.
+- Values are complete. Binary is `0x…` hex and a vector is `[…]`, not the grid's summary. SQL Server keeps all 7
+  digits of a `datetime2`, and a `datetimeoffset` is written in UTC with `+00:00`.
+- The data goes to `<file>.part`, which replaces the file at the end. An error or a cancel removes the part and
+  leaves the old file as it was. When the old file cannot be replaced, the part stays and the message names it.
+- The status bar shows the file, the row count, and a cancel button. A finished export closes its message after
+  10 seconds; an error stays until the user closes it.
+- Excel: a second sheet starts at 1,048,576 rows. A text over 32,767 characters is cut, and the message counts
+  the cut values.
+
+**Acceptance criteria:**
+- A query with 60,000 rows writes 60,000 rows, more than the grid's cap; with two result sets, the chosen one
+- A `DELETE` → HTTP 400, nothing runs
+- Cancel during an endless query → the query stops, no `.part` file is left, the old file is unchanged
+- An error after the first rows → the same
+- A binary value of 200 bytes is complete, both in a whole table and in a filtered one
+
+### BASED-EXPORT-JSON: JSON and JSON Lines export
+**Applies to:** based (core)
+**Test category:** unit
+
+JSON is one array of objects; JSON Lines is one object on each line. Numbers, booleans, and NULL keep their type. A number
+that JavaScript cannot hold exactly stays text. A repeated column name gets a number that no other column has.
+
+**Acceptance criteria:**
+- Columns `id, id, id_2, id` → keys `id, id_3, id_2, id_4`
+- No rows → `[]`
+
+### BASED-EXPORT-SQL: SQL INSERT export
+**Applies to:** based (core)
+**Test category:** unit + integration
+
+The script uses the dialect of the connection, with up to 100 rows or 1 MB in each `INSERT`. A table export names
+its table; a query export uses the file name as the table name. Computed columns and SQL Server `rowversion` columns are left out. A
+table with an identity column gets `SET IDENTITY_INSERT` (SQL Server) or `OVERRIDING SYSTEM VALUE`
+(PostgreSQL). SQL Server scripts have a `GO` after every 10 statements.
+
+**Acceptance criteria:**
+- On SQLite, SQL Server, PostgreSQL, MySQL, and MariaDB: the script of a table with quotes, backslashes, line
+  breaks, emoji, NULL, big numbers, binary, dates, and an identity column fills an empty copy with the same values
+- `'007'` in a text column stays quoted; a big number in a numeric column is a bare number
+
 ### BASED-SAVE-FILE-WRITER: Document file writer
 **Applies to:** based (core)
 **Test category:** unit
@@ -586,11 +834,12 @@ mapping UI. `POST /api/import/csv/run { path, schema, table, hasHeader, mapping,
 skipBadRows }` streams NDJSON progress (`progress` / `rowError` / `done` chunks) while inserting
 via multi-row parameterized INSERTs built by a pure command builder
 (`buildInsertBatches` — rows per statement = `floor(2000 / mappedColumns)`, respecting SQL
-Server's 2,100-parameter limit; NULLs are parameters too). ≤ 5,000 total rows run as **one**
+Server's 2,100-parameter limit; NULLs are parameters too; names and placeholders follow the
+connection's dialect). ≤ 5,000 total rows run as **one**
 transaction (all-or-nothing via `runCommands`); larger files run per-batch transactions (1,000
 rows) with progress. A coercion or SQL failure stops the import (reporting the 1-based CSV row)
 unless `skipBadRows`, which skips coercion-failed rows and reports each. Gated on
-`capabilities.write` + engine mssql; a summary history row is recorded.
+`capabilities.write`; a summary history row is recorded.
 
 **Acceptance criteria:**
 - A valid CSV imports atomically; a read-back matches (scratch table, self-skips without perms)
@@ -601,7 +850,7 @@ unless `skipBadRows`, which skips coercion-failed rows and reports each. Gated o
 
 ### BASED-IMPORT-CSV-UI: Import stepper
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`tableData.e2e.ts`)
 
 The Data tab toolbar of an editable table gains an "Import CSV" button (mssql tables only) opening
 a stepper dialog: pick file (native dialog) → column mapping (auto-map by case-insensitive name;
@@ -651,7 +900,7 @@ filtered to `*.csv`, parented to the app window; cancel returns to the stepper w
 
 ### BASED-FILE-OPEN-SQL: Open a .sql file into a query tab
 **Applies to:** based (core + ui)
-**Test category:** integration (endpoint) + manual (UI)
+**Test category:** integration (endpoint) + manual (UI) + e2e (`export.e2e.ts`)
 
 `POST /api/file/open-sql { path? }` opens a native OpenFileDialog filtered to `*.sql` when no
 `path` is given (cancel → `{ path: null }`), reads the file, and returns `{ path, content }`; an
@@ -743,7 +992,7 @@ A pure function shall turn a change set (row updates keyed by PK, inserts, delet
 
 ### BASED-TABLE-COMMIT: Transactional edit commit
 **Applies to:** based (core)
-**Test category:** integration
+**Test category:** integration + e2e (`servers.e2e.ts`, `tableData.e2e.ts`)
 
 `POST /api/session/table-edit` shall build the commands (`buildEditCommands`) and, unless `preview: true`, execute them via `runCommands` in one transaction (all-or-nothing) and record a history row. A build failure (no PK, invalid identifier) returns 400; a runtime failure returns the server message and nothing partially commits.
 
@@ -827,14 +1076,15 @@ with a `-- based: could not rewrite to ALTER` warning comment.
 **Test category:** integration
 
 `POST /api/session/script` `{ objects: [{schema, name, type}], action }` returns `{ sql, errors }`:
-per object, tables/views route through `getTableDetails`+scripter or
-`getObjectDefinition`+scripter as appropriate for the action; results join in request order via
-`joinScripts`; a per-object failure (unknown object, invalid action for its type) lands in
+per object, indexes, triggers, sequences, synonyms, and types route through `catalogDdl` (`BASED-EXPLORER-CATALOG`),
+tables/views route through `getTableDetails`+scripter or
+`getObjectDefinition`+scripter as appropriate for the action; results join in request order, with `GO`
+between them on SQL Server only, because other engines refuse it; a per-object failure (unknown object, invalid action for its type) lands in
 `errors` with that object's identity while the rest still script. Gated on `capabilities.script`
 (400 otherwise).
 
 **Acceptance criteria:**
-- Two known objects, action `create` → one GO-joined script containing both, request order
+- Two known objects, action `create` → one script containing both, request order; `GO` between them on SQL Server only
 - One good + one unknown object → `sql` has the good one, `errors` names the bad one
 - Engine without `script` capability → 400
 
@@ -861,7 +1111,7 @@ The adapter shall list a stored procedure or function's parameters (name, SQL ty
 
 ### BASED-UI-TABLE-EDIT: Editable data grid
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`tableData.e2e.ts`)
 
 The table/view tab's header tabs (Details / Edit Data / SQL — see BASED-TABLE-SQL-VIEW) sit at the left of the header, before the object title. Edit Data shows an editable grid (glide-data-grid edit mode) with page controls (Prev/Next plus a rows-per-page picker, backed by the `rowPageSize` app setting from BASED-SETTINGS, default 500), add-row and delete-row affordances, a **pending changes** indicator, a **Review SQL** peek, and **Commit**/**Discard**. Pending changes outlive the grid (BASED-TABLE-EDIT-RETAIN). Details additionally shows a view's SQL definition text (BASED-VIEW-DEFINITION) below its columns. No PK → read-only with a notice.
 
@@ -877,7 +1127,7 @@ The table/view tab's header tabs (Details / Edit Data / SQL — see BASED-TABLE-
 
 ### BASED-TABLE-EDIT-RETAIN: Pending grid edits survive tab and view switches
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`tableData.e2e.ts`)
 
 A table tab keeps its Data view session in memory (`TableTabState.grid`, never written to the tab
 store): the loaded page and its offset, sort, filters, and browse `where`, the pending edits, new
@@ -945,6 +1195,111 @@ A table/view tab's "SQL" tab (mssql connections only) is a full query-tab experi
 
 ---
 
+## Table designer
+
+### BASED-TABLE-DESIGN: Create and change a table in a form
+**Applies to:** based (core, ui)
+**Test category:** integration + e2e (`design.e2e.ts`)
+
+On SQL Server, PostgreSQL, MySQL, MariaDB, and SQLite (`capabilities.tableDesign`), a form shows a table's
+columns, primary key, indexes, and foreign keys. From the changes in the form, based writes the SQL for this
+engine. The form never changes the database by itself: it shows the SQL, and the user opens it or runs it in a
+query tab.
+
+**Acceptance criteria:**
+- A table made from the form's SQL loads back into the form with the same content.
+- The same is true after each change: type, name, NULL, default, auto number, primary key, indexes, foreign
+  keys, new and removed columns, and the name of the table. The rows stay.
+- A table without changes gives no SQL.
+- A new column name is a rename. The column's data stays.
+- What the form does not show survives a change: CHECK rules, collations, character sets, comments,
+  `ON UPDATE`, constraint names, clustered and nonclustered keys, computed columns, triggers, and views.
+- An index with a filter, an expression, included columns, or a part of a column shows its definition. The user
+  can keep it or remove it.
+- SQLite cannot change a type, a rule, or a key in place. There, the script makes a new table from the original
+  text, copies the rows, and brings back the indexes, the triggers, and the last auto number.
+- The script runs in one transaction. MySQL and MariaDB commit each statement, and the script says so.
+- A change that cannot work gives a sentence with the reason, and no SQL.
+
+### BASED-TABLE-DESIGN-UI: The table designer tab
+**Applies to:** based (ui)
+**Test category:** manual
+
+"+" beside Tables and "New table…" open an empty form in a tab. ✎ on a table's tab and "Edit table…" in the
+explorer's menu open the form for that table. LanceDB keeps its own dialog. Changes in the form persist with the
+tab. Before based hands over the SQL, it reads the table again. If the table changed in the meantime, the form
+says so and gives no SQL.
+
+**Verification procedure:**
+1. On SQLite, press "+" beside Tables. Add columns, an index, and a foreign key → the SQL at the bottom follows
+2. Press "Run in query tab" → the script runs in its own tab, and the explorer shows the table
+3. Press ✎ on the table's tab, then rename a column and change its type → the SQL copies the rows to a new table
+4. Restart based → the form still has the changes, and the tab shows a dot
+5. Add a column to the table in a query tab, then press "Run in query tab" in the form → a message, no script
+6. Press "Discard changes" → the form shows the table as it is now
+7. On SQL Server or PostgreSQL, make a new table → the form offers the schemas
+
+## Copy tables between connections
+
+### BASED-TRANSFER: Copy tables to another connection
+**Applies to:** based (core)
+**Test category:** integration
+
+based copies one or more tables from the window's connection to any saved SQL Server, PostgreSQL, MySQL, MariaDB,
+or SQLite connection. The source can be any engine. The target opens only for the copy, so a window still has one
+connection.
+
+**Acceptance criteria:**
+- A new table gets the columns, NULL, the primary key, and the auto number. The next automatic number follows the
+  copied rows.
+- When the target has the table, the caller chooses: leave it, add the rows, or delete its rows first. Columns
+  match by name.
+- Each table is one transaction. A failed or cancelled copy leaves the target table as it was, and a new table
+  goes away again. A failed table does not stop the others.
+- The copy reads all rows before it changes the target. Above about 16 MB, the rows wait in a temporary file,
+  which based deletes afterwards.
+- Tables that others refer to come first.
+- A table cannot replace itself.
+
+### BASED-TRANSFER-TYPES: Types and values on another engine
+**Applies to:** based (core)
+**Test category:** integration
+
+Each column type maps to the nearest type of the target. The same engine keeps the declared type.
+
+**Acceptance criteria:**
+- Booleans, long integers, decimals, floats, text with quotes, line breaks, and emoji, dates, times, bytes, and
+  UUIDs arrive unchanged between every pair of engines.
+- SQL Server decimals and money keep every digit, and `datetimeoffset` keeps the moment. MySQL `float` keeps its
+  digits.
+- A vector becomes a `vector(n)` column where pgvector is installed, and JSON text elsewhere.
+- A type without a limit gets one in a key column on SQL Server and MySQL.
+- Where a value can lose something, the plan says so before the copy.
+
+### BASED-TRANSFER-PLAN: The plan before a copy
+**Applies to:** based (core)
+**Test category:** integration
+
+The plan names each target table, whether it exists, and the target column and type for each source column. It
+changes neither database.
+
+### BASED-TRANSFER-UI: The copy dialog
+**Applies to:** based (ui)
+**Test category:** manual + e2e (`export.e2e.ts`)
+
+"Copy to a connection…" in the explorer's menu opens a dialog for the selected tables and views. The user picks the
+connection, database, schema, names, and types. The copy then runs in the background, and the status bar shows the
+rows and a cancel button.
+
+**Verification procedure:**
+1. On SQLite, select two tables, then right-click → "Copy to a connection…" → pick a PostgreSQL connection
+2. Each table shows its columns with the new types; change one type, then press Copy
+3. The dialog closes, and the status bar counts the rows, then says "2 tables, … rows"
+4. Repeat → the dialog says that the tables exist, and Copy waits for another choice
+5. Choose "Delete their rows first…" → the button is red and says "Delete rows and copy"
+6. Copy a large table, then press ✕ in the status bar → the target has no new table
+7. Pick the window's own connection → the dialog asks for another name
+
 ## ER diagram (mssql only)
 
 ### BASED-RELATIONS: Bulk relations introspection
@@ -982,7 +1337,7 @@ without throwing.
 
 ### BASED-DIAGRAM-UI: ER diagram tab
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`explorer.e2e.ts`)
 
 A new tab kind `diagram` (persisted/restored like other tabs — amends BASED-TABSTORE's kind set)
 renders the relations graph with React Flow: custom table nodes (schema.name header, column rows
@@ -990,8 +1345,8 @@ with the ⚿/⚷ glyphs, capped at ~25 rows with a "+N more" footer), smoothstep
 on selection in a detail card), pan/zoom/fitView/controls. A scope `<select>` (All schemas + each
 schema) in the diagram header refetches; >300 tables in scope shows a pick-a-schema prompt instead
 of the canvas. Entry points: a diagram icon button beside the left rail's schema filter (visible
-when `capabilities.relations`, opens with the current schema filter as scope) and the explorer
-context menu. Read-only v1 — no diagram-driven DDL. Not exposed for LanceDB.
+when `capabilities.relations`, opens with the current schema filter as scope; an engine without
+schemas shows it beside the connection selector) and the explorer context menu. Read-only v1 — no diagram-driven DDL. Not exposed for LanceDB.
 
 **Verification procedure:**
 1. Click the diagram button with a schema filter active → a diagram tab opens scoped to it; tables
@@ -1016,6 +1371,37 @@ Provider config (kind ∈ {openai-compatible, openai, azure-openai, anthropic}, 
 
 **Implementation note (no spec impact):** the `openai` / `azure-openai` / `anthropic` branches are wired natively — see BASED-AI-PROVIDER-WIRED. A single `zod@3.25.76` override reconciles the AI SDK's `zod/v4` subpath imports.
 
+### BASED-READONLY-CONNECTION: Read-only connections
+**Applies to:** based (core, ui)
+**Test category:** unit + integration + e2e (`tableData.e2e.ts`)
+
+**Read-only connection** in the connection dialog closes every write path of that connection. It is off by default, and
+the dialog offers it for each engine that can write. The core enforces it, so a request that does not come from the
+UI is refused too.
+
+- The connection reports `write`, `createTable`, `tableDesign`, and `transactions` as false. That removes grid edits, the
+  CSV import, the table designer, the agent's `run_mutation`, `import_csv`, and `create_table`, and the transaction
+  controls. The status bar shows `read-only`.
+- A copy (BASED-TRANSFER) can read from the connection but not write to it. The session monitor shows the sessions and
+  has no buttons to stop one.
+- `findWrite` (`@based/sql`) reads the whole text before a run. One statement that is not a known read stops the whole
+  text, and the error gives the word and its line. More than `SELECT` passes: for example `SHOW`, `EXPLAIN`, `DESCRIBE`,
+  `PRAGMA`, and on SQL Server `DECLARE`, `SET`, and `IF`. Text that is not clear (BASED-AGENT-RUNQUERY) does not run.
+- The engine refuses writes too, where it can: SQLite opens the file read-only, and PostgreSQL and MySQL run each
+  text in a read-only transaction.
+- SQL Server and Snowflake have only the text check. `OPENQUERY` with a write in its string, or a Snowflake function
+  that writes, still passes. Use a login without write permission when that matters.
+- SQLite never creates the file.
+- Another window that is already connected keeps its old state until it reconnects.
+
+**Acceptance criteria** (SQLite, SQL Server, PostgreSQL, MySQL, MariaDB):
+- `SELECT 1; DELETE FROM t` → an error that names `DELETE`, no rows, and nothing runs
+- Table edit, CSV import, and `POST /api/agent/mutation` with `approved: true` → 400, and the table is unchanged
+- A copy to the connection and `POST /api/session/activity/stop` → an error that says read-only; a copy from it works
+- `SELECT` and the engine's own read commands (`SHOW CREATE TABLE`, `PRAGMA`, `DECLARE`) → run
+- PostgreSQL: `SELECT f()` where `f` inserts a row → the server refuses it, also after `set_config('transaction_read_only', …)`
+- The agent's briefing and tool descriptions do not name `run_mutation` or `import_csv`
+
 ### BASED-AGENT-RUNQUERY: Read-only `run_query` tool with row cap
 **Applies to:** based (core)
 **Test category:** unit
@@ -1024,6 +1410,10 @@ The agent `run_query` tool executes only read-only statements. A pure classifier
 
 **Acceptance criteria:**
 - `SELECT`/leading-CTE → read-only; `INSERT`/`UPDATE`/`DELETE`/`DROP`/`TRUNCATE`/`EXEC`/`MERGE`/`SELECT…INTO` → not (case/whitespace/comment/string-literal insensitive)
+- Every statement leads with `SELECT` or `WITH`, not only the first one: `SELECT 1; CALL p()` → not
+- The check uses the connection's dialect (BASED-SQL-LEX). A comment or quote mark inside a string, a quoted name, or a comment never hides the SQL after it: `SELECT '--' ; DELETE FROM t` → not
+- On SQL Server each `GO` batch must lead with `SELECT` or `WITH`; MySQL's executable comments (`/*! … */`) → not
+- Text that never closes a quote or comment, nests a comment, or joins a word to a number (`1DELETE`) → not
 - `run_query` on a mutating statement returns `{ refused: true }` and never calls the adapter
 
 ### BASED-AGENT-SCHEMA-CTX: Schema-only context tools
@@ -1162,14 +1552,14 @@ Unknown objects return `{ error, validNames }`, mirroring `load_skill`. Calls ar
 **Test category:** unit + integration
 
 An engine-neutral `export_data({ format, sql? | table?, schema?, fileName?, openAfter? })` tool
-writes a query result or a whole table to a CSV/XLSX file and returns `{ path, rowCount,
+writes a query result or a whole table to a CSV, XLSX, JSON, JSON Lines, or SQL INSERT file and returns `{ path, rowCount,
 truncated }`. Exactly one of `sql`/`table` is required. A `sql` source needs `capabilities.sql` and
 an `isReadOnly` pass (a mutating statement is refused without touching the adapter); a `table`
-source loops `readTablePage` in pages of 1,000 on any engine. Rows cap at `EXPORT_ROW_CAP`
+source reads the whole table on any engine. Rows cap at `EXPORT_ROW_CAP`
 (100,000, `truncated: true` past it). The file writes server-side to the user's Downloads folder
 (fallback: temp dir) — no dialog mid-run — as `based-export-<name>-<timestamp>.<ext>`; `fileName`
 is sanitized (path separators and `..` rejected, extension enforced); `openAfter` shell-opens the
-result. Writers are the existing `toCsv`/`writeXlsx` (BASED-EXPORT-CSV/XLSX). Calls audit as
+result. It writes through the pipeline of BASED-EXPORT-FULL, so values are complete. Calls audit as
 reads. The agent-side **import** counterpart is BASED-AGENT-IMPORT (approval-gated, frontend).
 
 **Acceptance criteria:**
@@ -1290,7 +1680,7 @@ list of all open tabs (≤30) — hard-capped at 8,000 chars total; absent/malfo
 
 ### BASED-AGENT-MUTATION-GATE: Approval-gated mutations
 **Applies to:** based (core)
-**Test category:** integration
+**Test category:** integration + e2e (`agent.e2e.ts`)
 
 The agent has no server tool that executes DML/DDL. Mutations run only through
 `POST /api/agent/mutation`, which requires `approved: true` **and** `capabilities.write`, and
@@ -1676,7 +2066,7 @@ Three-region workbench: left rail (connection selector, database selector, schem
 
 ### BASED-UI-CONNECTIONS: Connection management UI
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`connections.e2e.ts`, `servers.e2e.ts`)
 
 Single active connection. A failed connect or switch never drops the working one (`BASED-CONN-SWITCH-FAILURE`). "+ New connection" opens a form (name, server, auth type incl. all four, initial database, encrypt/trust-cert, Test Connection, Save); edit affordance opens the same form pre-filled with Delete + confirmation. Switching connections swaps the tab set. Database selector reconnects to the chosen database; schema dropdown: empty = all schemas with `schema.name` prefixes, a selection filters and drops the prefix.
 
@@ -1688,7 +2078,7 @@ Single active connection. A failed connect or switch never drops the working one
 
 ### BASED-CONN-SWITCH-FAILURE: A failed switch keeps the working connection
 **Applies to:** based (core, ui)
-**Test category:** integration + manual
+**Test category:** integration + manual + e2e (`connections.e2e.ts`)
 
 `connectSession` builds and connects the new adapter first. Only on success does it replace the
 session's adapter, connection id, and database, close the old adapter and LSP backend, and save
@@ -1728,7 +2118,7 @@ with no detail.
 
 ### BASED-WINDOW-IDENTITY: Each window names its connection
 **Applies to:** based (ui, shell-tauri)
-**Test category:** manual
+**Test category:** manual + e2e (`connections.e2e.ts`)
 
 A window holds one connection (`BASED-UI-CONNECTIONS`), so connection identity lives at the window
 level, never per tab. The identity is the connection name the user chose; based adds no environment
@@ -1751,13 +2141,128 @@ field, tag, or color, because environments differ for every user (they put that 
 
 ### BASED-UI-EXPLORER: Object explorer
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`explorer.e2e.ts`)
 
 Collapsible accordion grouped by type — Tables, Views, Stored Procedures, Functions — each header showing a count; collapsed groups hide members. Double-clicking a table/view opens a table-details tab (Name, Data Type, Size/Precision/Scale, Nullable, Key) sourced from the same introspection endpoint as everything else. Key, Size, and References columns (and the index Metric column) show only when some row has a value; a vector's dimension is in its type, never in Size, so a LanceDB table shows Name, Data Type, Nullable. Double-clicking a stored procedure/function opens a routine tab showing its parameter list (BASED-ROUTINE-DETAILS) and SQL definition text (BASED-VIEW-DEFINITION) — no Edit Data/SQL tabs, since a routine has no natural row set.
 
 The explorer is a `tree` with one tab stop (roving tabindex): ↑/↓/Home/End move, → expands a group or enters it, ← collapses a group or returns to its header, Enter opens (same as double-click) or toggles a group, Space selects, Shift+F10 / Menu opens the context menu (arrow keys walk its items), and typing a name moves to the next match (`BASED-UI-A11Y-KEYBOARD`).
 
 **Verification procedure:** connect to dev DB → four groups with counts; collapse/expand works; double-click a table → details tab shows its columns with PK marked; double-click a stored procedure or function → routine tab shows its parameters and definition text (previously not double-clickable at all). Keyboard only: Tab into the tree → arrows move, typing "ord" jumps to the first object starting with it, Enter opens it, Shift+F10 opens the menu.
+
+### BASED-EXPLORER-REFRESH: The explorer follows changes to objects
+**Applies to:** based (ui)
+**Test category:** unit + e2e (`explorer.e2e.ts`)
+
+After a run that can add, change, or remove an object, based reads the object list again. This is for a query tab,
+the table designer, and a statement of the agent that the user approved. The run counts even when a later statement
+in it fails. The groups that are open below the tables (BASED-EXPLORER-CATALOG) load again too.
+
+- Statements that count: `CREATE`, `ALTER`, `DROP`, `SELECT ... INTO`, `RENAME`, `UNDROP`, and `sp_rename`.
+- While the tab has an open transaction, based waits until the transaction ends.
+- An estimated plan never causes a refresh, because it runs nothing.
+- Not covered: a change that a procedure or dynamic SQL makes, and a change from another program. A new connect shows these.
+
+**Acceptance criteria (`unit.changesObjects.test.ts`):**
+- `select * into copy from t` on SQL Server → a change; `insert into t select * from u` → no change
+- `select 'create table t(id int)' -- drop table t` → no change
+
+### BASED-EXPLORER-FILTER: Filter the object explorer by name
+**Applies to:** based (ui)
+**Test category:** unit (the match) + manual + e2e (`explorer.e2e.ts`)
+
+A field above the tree keeps only the objects whose `schema.name` has every typed word. While it has text,
+groups without a match are hidden and collapsed groups show their matches. Enter opens the first match, ↓ moves
+into the tree, and Esc clears the field. A new connection starts with an empty field. The schema filter still applies.
+A group of BASED-EXPLORER-CATALOG takes part only after its list was read.
+
+**Acceptance criteria:**
+- "sales order" keeps `sales.OrderLines`, in any case and word order
+- `[`, `%`, and other special characters are plain text
+- "Script as" applies only to rows that are visible
+
+**Verification procedure:** collapse Tables → type part of a table name → the table shows, with the count of
+matches → ↓ then Enter opens it → Esc in the field brings back the collapsed group.
+
+### BASED-GO-TO-OBJECT: Go to an object by name
+**Applies to:** based (ui)
+**Test category:** unit (the order) + manual
+
+Ctrl+P (⌘P on macOS) opens a dialog that finds any table, view, procedure, or function of the current database,
+also one that the schema filter hides. It shows at most 50 objects, best match first: the exact name, names that start with
+the text, a schema that starts with it, words that start with it, other places, then the first letters of the
+words. Enter opens the object with the action of `BASED-EXPLORER-ACTION`.
+
+**Acceptance criteria:**
+- "orders" puts `Orders` before `PreOrders`; "sales.ord" finds `sales.Orders`; "uog" finds `usp_order_get`
+
+**Verification procedure:** in the editor (also in vim mode), press Ctrl+P → type → ↓ and Enter open the
+second match, and the editor text does not change. Without a connection, Ctrl+P does nothing.
+
+### BASED-EXPLORER-CATALOG: Indexes, triggers, sequences, synonyms, and types
+**Applies to:** based (core, ui)
+**Test category:** integration + manual + e2e (`explorer.e2e.ts`)
+
+Below the four groups, the explorer has one group for each further kind of object that the engine knows:
+
+| Engine | Groups |
+|---|---|
+| SQL Server | Indexes, Triggers, Sequences, Synonyms, Types |
+| PostgreSQL | Indexes, Triggers, Sequences, Types |
+| MariaDB | Indexes, Triggers, Sequences |
+| MySQL, SQLite | Indexes, Triggers |
+| Snowflake | Sequences |
+
+- These groups start closed. based reads a group when the user opens it, so a connect takes no extra time. A group
+  that is closed and opened again reads its list again.
+- A row shows its table, or a short detail such as `enum`. Double-click opens its CREATE script in a new query tab.
+  The menu has create, drop, and drop and create. Nothing runs by itself.
+- Not in the list: an index that a primary key or a unique constraint made, a sequence of an identity column, and
+  objects of a PostgreSQL extension. The table's Details and script have the keys.
+- An object that based cannot script gives an error that says why: a CLR type, an XML or spatial index, an encrypted
+  trigger.
+
+**Acceptance criteria:** (on each engine)
+- Script an object, run its DROP, run its CREATE, script it again → the same text, and the list is as before
+- An index with a filter, an expression, a prefix length, or included columns keeps them
+- A kind that the engine does not have → 400
+
+**Verification procedure:**
+1. Connect to SQLite → Tables and Views are open, Indexes and Triggers are closed and have no count
+2. Open Indexes → a count and rows; double-click one → a new tab with `CREATE INDEX`
+3. Ctrl-click two indexes → right-click → **Script as drop and create** → one tab with both
+
+### BASED-SESSION-MONITOR: Sessions, blocks, and locks
+**Applies to:** based (core, ui)
+**Test category:** integration + manual + e2e (`servers.e2e.ts`)
+
+On SQL Server, PostgreSQL, MySQL, and MariaDB, **Sessions** in the status bar opens a tab with the sessions of the
+server. There is one such tab for each window.
+
+- Each row has the id, state, time in this state, user, program, host, database, and statement. Sessions that block
+  others come first, then those that wait. Idle sessions are hidden until the user asks for them.
+- A click on a row shows the full statement and the locks that the session holds or waits for. MariaDB lists only the
+  locks that take part in a wait.
+- The list reads again every 5 seconds. The user can choose another interval, or none. It stops while the tab or the
+  window is not visible, and after an error.
+- **Cancel statement…** stops the statement (PostgreSQL, MySQL, MariaDB). **End session…** closes the connection, and
+  the server rolls back its open transaction. Each asks first and shows the user, program, host, and statement.
+- A server can give an old id to a new session. On SQL Server and PostgreSQL, based therefore also compares the login
+  time, and refuses when it differs.
+- The monitor's own query is not in the list. An account that cannot see everything gets a note or the server's error.
+- The agent has no tool that ends a session.
+
+**Acceptance criteria:** (on each of the four servers)
+- Session A holds a row lock and B waits → B has `blockedBy: [A]`, and A is idle in transaction
+- The locks of B include one that is not granted
+- Cancel B → its statement fails and its session still works
+- End A with another login time → refused, and A lives; with the right one → B gets the lock
+- A PostgreSQL account without `pg_read_all_stats` → other sessions show as `unknown`, with a note
+
+**Verification procedure:**
+1. In one tab run `BEGIN; UPDATE …` and do not commit; in a second tab update the same row
+2. **Sessions** → the first session is red and "blocks 1 session", the second is "blocked by" the first
+3. Open the first row → its locks; **End session…** → the dialog says that the transaction rolls back, and the focus is
+   on **Keep it**; confirm → the second tab's update completes
 
 ### BASED-UI-SCRIPT-AS: Explorer multi-select + Script as
 **Applies to:** based (ui)
@@ -1771,7 +2276,7 @@ selection first selects that row alone): single-selection Open actions (Details 
 capability for tables/views; Details for routines) and, gated on `capabilities.script`, the
 "Script as" set from BASED-TABLE-DETAILS-UI applied to **all** selected objects — one
 `POST /api/session/script` call, one new query tab (`Script: schema.name` / `Script: N objects`),
-GO-separated in selection order; per-object failures surface via the banner.
+in selection order (`GO` between them on SQL Server); per-object failures surface via the banner.
 
 **Verification procedure:**
 1. Ctrl-click three tables → right-click → "Script as create" → one query tab with all three
@@ -1801,7 +2306,7 @@ tab. Engines lacking the needed capability degrade to `details`.
 
 ### BASED-UI-TABS: SQL tabs
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`export.e2e.ts`, `query.e2e.ts`, `workspace.e2e.ts`)
 
 Connection-scoped multi-tabs; auto-persisted across restarts; the strip is a `tablist` with one tab stop (←/→/Home/End switch tabs, Delete closes the focused tab, Shift+F10 opens its menu; clicking a tab focuses its editor, keyboard switching keeps focus on the tab); a dirty mark (•) on query tabs with unsaved text and on table tabs with pending grid changes (BASED-TABLE-EDIT-RETAIN); explicit Save/Save-As to `.sql` (Ctrl+S; Ctrl+Shift+S / toolbar "Save As…" always re-dialogs, plain Ctrl+S on a file-backed tab overwrites in place); F5 runs the selection or the whole tab, Ctrl+Enter the selection or the statement at the cursor (BASED-RUN-SCOPE); closed tabs come back with Ctrl+Shift+T or the tab menu's "Reopen Closed Tab" (BASED-TAB-REOPEN); Cancel toolbar button + Ctrl+Break while running; each tab = three vertically stacked, independently resizable panes (editor → results → output), output collapsible.
 
@@ -1870,8 +2375,9 @@ return to their saved widths.
 
 A run sends the editor selection when one exists. With no selection, F5 and the toolbar Run send
 the whole tab, and Ctrl+Enter sends the statement at the cursor. `statementAt(sql, offset)`
-(`ui/src/lib/sqlText.ts`) splits at depth-0 `;` and at `GO` lines; strings, `[identifiers]`,
-comments, parentheses, and `BEGIN`/`CASE … END` blocks do not split (`BEGIN TRAN` opens no block).
+(`@based/sql`) splits by the rules of the connection's dialect (BASED-SQL-LEX): at depth-0 `;` and,
+on SQL Server, at `GO` lines. Strings, quoted names, comments, parentheses, and `BEGIN`/`CASE … END`
+blocks do not split (`BEGIN TRAN` opens no block).
 A cursor just past a `;`, or in spaces after it on the same line, belongs to that statement; a
 cursor on a blank stretch belongs to the next statement, or the previous one at the end of the
 text. When the statement is the whole text, the run is a whole-tab run. The text that ran flashes
@@ -1895,7 +2401,7 @@ the text that ran.
 
 ### BASED-TAB-REOPEN: Reopen closed tabs
 **Applies to:** based (ui)
-**Test category:** unit + manual
+**Test category:** unit + manual + e2e (`workspace.e2e.ts`)
 
 Each close action (one tab, Close Others/Left/Right/All, Ctrl+W, middle-click) pushes one batch of
 closed-tab snapshots onto an in-session stack kept per connection, capped at 20 batches (the
@@ -1931,7 +2437,7 @@ repeat and confirm → they close and Ctrl+Shift+T restores them.
 **Applies to:** based (ui)
 **Test category:** unit
 
-A pure function `deriveTabTitle(sql)` (`ui/src/lib/deriveTabTitle.ts`) shall map SQL text to a deterministic tab title: `"{verb} {object}"` for the first statement (verb lowercased; object = last dotted segment of the target's name, brackets stripped), `"{verb}"` when no object is found, or `null` when the text has no leading keyword (empty / comments only). Derivation tokenizes rather than parses an AST — deliberately, so it never fails on valid T-SQL an AST parser can't handle — after stripping comments and string literals (mirroring `core/src/db/classify.ts`).
+A pure function `deriveTabTitle(sql)` (`ui/src/lib/deriveTabTitle.ts`) shall map SQL text to a deterministic tab title: `"{verb} {object}"` for the first statement (verb lowercased; object = last dotted segment of the target's name, brackets stripped), `"{verb}"` when no object is found, or `null` when the text has no leading keyword (empty / comments only). Derivation reads the tokens of BASED-SQL-LEX rather than parsing an AST — deliberately, so it never fails on valid SQL an AST parser can't handle.
 
 **Acceptance criteria:**
 - `SELECT c.Name FROM dbo.Customers c JOIN Orders o ON …` → `select Customers` (first depth-0 `FROM`; a `FROM` inside a subquery in the select list is ignored)
@@ -1969,7 +2475,7 @@ When a query run completes with status `ok` and the tab's title still matches th
 
 ### BASED-UI-RESULTS: Results pane
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`query.e2e.ts`)
 
 At the far left of the results toolbar, Grid/Text (and Plan, when a plan was captured — see BASED-UI-EXEC-PLAN) render as real tabs matching the document tab bar's visual language (border dividers, brass inset-shadow active indicator), not a filled pill. The run's slots (BASED-QUERY-BATCH-FAILURE) follow as a second `Tabs` list ("Result sets"), shown only when there are 2 or more slots: one tab per result set labelled "1 · 40 rows", plus error and skipped slots. Counts say "1 row", never "1 rows". Under 40rem of toolbar width, Fit columns, Copy, and Export fold into one "More actions" (⋯) menu (BASED-UI-NARROW-LAYOUT). A vector column shows `vec[dim]` once, in its header; its cells show only the values. Both grids (query results and the Data tab) use 26px rows and a 30px header, with row numbers in the muted text color at 11px. Text cut at a cell's edge ends with "…" (drawn over the cut; data and copy unchanged). Toolbar: row-count + execution-time stats; Copy cell/row/column/selection; a CSV icon (save via dialog) and an Excel icon (open in Excel), each with a hover tooltip. Row numbers are clickable to multi-select whole rows (shift/ctrl); Copy honors row, column, and range selections. Grid renders NULL, binary, XML, geography safely (placeholder/summary, no crash); truncation notice at the row cap (now the query toolbar's fetch-size input value, not a fixed constant).
 
@@ -2045,7 +2551,8 @@ Both the query-results grid (BASED-UI-RESULTS) and the Edit Data grid (BASED-UI-
 Every data grid — the SQL results grid (ResultsPane), the Data tab grid (TableDataGrid), and the
 embeddings Selection grid (SelectionGrid) — exposes the same toolbar action set: Fit columns, Copy
 (selection-or-all, tab-separated; a `CopyIcon` icon button), and one **Export ▾** menu with Copy as
-Markdown (BASED-GRID-COPY-MD), Save as CSV, and Open in Excel. The results toolbar wraps onto a
+Markdown (BASED-GRID-COPY-MD), Save as CSV, and Open in Excel; the results grid and the Data tab add
+the "All rows" items of BASED-EXPORT-FULL. The results toolbar wraps onto a
 second line instead of hiding actions in a narrow pane; only the result-set buttons scroll. The action behavior lives in one shared hook (`useGridExportActions` in
 `ui/src/components/GridToolbarActions.tsx`); each host creates a single instance that feeds both
 its toolbar buttons and its right-click context menu (BASED-GRID-CONTEXT-MENU), so notices ("Copied",
@@ -2099,9 +2606,34 @@ or Escape, and clamps to the viewport.
    mode; gated with pending edits in the Data tab)
 5. Repeat 1-3 in the Data tab grid and the embeddings Selection grid
 
+### BASED-FK-NAVIGATION: Follow foreign keys between rows
+**Applies to:** based (core, ui)
+**Test category:** unit (the link rules) + integration (the keys of one table) + manual + e2e (`tableData.e2e.ts`)
+
+On an engine with `relations`, the cell menu of a table's Data view has links after the shared actions:
+
+- **Go to T row**, when the clicked column belongs to a foreign key.
+- **Rows that point here**: each table whose foreign key references this table, with its columns.
+
+A link uses all columns of the key. There is no link when one of its values is NULL, or when the table is in
+another MySQL database. The rows open in a new tab beside the source, filtered by the key. A chip shows the
+condition, and a click on it shows all rows. A later link to the same table uses that tab again, but never the
+source tab or a tab with unsaved edits. The explorer never opens such a tab for a table. The filter survives a restart.
+
+`GET /api/session/table-relations?schema=&table=` returns the foreign keys from and to one table. It returns an
+empty list on an engine without `relations`.
+
+**Acceptance criteria:**
+- The route returns the same key for the parent table and for the child table
+- A key of two columns gives two conditions; a NULL in one of them gives no link
+
+**Verification procedure:** right-click a foreign key cell → "Go to …" opens the one parent row → right-click it
+→ choose the child table → its rows show, with the chip → click the chip → all rows show. Double-click the
+table in the explorer → a separate tab with all rows opens.
+
 ### BASED-UI-EXEC-PLAN: Execution plan & client statistics controls
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`queryTools.e2e.ts`)
 
 The query toolbar is a size container: below about 36rem of toolbar width, Open…, Save, and Save As… fold into one "More file actions" (⋯) menu and the file path hides; Run, Rows, and Output always stay visible, and no button label wraps. Beside Run in the query toolbar: a compact "Rows" fetch-size number input (max rows to fetch per run — reuses the app's existing `rowPageSize` setting, default 500, persisted; this is now the *only* place that setting is edited, replacing the page-size `<select>` formerly in the Table Data view). Far right of the document tab bar (`TabStrip`): two checkable icon toggles — **Execution Plan** (captures the actual plan, with runtime stats, on the next run) and **Client Statistics** (captures `STATISTICS TIME, IO` output on the next run) — each with a hover tooltip, styled with the tab bar's active-tab look (brass inset-shadow) when checked. Both toggles are global, not per-tab, and apply to whichever run happens next. When a run captured a plan, a **Plan** tab appears in the results toolbar (BASED-UI-RESULTS) showing an interactive `@xyflow/react` operator-tree diagram: pan (drag), zoom (wheel/pinch), and click a node to open a detail panel (physical/logical operator, estimated vs. actual rows, IO/CPU estimates, subtree cost, object accessed, predicate). A multi-statement run shows a small "Statement 1/2/…" picker above the canvas.
 
@@ -2143,7 +2675,7 @@ A boundary clears when its key changes (another tab, another view).
 
 ### BASED-UI-QUERY-ERROR: A failed run says why where the results would be
 **Applies to:** based (ui, core)
-**Test category:** manual (batch-line mapping: unit; DuckDB line mapping: BASED-QUERY-ERROR-LINE)
+**Test category:** manual (batch-line mapping: unit; DuckDB line mapping: BASED-QUERY-ERROR-LINE) + e2e (`query.e2e.ts`)
 
 A failed run shows its errors in the results pane, never only in Output: alone when nothing else
 ran, or as an error slot among the result sets (BASED-QUERY-BATCH-FAILURE). The error uses the
@@ -2200,11 +2732,11 @@ says how many statements did not run and which statement stopped them.
 → tabs "1 · 1 row", "Statement 2 failed" (selected), "1 skipped"; the header reads "Stopped at
 statement 2 of 3"; the squiggle is under `bogus`; Output stays closed.
 
-### BASED-QUERY-ERROR-LINE: DuckDB and Snowflake errors carry a text line
+### BASED-QUERY-ERROR-LINE: Query errors carry a text line
 **Applies to:** based (core)
-**Test category:** unit (`unit.queryErrorLine.test.ts`)
+**Test category:** unit (`unit.queryErrorLine.test.ts`) + e2e (`servers.e2e.ts`)
 
-`duckErrorPosition(message)` (`core/src/db/errorLine.ts`) reads DuckDB's `LINE n:` suffix and the `^` caret under it; n counts lines of the whole submitted script. The column is the caret's place in that line, or null when DuckDB cut the line short (`...`). Parser errors (raised while the script is split) carry the true column. Errors raised when one statement runs (binder, catalog) carry a caret shifted right by the statement's offset in the script, so the bridge subtracts `statementStarts(script)[i].offset` (the character just after the `;` that ended the statement before); a result below 1 sends no column. When an error has no `LINE n:`, the bridge uses the failed statement's first line from `statementStarts`, but only when that count matches DuckDB's statement count. Otherwise it sends no `textLine`; the error still shows, with no mark. Snowflake runs the editor text as one statement, so its error `line` is already the text line.
+`duckErrorPosition(message)` (`core/src/db/errorLine.ts`) reads DuckDB's `LINE n:` suffix and the `^` caret under it; n counts lines of the whole submitted script. The column is the caret's place in that line, or null when DuckDB cut the line short (`...`). Parser errors (raised while the script is split) carry the true column. Errors raised when one statement runs (binder, catalog) carry a caret shifted right by the statement's offset in the script, so the bridge subtracts `statementStarts(script)[i].offset` (the character just after the `;` that ended the statement before); a result below 1 sends no column. When an error has no `LINE n:`, the bridge uses the failed statement's first line from `statementStarts`, but only when that count matches DuckDB's statement count. Otherwise it sends no `textLine`; the error still shows, with no mark. Snowflake runs the editor text as one statement, so its error `line` is already the text line. SQL Server counts lines from the start of its batch, so the `SET` options that based adds stay on the first line of the batch.
 
 **Acceptance criteria:**
 - `…Parser Error: syntax error at or near "selec"\n\nLINE 4: selec 3 fom t;` → 4
@@ -2213,6 +2745,7 @@ statement 2 of 3"; the squiggle is under `bogus`; Output stays closed.
 - A `;` inside a string or a comment does not split; empty statements are dropped
 - A parser caret under `selec` in `LINE 2:     selec 3 fom t;` → line 2, column 5
 - A cut line (`LINE 1: ...,x,x, from;`) → its line, no column
+- SQL Server: an error on line 4, in the second `GO` batch → 4, also with plan or statistics capture on (`integration.mssql.test.ts`)
 
 ### BASED-UI-TABLE-TAB-ERROR: An unreadable table tab says so
 **Applies to:** based (ui)
@@ -2249,7 +2782,7 @@ line, and "Full error" opens the driver text.
 
 ### BASED-UI-SESSION-RESUME: Auto-resume a lost server session
 **Applies to:** based (ui), based (core)
-**Test category:** manual
+**Test category:** manual + e2e (`workspace.e2e.ts`)
 **External tests:** specs/based/tests/integration.server.test.ts (the 409 `session-lost` signal — `integration`)
 
 The based server keeps each window's session (active connection, adapter, tabs context) in memory; a server restart or crash wipes it while the browser tab stays open. The UI shall detect this and automatically re-establish the session (re-`connect()` to the same connection/database) with bounded exponential backoff, showing "reconnecting…" in the status strip, with open tabs/schema-filter/active-tab preserved throughout. Detection has two independent triggers, so resume fires whether or not the window is actively making requests when the server comes back:
@@ -2268,6 +2801,30 @@ Concurrent triggers collapse to a single in-flight resume attempt. If the backof
 3. Same as (1) but leave the server down past the backoff cap → status settles on "disconnected" with a banner, and a Reconnect button appears in the status strip.
 4. Bring the server back up, click Reconnect → status returns to "connected", tabs preserved.
 5. Fresh boot with no connection ever made → Reconnect button never appears.
+
+### BASED-SAVED-QUERIES: Saved queries
+**Applies to:** based (core, ui)
+**Test category:** integration + manual + e2e (`queryTools.e2e.ts`)
+
+A saved query is a name, its SQL, and a scope: one connection or all connections. They live in based's own database on
+this computer.
+
+- The left rail has a **Saved** tab with a search over names and SQL. A click opens the query in a new tab with
+  its name; **Insert** puts it at the cursor. It does not run by itself.
+- `+` in the tab, or **Save Query…** in the editor's menu, saves the selection, or the whole tab when nothing is selected.
+- The editor's completion offers saved queries by name, after the names of the database, and inserts the SQL.
+- When a connection is deleted, its saved queries stay and become visible for all connections.
+
+**Acceptance criteria:**
+- A query for connection A shows for A and not for B; one for all connections shows for both, sorted by name
+- An edit can change the name, the SQL, and the scope
+- An empty name or empty SQL → an error, and nothing is saved
+- Delete connection A → its queries show for B
+
+**Verification procedure:**
+1. Select one of two statements, right-click → **Save Query…** → the dialog has the selected text; save it as "ann"
+2. Type `ann` in the editor → the completion list has it with "saved query"; Enter inserts the SQL
+3. Open the **Saved** tab, search for a word of the SQL, click the row → a new tab with the name "ann"
 
 ### BASED-HISTORY-UI: Query history panel
 **Applies to:** based (ui)
@@ -2299,7 +2856,7 @@ the mutation gate).
 
 ### BASED-CHAT-UI: Ask Capi panel
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`agent.e2e.ts`)
 
 The right rail hosts the AG-UI chat (`useAgent`/`AgentProvider`), Streamdown-rendered assistant markdown with Shiki SQL highlighting; each SQL block offers **Insert into editor** and **Run** (or **Open** for SQL that is not read-only — `BASED-CHAT-SQL-RUN-GATE`), labeled with the block's leading `--` purpose comment plus its first SQL line (falling back to "sql N" when no comment is present — see `BASED-CHAT-SQL-LABELS`); `run_mutation` renders an approval card (`BASED-UI-APPROVAL-CARD`) whose Approve calls the gated endpoint. Run errors surface in the rail — both mid-stream failures (the server's `RUN_ERROR` events) and pre-stream ones (the endpoint answering with an HTTP error — no AI profile configured, session not connected, 500 — or the server being unreachable), which reject `runAgent` before any event arrives; the send path catches these and renders the reason as an error block in the thread (`describeRunError` extracts the server's JSON `error` body from the transport's wrapper; user-initiated Stop is never reported as a failure). A third shape reaches neither path: a run that completes having emitted no text, no tool calls and no `RUN_ERROR`, and therefore never rejects. A provider that answers an unknown path with HTTP 200 and a JSON error body produces exactly this — every layer below reads 200 as success and the response simply carries no choices, so a typo in a profile's base URL renders as silence plus a turn-duration readout. `classifySettledTurn` detects it from the settled transcript and the rail reuses the `BASED-AGENT-CONTINUE-PROMPT` block to report it. Unit coverage: `unit.uiRunError.test.ts`. A mid-stream provider rejection is described by `describeProviderError` before it becomes a `RUN_ERROR`: the AI SDK's `APICallError` message is little more than the HTTP status (`AI_APICallError: Bad Request`), while the reason the provider gave — an unsupported parameter, an unknown model, a rejected tool schema — sits in `responseBody`/`data`/`cause` and was being discarded. It unwraps the OpenAI-compatible `{"error":{"message":…}}` envelope, appends `param` when the sentence omits it, truncates at 600 chars, and does not repeat a body the message already contains. Unit coverage: `integration.contextRecovery.test.ts`. `CapiAvatar` (full body, ~80 px tall, mood-driven — `BASED-CAPI-AVATAR`) sits at the bottom-left of the prompt input row, stretched to that row's full height; the send control is an icon button positioned inside the textarea's bottom-right corner (Enter also sends). AI provider setup lives in the settings popover's Agent tab (`BASED-AI-PROVIDER-PROFILES`), not in this rail. An empty thread shows one line of intro and three example prompts; a click puts the prompt in the composer and focuses it, and nothing is sent. The prompts follow the active tab: "What is in <table>, and what is it for?" on a table tab, "Explain the last error and fix my query" on a query tab whose last run failed.
 
@@ -2626,29 +3183,12 @@ The MSSQL persona shall instruct the model to make the first line of every ```sq
 - All-comment fence → `firstLine` falls back to the raw first line
 - `MSSQL_PERSONA` contains the leading-comment instruction
 
-### BASED-UI-READONLY-MIRROR: Webview read-only classifier agrees with core
-**Applies to:** based (ui)
-**Test category:** unit
-
-`ui/src/lib/sqlText.ts` `isReadOnly` mirrors `core/src/db/classify.ts` `isReadOnly` (the webview
-never imports core): read-only only when the text leads with `SELECT`/`WITH` and contains no
-mutating keyword after comments and string literals are removed. The chat Run gate
-(`BASED-CHAT-SQL-RUN-GATE`) depends on it, and a disagreement would be silent.
-
-**Acceptance criteria:** on one shared case table, both functions return the same value:
-- `SELECT …`, `(SELECT 1)`, a CTE followed by `SELECT` → true
-- CTE followed by `DELETE`, `SELECT … INTO`, `EXEC`, `UPDATE`, `SELECT 1; DROP TABLE t` → false
-- Mutating words only inside a string literal or a comment → true
-- Empty text, comment-only text → false
-
-Unit coverage: `unit.sqlText.test.ts`.
-
 ### BASED-CHAT-SQL-RUN-GATE: Chat SQL that may write never runs on one click
 **Applies to:** based (ui)
 **Test category:** manual
 
-Each SQL block in a Capi answer offers **Insert** and one run action chosen by
-`BASED-UI-READONLY-MIRROR`. Read-only SQL gets **Run** (new tab, runs at once). Any other SQL gets
+Each SQL block in a Capi answer offers **Insert** and one run action chosen by the same
+`isReadOnly` check as the agent's `run_query` (`BASED-AGENT-RUNQUERY`). Read-only SQL gets **Run** (new tab, runs at once). Any other SQL gets
 **Open**: a new query tab with the SQL, not run, tooltip "Opens in a new tab without running —
 review, then F5". No confirmation dialog is shown.
 
@@ -2684,10 +3224,11 @@ The `run_mutation`, `import_csv`, and `create_table` cards share one frame:
 **Applies to:** based (ui)
 **Test category:** unit + manual
 
-`describeStatements(sql)` (`ui/src/lib/sqlText.ts`) returns one entry per statement: its kind
+`describeStatements(sql, dialect)` (`@based/sql`) returns one entry per statement: its kind
 (SELECT, INSERT, UPDATE, DELETE, MERGE, TRUNCATE, DROP, ALTER, CREATE, EXEC, or OTHER), the target
-object when it parses, and `noWhere` for an UPDATE or DELETE with no top-level WHERE and no TOP.
-Statements split at `;`, at GO lines, and at a new top-level verb with no separator; a WITH-led
+object when it parses, and `noWhere` for an UPDATE or DELETE with no top-level WHERE, TOP, or LIMIT.
+Statements split by the dialect's rules (BASED-SQL-LEX), and in T-SQL also at a new top-level verb
+with no separator. A CTE that writes gets its own entry; a WITH-led
 statement takes the first verb after its CTE list; MERGE, CREATE, and ALTER keep their inner verbs.
 Strings, comments, and parenthesized subqueries do not count.
 
@@ -2703,6 +3244,7 @@ when any statement is DROP, TRUNCATE, DELETE, or an UPDATE with no WHERE. There 
 - `INSERT …; GO UPDATE … WHERE … DELETE FROM c` → INSERT, UPDATE, DELETE (no WHERE)
 - `INSERT … SELECT`, a MERGE with UPDATE/DELETE branches, and `ALTER TABLE … DROP COLUMN` → one statement each
 - `TRUNCATE TABLE`, `DROP TABLE IF EXISTS`, `DELETE TOP (10)`, `UPDATE STATISTICS` → TRUNCATE, DROP, DELETE without the flag, OTHER
+- `INSERT … ON CONFLICT DO UPDATE` in Postgres → one INSERT; `WITH d AS (DELETE FROM t …) SELECT …` → DELETE and SELECT
 - `isDestructive` is true for DROP, TRUNCATE, any DELETE, and an UPDATE with no WHERE; false otherwise
 
 **Verification procedure (manual):** ask Capi to delete every row of a scratch table → the card
@@ -2740,10 +3282,13 @@ Pause/Break key so cancel is the macOS-conventional ⌘. instead.
 |---|---|---|
 | F5 | F5 | Run the selection, or the whole query tab when nothing is selected (BASED-RUN-SCOPE) |
 | Ctrl+Enter | ⌘Enter | Run the selection, or the statement at the cursor (BASED-RUN-SCOPE) |
+| Ctrl+L | ⌘L | Show the estimated plan of the selection or the whole query tab (BASED-ESTIMATED-PLAN) |
 | Ctrl+Break | ⌘. | Cancel the running query |
+| Shift+Alt+F | ⇧⌥F | In the editor: format the selection, or the whole query tab when nothing is selected (BASED-SQL-FORMAT) |
 | Ctrl+S | ⌘S | Save tab to `.sql` (overwrites in place when file-backed) |
 | Ctrl+Shift+S | ⇧⌘S | Save to a new `.sql` file |
 | Ctrl+O | ⌘O | Open a `.sql` file |
+| Ctrl+P | ⌘P | Go to an object by name (BASED-GO-TO-OBJECT) |
 | Ctrl+T | ⌘T | New query tab |
 | Ctrl+W | ⌘W | Close the active tab (⌘W deliberately shadows the OS close-window meaning — tabs behave like browser tabs; the menu's Close Window is ⇧⌘W) |
 | Ctrl+Shift+T | ⇧⌘T | Reopen the last closed batch of tabs (BASED-TAB-REOPEN) |
@@ -2771,7 +3316,7 @@ requirement owns only the key assignments and their discoverability.
 
 ### BASED-HELP-DOCS: In-app help documentation tab
 **Applies to:** based (ui + core)
-**Test category:** manual
+**Test category:** manual + e2e (`workspace.e2e.ts`)
 
 The help tab's shortcut table includes Ctrl+M (⌃⇧M on macOS), Monaco's switch that makes Tab move focus out of the editor (`BASED-UI-A11Y-KEYBOARD`).
 
@@ -2792,7 +3337,7 @@ switching between two existing connections does not drag it along.
 
 Content, at minimum: the keyboard-shortcut table from BASED-UI-SHORTCUTS, a vim-mode section
 (how to enable the keymap, `:w` / `:q` / `:wq`, and the note that app shortcuts keep working in
-every vim mode — see BASED-EDITOR-VIM), "Searching a LanceDB table" (the three modes, each Tuning
+every vim mode — see BASED-EDITOR-VIM), "Searching a table" (the three modes, each Tuning
 control, and what the score columns mean), and "Embeddings map" (what the map, colors, names and
 toolbar controls do). `openDocsTab(section)` opens or focuses the tab and scrolls it to that section;
 the ? buttons in the search row and the Embeddings toolbar use it.
@@ -2807,7 +3352,7 @@ the ? buttons in the search row and the Embeddings toolbar use it.
    still open and stays active
 4. The shortcut list matches the BASED-UI-SHORTCUTS table; the vim section matches
    BASED-EDITOR-VIM; no uppercase labels; the page recolors with the app on a theme switch
-5. In a LanceDB Data tab's search row, click ? → the help tab opens at "Searching a LanceDB table";
+5. In a LanceDB Data tab's search row, click ? → the help tab opens at "Searching a table";
    on the Embeddings toolbar, ? opens it at "Embeddings map"
 
 ---
@@ -2888,7 +3433,7 @@ The adapter's `search()` method (BASED-LANCE-SEARCH-UNIFIED) supports three mode
 **Applies to:** based (core)
 **Test category:** integration
 
-`DatabaseAdapter.search(params: LanceSearchParams)` is the single entry point for vector/text/hybrid search, replacing three separate methods. Pipeline: resolve `vector` from `query` via the selected embedding profile if needed (vector/hybrid modes) → fetch `candidatePool` native candidates for the chosen mode (prefiltered by `where`) → if a reranker profile is given, call it with the candidate documents and keep its scores as `_rerank_score`; otherwise sort by whichever native score column is present (`_distance` ascending, anything else descending) → apply `minScore` (drop results scoring worse than a threshold, direction-aware) and `maxScoreGapFromTop` (drop results trailing the #1 result's score by more than this) against the active score column → truncate to `keepSize` (BASED-SEARCH-PARAM-NAMES). `EngineCapabilities.search` (replacing the old `vectorSearch`/`fullTextSearch`/`hybridSearch` flags) gates whether an engine exposes this at all.
+`DatabaseAdapter.search(params: SearchParams)` is the single entry point for vector/text/hybrid search, replacing three separate methods. Pipeline: resolve `vector` from `query` via the selected embedding profile if needed (vector/hybrid modes) → fetch `candidatePool` native candidates for the chosen mode (prefiltered by `where`) → if a reranker profile is given, call it with the candidate documents and keep its scores as `_rerank_score`; otherwise sort by whichever native score column is present (`_distance` ascending, anything else descending) → apply `minScore` (drop results scoring worse than a threshold, direction-aware) and `maxScoreGapFromTop` (drop results trailing the #1 result's score by more than this) against the active score column → truncate to `keepSize` (BASED-SEARCH-PARAM-NAMES). `EngineCapabilities.search` (replacing the old `vectorSearch`/`fullTextSearch`/`hybridSearch` flags) gates whether an engine exposes this at all.
 
 **Acceptance criteria:**
 - `search({mode:"vector", vector, candidatePool, keepSize})` returns at most `keepSize` rows sorted by ascending `_distance`
@@ -2896,6 +3441,7 @@ The adapter's `search()` method (BASED-LANCE-SEARCH-UNIFIED) supports three mode
 - `minScore` drops rows scoring worse than the threshold — for `_distance`, where lower is better, that means an upper bound
 - A configured reranker profile reorders and truncates results to `keepSize` by `_rerank_score`, independent of the native score order
 - `mssqlAdapter.capabilities.search` is `false`; `lanceAdapter.capabilities.search` is `true`
+- With `columns`, the result has those columns and the score columns only
 
 ### BASED-LANCE-AGENT-SURFACE: Per-connection agent tools + persona + skills
 **Applies to:** based (core)
@@ -3071,7 +3617,7 @@ otherwise.
 **Applies to:** based (core, ui)
 **Test category:** integration
 
-`LanceSearchRequest.vectorColumn` selects which vector column a vector/hybrid search runs against,
+`SearchRequest.vectorColumn` selects which vector column a vector/hybrid search runs against,
 applied via the SDK's `.column()`. Without it LanceDB picks a column itself, so a table with two
 embeddings was only reachable through whichever one it happened to pick. The dimension guard
 (BASED-LANCE-EMBED-DIM-GUARD) checks the **named** column when one is given — otherwise a query
@@ -3108,7 +3654,7 @@ by any check.
 
 `sampleSize` → `candidatePool`, `floor` → `minScore`, `delta` → `maxScoreGapFromTop`, everywhere:
 wire type, adapter, server route, agent tools, UI controls, skill, tests. A breaking change to
-`/api/session/lance-search`.
+`/api/session/search`.
 
 The old names misdescribed the behaviour rather than the behaviour being wrong. `sampleSize` reads as
 row sampling — with `sample_rows` two tools away — but means a candidate over-fetch pool. `floor`
@@ -3170,7 +3716,7 @@ The connection dialog gains an Engine selector (SQL Server / LanceDB); LanceDB s
 **Applies to:** based (core, ui)
 **Test category:** manual
 
-`GET /api/session/state` and `POST /api/session/connect`'s responses both carry `capabilities: EngineCapabilities | null` — the live adapter's full capability object, or `null` when disconnected. Alongside `{sql, search, write, orderedBrowse, script, relations}` it carries the fields BASED-AGENT-SURFACE-VARIANT generates the agent surface from (`engine`, `variant`, `containers`, `wherePredicate`, `structuredFilters`, `countRows`, `takeByKey`, `indexIntrospect`), so the UI, the server routes, and the agent all gate on one object rather than three parallel notions of what an engine can do. The frontend store keeps a `capabilities` field set from every connect response and resets it to `null` on disconnect; `TableDetailsView`'s SQL-tab gate and index panel, `TableDataGrid`'s Browse/Search toggle, `TabStrip`'s "+" new-query button, the store's `newQueryTab` guard and its index/row-count fetches, and the frontend agent tool map (`capiToolsFor`) all read it instead of hand-rolling `engineOf(conn) === "mssql"`. (Capabilities may be **dynamic per config**: the Lance adapter reports `sql: true` locally and `false` on Cloud.)
+`GET /api/session/state` and `POST /api/session/connect`'s responses both carry `capabilities: EngineCapabilities | null` — the live adapter's full capability object, or `null` when disconnected. Alongside `{sql, search, write, orderedBrowse, script, relations}` it carries the fields BASED-AGENT-SURFACE-VARIANT generates the agent surface from (`engine`, `variant`, `containers`, `wherePredicate`, `structuredFilters`, `countRows`, `takeByKey`, `transactions`, `indexIntrospect`), so the UI, the server routes, and the agent all gate on one object rather than three parallel notions of what an engine can do. The frontend store keeps a `capabilities` field set from every connect response and resets it to `null` on disconnect; `TableDetailsView`'s SQL-tab gate and index panel, `TableDataGrid`'s Browse/Search toggle, `TabStrip`'s "+" new-query button, the store's `newQueryTab` guard and its index/row-count fetches, and the frontend agent tool map (`capiToolsFor`) all read it instead of hand-rolling `engineOf(conn) === "mssql"`. (Capabilities may be **dynamic per config**: the Lance adapter reports `sql: true` locally and `false` on Cloud.)
 
 **Verification procedure:**
 1. Connect to a SQL Server connection → the SQL tab is visible, no Search toggle appears in the Data tab
@@ -3209,7 +3755,7 @@ Users configure one or more named reranker profiles (`name`, `baseUrl`, optional
 
 A LanceDB connection carries an optional default embedding profile and default reranker profile (`ConnectionConfig.defaultEmbeddingProfileId` / `defaultRerankerProfileId`, set in the connection dialog). The scope is deliberately the **connection**, not app-wide settings: which embedding model to use is a property of how that dataset's vectors were built, and a global default would silently reuse one model across datasets built by different pipelines — where a *same-dimension* mismatch returns plausible garbage that no dimension check can catch. There is no app-level default; instead a **new** connection prefills the embedding picker when exactly one embedding profile exists (the single-endpoint case), and never prefills on edit.
 
-Resolution, in both the agent tools and `POST /api/session/lance-search`, is: explicit id from the caller → the connected connection's default → none. The connection is re-read per call, so editing it applies without reconnecting and a mid-session connection switch never carries the previous default over. The two ids fail differently on purpose: an explicit unknown id throws `Unknown embedding profile: <id>` (a caller naming something that doesn't exist, usually the model), while a **dangling** default resolves to no profile so the caller gets the actionable "configure one" guidance. Deleting a profile sweeps it off every connection that named it (`ConnectionStore.clearSearchProfileRefs`).
+Resolution, in both the agent tools and `POST /api/session/search`, is: explicit id from the caller → the connected connection's default → none. The connection is re-read per call, so editing it applies without reconnecting and a mid-session connection switch never carries the previous default over. The two ids fail differently on purpose: an explicit unknown id throws `Unknown embedding profile: <id>` (a caller naming something that doesn't exist, usually the model), while a **dangling** default resolves to no profile so the caller gets the actionable "configure one" guidance. Deleting a profile sweeps it off every connection that named it (`ConnectionStore.clearSearchProfileRefs`).
 
 The embedding default is applied automatically; the reranker default is **not** applied to an agent search — on the `openai` api it costs one chat completion per candidate (up to `candidatePool` per search), so the agent must pass `rerankerProfileId` explicitly (it learns the id from BASED-LANCE-PROFILE-DISCOVERY). The Data tab seeds both of its pickers from the connection's defaults, so an absent id on the route means the user chose "None" and is honored; that panel never re-seeds once the user has touched either dropdown.
 
@@ -3218,7 +3764,7 @@ The embedding default is applied automatically; the reranker default is **not** 
 - Connection default pointing at a deleted profile → the "no embedding profile" guidance, not `Unknown embedding profile`; an explicitly-passed unknown id still throws by name
 - After `DELETE /api/embedding-profiles/:id` (or the reranker equivalent), no connection JSON still names it; other connections' unrelated references are untouched
 - Connection reranker set, no `rerankerProfileId` passed → the result carries no `_rerank_score` and the rerank endpoint is never called; passing the id explicitly does rerank
-- `POST /api/session/lance-search` with no `embeddingProfileId` embeds via the connected connection's default
+- `POST /api/session/search` with no `embeddingProfileId` embeds via the connected connection's default
 
 **Verification procedure (UI half):**
 1. Settings → Search → add one embedding profile → New connection → Engine: LanceDB → the "Embedding profile" picker is prefilled with it; add a second profile and create another connection → no prefill
@@ -3282,12 +3828,12 @@ When a resolved reranker profile has `api: "openai"`, the rerank step scores eac
 **Applies to:** based (core)
 **Test category:** integration
 
-`LanceSearchRequest` gains the Lance SDK's vector-query tuning knobs — `distanceType`
+`SearchRequest` gains the Lance SDK's vector-query tuning knobs — `distanceType`
 (`l2|cosine|dot`), `nprobes`, `refineFactor`, `ef`, `postfilter`, `bypassVectorIndex`,
 `distanceRangeLower`/`distanceRangeUpper` — applied by the adapter (`applyVectorKnobs`) in the
 vector branch and in the hybrid branch (after `.nearestTo`, before the RRF `.rerank`). They are
 vector/hybrid-only: any of them combined with `mode: "text"` throws a descriptive error before
-querying. The HTTP route (`POST /api/session/lance-search`) forwards them via its existing spread.
+querying. The HTTP route (`POST /api/session/search`) forwards them via its existing spread.
 The agent search tools split their option fields: `vector_search`/`hybrid_search` expose all eight
 plus `rerankTopN`/`rerankTemperature`/`rerankTextColumn` (mapped to the adapter's existing
 `rerankerOptions`/`rerankTextColumn`); `text_search` exposes the rerank fields but none of the
@@ -3329,7 +3875,7 @@ per-column lookup and the index panel cost one call between them.
 
 For a LanceDB table (gated on `capabilities.search`, BASED-CAPABILITIES-WIRE), the Data tab leads with rows. The browse toolbar holds a "Search rows…" field with the `Ctrl+F` hint; a click on it, or `Ctrl+F` with focus in the Data tab, opens the search row and focuses its query. The search row holds: a mode selector (Keyword/Vector/Hybrid — "Keyword" is the one name for full-text search, on the button, in the menu, and in the tooltip "Keyword — full-text search (BM25)"), a query text input, an embedding-profile picker (hidden in text mode), a reranker-profile picker with `top_n`/`temperature` inputs, `pool`/`keep`/`min score`/`max gap` number inputs (BASED-SEARCH-PARAM-NAMES), a vector-column picker on tables with more than one embedding (BASED-LANCE-VECTOR-COLUMN), a `where` prefilter text input, and Run/Clear buttons. Results render read-only through the same grid component used for browsing, by normalizing the `SearchRows` response into a `TablePage`-shaped value (every column comes back `isPrimaryKey: false`, so the grid's existing PK-based edit gate makes results read-only with no additional logic).
 
-**Modes the table can run:** Text and Hybrid need a full-text (FTS/INVERTED) index, from the tab's index list; Vector and Hybrid need a vector column. The mode control is a menu button ("Keyword ▾"); a mode the table cannot run is a disabled menu item with the reason under its label, and arrow keys skip it. When the index list or the page is not loaded yet, the mode stays on. Until the user picks a mode, the opening mode follows BASED-LANCE-SEARCH-DEFAULT; if the selected mode becomes blocked, it moves to the first mode the table can run. A table that can run none shows the field as a disabled "No search index", with the reason in its tooltip. Vector or Hybrid with no embedding profile shows "Choose embedding profile" in place of Run: it opens Tuning and focuses the Embedding picker; with no profiles at all, "Add embedding profile" opens Settings on Search. Run uses the shared green Run style.
+**Modes the table can run:** On LanceDB, Text and Hybrid need a full-text (FTS/INVERTED) index, from the tab's index list. On PostgreSQL they need a text or tsvector column; Vector and Hybrid need a vector column. The mode control is a menu button ("Keyword ▾"); a mode the table cannot run is a disabled menu item with the reason under its label, and arrow keys skip it. When the index list or the page is not loaded yet, the mode stays on. Until the user picks a mode, the opening mode follows BASED-LANCE-SEARCH-DEFAULT; if the selected mode becomes blocked, it moves to the first mode the table can run. A table that can run none shows the field as a disabled "No search index", with the reason in its tooltip. Vector or Hybrid with no embedding profile shows "Choose embedding profile" in place of Run: it opens Tuning and focuses the Embedding picker; with no profiles at all, "Add embedding profile" opens Settings on Search. Run uses the shared green Run style.
 
 **Layout:** before a search, the Data tab has one toolbar row (paging, row range, the search field, edit actions, export). The search row holds only the mode menu, the query input, **Run**, the result count, a **Tuning** disclosure, a ? help button (BASED-HELP-DOCS), and ✕. There is no separate Clear: ✕ or `Esc` in the query closes search, clears the result, and returns to the browse row. When a result reaches the Keep limit, the count reads "10 rows (top 10)", with a tooltip pointing at Keep. The mode menu opens rightward from its button, over the work area. Whether search is open is part of the tab's grid session (BASED-TABLE-EDIT-RETAIN), so it survives a view switch. The row wraps instead of overflowing, so Run stays visible at 1024px with the Capi rail open. Tuning holds every other control, each with a visible label (Where, Keep, Embedding, Vector column, Min score, Max gap, Reranker, Rerank column, Top n, Temperature, Pool). Keep shows in every mode and is always sent; without a reranker the pool grows to at least Keep, because core caps Keep at the pool. Collapsed, Tuning shows each non-default value as a chip ("min score 0.5 ✕"); ✕ resets that one value; the toggle shows the chip count. The open/closed state lasts for the window's session. The Data view's edit actions (+, Import CSV, Delete row, Review SQL, Commit, Discard) are hidden when the table, the view, or the connection (`capabilities.write` false) cannot be edited. A view or a table with no primary key gets one line saying why; a read-only connection gets none, because the status bar already shows "read-only". The Tuning **Where** example comes from the table and starts with "e.g.": `e.g. <first numeric column> > 0`, else `e.g. <first text column> = '…'`, else no example. Results draw scores and matches per BASED-LANCE-SEARCH-SCORE.
 
@@ -3546,16 +4092,360 @@ Snowflake's implementation shall use `GET_DDL` for `create` (and, with `CREATE` 
 **Applies to:** based (core)
 **Test category:** unit
 
-`buildEditCommands(change, dialect)` shall emit the connection dialect's identifier quoting and bind placeholders; the server passes the live adapter's dialect. The identifier guard (a strict safe-charset regex that throws before emitting anything) is dialect-independent and shall remain in force.
+`buildEditCommands(change, dialect)` shall emit the connection dialect's identifier quoting and bind placeholders; the server passes the live adapter's dialect. The identifier guard (a strict safe-charset regex that throws before emitting anything) shall remain in force on T-SQL, Snowflake, and DuckDB. SQLite instead accepts every name except one with a NUL character and doubles each quote in it, because SQLite files often hold names such as `order-items`. PostgreSQL and MySQL do the same. A target without a schema has no prefix.
 
 On a dialect with positional binds, the order of `params` **is** the bind order, so within one command params shall be pushed in the order their placeholders appear — UPDATE therefore emits SET params before WHERE params. On a dialect without `INSERT … DEFAULT VALUES`, an all-defaults insert shall be refused with a clear error rather than emitted as invalid SQL.
 
 **Acceptance criteria:**
 - T-SQL output is byte-for-byte unchanged: `UPDATE [S].[T] SET [C]=@p0 WHERE [K]=@k0`
 - Snowflake output is `UPDATE "S"."T" SET "C"=? WHERE "K"=?` with params ordered `[setValue, keyValue]`
-- A table or column name carrying `;`, a bracket, or a quote throws `Invalid identifier` on every dialect
+- A table or column name carrying `;`, a bracket, or a quote throws `Invalid identifier` on every dialect except SQLite, PostgreSQL, and MySQL
 - An empty insert throws on Snowflake and emits `DEFAULT VALUES` on T-SQL
 - Update/delete without a primary key throw before emitting any command
+
+## SQLite
+
+### BASED-SQLITE-ENGINE: SQLite files as connections
+**Applies to:** based (core, ui)
+**Test category:** integration
+
+A connection of engine `sqlite` shall name one database file. A missing file is an error, and based
+creates it only when the connection says so. based enforces foreign keys unless the connection turns
+that off. Objects have no schema: based shows and writes bare names. The explorer lists tables, views,
+and virtual tables, and omits `sqlite_*` tables, the storage tables of virtual tables, and the
+procedure and function groups. Details, the diagram, completion, CSV import, export, the grid, and the
+agent tools work as they do on SQL Server.
+
+**Acceptance criteria:**
+- A missing file gives "File not found" and is not created; with "Create the file" on, it is created
+- A file that is not a database gives an error at connect
+- A foreign key that names no parent column resolves to the parent's primary key
+- A partial index shows its filter, and a trigger shows its events
+
+**Verification (manual):** new connection → SQLite → Browse opens a file dialog → Test connection → Save
+→ the explorer shows Tables and Views only, with bare names.
+
+### BASED-SQLITE-FILE-OPEN: Open a database file from the system
+**Applies to:** based (shell-tauri, installer, ui)
+**Test category:** unit (the match) + manual + e2e (`connections.e2e.ts`)
+
+The installers offer based for `.db`, `.db3`, `.s3db`, `.sqlite`, and `.sqlite3` files, and never change the default
+program (as BASED-SQL-ASSOC-WIN does for `.sql`). Each file opens in a new window, because a window has one connection,
+also when the user's setting puts `.sql` files in the last-used window. The window uses the saved connection
+for that file. Without one, based tests the file and then saves a connection with the file's name.
+
+**Acceptance criteria:**
+- The extension match ignores case; on a Windows path, `C:/Data/A.db` and `c:\data\a.db` are the same file
+- A file that is not a database shows an error, and no connection is saved
+
+**Verification procedure:**
+1. Right-click a `.db` file → Open with → based → a new window shows its tables; the default program is as before
+2. Open it again → the same connection, and the connection list has it once
+3. Rename a text file to `x.db` and open it → an error, and no new connection
+
+### BASED-SQLITE-PROCESS: Queries run outside core
+**Applies to:** based (core, shell-tauri)
+**Test category:** integration
+
+SQLite blocks the thread that runs it, so based shall run it in child processes: one for the explorer
+and the grid, and one for each query tab. Cancel first asks the child to stop, which keeps an open
+transaction. If the child does not stop within 250 ms, based stops the process, and reports the
+rollback if a transaction was open. Agent queries and exports open the file read-only, so SQLite itself refuses a
+write that passes the text check. The packaged app has the child as `core/sqlite-child.js`.
+
+**Acceptance criteria:**
+- Cancel stops an endless aggregate, and the same tab then runs `SELECT 1`
+- Cancel between rows keeps the transaction open
+- A forced stop reports the rollback, and `integrity_check` gives `ok`
+- With `readOnly`, an `INSERT` fails with SQLite's own error
+
+### BASED-SQLITE-VALUES: Results keep what the file holds
+**Applies to:** based (core)
+**Test category:** integration
+
+Results shall keep repeated column names and all their values, 64-bit integers without loss (as text
+above 2^53), and text after a NUL character. An error shall give its line and column in the script, and
+statements after it do not run. Plan capture shows `EXPLAIN QUERY PLAN` in the shared plan view.
+
+**Acceptance criteria:**
+- `SELECT id, id, name AS id` gives three columns named `id` with their own values
+- 9007199254740993 arrives as `"9007199254740993"`; 7 arrives as `7`
+- An error in the third line of a script reports line 3, also after comments
+
+### BASED-SQLITE-EDIT: Edits by primary key or rowid
+**Applies to:** based (core)
+**Test category:** integration
+
+A table with a primary key is edited by that key. A table without one shall show its `rowid` as a first
+key column in the grid. A batch is one transaction. If an update or delete matches no row, the batch
+fails and changes nothing.
+
+**Acceptance criteria:**
+- `notes(body, tag)` pages with columns `rowid`, `body`, `tag`, and an edit by `rowid` changes one row
+- A batch with one constraint error changes nothing
+- A delete of a missing key reports that the row was not found
+
+### BASED-SQLITE-SCRIPT: Original CREATE text
+**Applies to:** based (core)
+**Test category:** integration
+
+Script as CREATE shall return the text that SQLite stored, with the table's indexes and triggers after
+it. ALTER of a table is refused.
+
+**Acceptance criteria:**
+- The CREATE script of a table runs in an empty database and creates the table, its index, and its trigger
+
+## PostgreSQL
+
+### BASED-PG-ENGINE: PostgreSQL connections
+**Applies to:** based (core, ui)
+**Test category:** unit + integration
+
+A connection of engine `postgres` has a host, port, database, username, and password. Encryption is on
+and checks the certificate, unless the user chooses "accept any certificate" or "Off". The explorer
+lists tables, views, materialized views, procedures, and functions of user schemas. It omits partitions
+(their parent shows the rows) and routines that an extension brought. Completion quotes a name only when
+the bare form would not find the object.
+
+A tab has its own connection (`BASED-TAB-SESSION`). In manual mode, a run that only read opens nothing
+that the user must end; the server decides this, so a function that writes keeps the transaction open.
+Commit after a failed statement shall report that nothing was saved. Agent queries and exports run in a
+read-only transaction, so the server itself refuses a write inside a function.
+
+**Acceptance criteria:**
+- A wrong password and an unknown certificate each give the server's or driver's own reason
+- Manual mode: `SELECT * FROM t` leaves no transaction; `SELECT f()` leaves one when `f` inserts
+- Cancel stops `pg_sleep(20)`, and the tab then runs `SELECT 1`
+- A connection that dies with an open transaction gives an error, and the next run is not sent
+- `readOnly` refuses `SELECT f()` when `f` inserts
+- Completion for `Order Items` inserts `"Order Items"`, and for `orders` inserts `orders`
+
+### BASED-PG-VALUES: Results keep every digit
+**Applies to:** based (core)
+**Test category:** unit + integration
+
+Values shall keep the server's text form, except that a boolean, a float, or a number that a JS number
+holds exactly becomes that type. Repeated column names keep their values. Errors show the server's
+detail and hint, and point at line and column; statements after an error do not run. Notices go to the
+output. Plan capture gives a measured plan for a statement that cannot write, in a read-only
+transaction, and an estimate for every other statement, so that no write runs twice.
+
+**Acceptance criteria:**
+- `9007199254740993::bigint` arrives as text; `1.10::numeric` arrives as `"1.10"`; `1.5` as `1.5`
+- An error after an emoji reports the right column
+- With plan capture on, a function that inserts runs once
+- `COPY … TO STDOUT` is refused with a hint, and the session still works
+
+### BASED-PG-SCRIPT: Scripts from the server's own text
+**Applies to:** based (core)
+**Test category:** integration
+
+Script as CREATE shall give a table's columns, constraints, indexes, triggers, and comments, with foreign
+keys as separate statements. It names in a comment what it does not script: partitions, row security
+policies, and foreign server options. Views and routines script as CREATE OR REPLACE. DROP of a routine
+names its argument types.
+
+**Acceptance criteria:**
+- After DROP, the CREATE scripts of three related tables run without an error
+
+## pgvector
+
+### BASED-PGVECTOR-SEARCH: Vector, keyword, and hybrid search on PostgreSQL
+**Applies to:** based (core, ui)
+**Test category:** unit + integration + e2e (`vector.e2e.ts`)
+
+A PostgreSQL connection has search when its database has the `vector` extension at connect. It uses the
+pipeline and the request of `BASED-LANCE-SEARCH-UNIFIED`, so the Data tab, thresholds, and rerankers work
+the same way. Other PostgreSQL databases do not change.
+
+- **Vector:** `vector` and `halfvec` columns, also without a declared size. The metric is the one of the
+  column's index, else cosine. The query repeats an indexed cast such as `v::halfvec(3072)`, so PostgreSQL
+  can use that index. An HNSW search looks at no fewer candidates than the pool. With a filter, pgvector 0.8 or
+  later continues the index scan until there are enough rows.
+- **Keyword:** PostgreSQL web search rules, over the first of: an indexed tsvector column, an indexed
+  `to_tsvector(...)`, a tsvector column, all text columns. The language comes from that index or column.
+- **Hybrid:** reciprocal rank fusion of both lists. On the keyword side, one matching word is enough.
+
+`where` is a PostgreSQL condition. A search runs in a read-only transaction and stops after 60 seconds.
+
+**Acceptance criteria:**
+- Without the extension, `capabilities.search` is false, and there are no search tools for the agent
+- The nearest row comes first, by the index's metric, and by another metric when the request names one
+- `EXPLAIN` of the query shows the index scan for a plain index, an index on a cast, and an IVFFlat index
+- A pool of 200 gives 200 rows from an HNSW index; a filter that keeps 1 row in 100 still gives 10 rows
+- A filter that calls a function which deletes rows fails, and no row is deleted
+- "red apple" ranks a row that both sides find above a row that only one side finds
+
+### BASED-PGVECTOR-COLUMNS: Vector columns in tables, exports, and the map
+**Applies to:** based (core, ui)
+**Test category:** integration
+
+Vector columns report size, element type, and the metric of their index. The grid, the search, and the
+agent get a short preview of each vector. Query results and exports keep every number. The Embeddings view
+works as on LanceDB (`BASED-EMBED-VECTORS`); on a large table, it takes a random sample of rows.
+
+**Acceptance criteria:**
+- A page of a `vector(1536)` column carries 8 numbers for each row; with `fullValues` it carries 1536
+- The map sample has the exact numbers, and leaves out rows without a vector
+
+### BASED-PGVECTOR-AGENT: Search tools for the agent
+**Applies to:** based (core)
+**Test category:** integration
+
+The agent gets the search tools of LanceDB with the same names, a `schema` parameter in place of `folder`,
+and a `tuning` object with pgvector's own settings only. The connection has its own embedding and reranker
+profiles (`BASED-LANCE-CONN-DEFAULT-PROFILES`).
+
+**Acceptance criteria:**
+- `vector_search`, `text_search`, `hybrid_search`, and `list_search_profiles` exist only with the extension
+- A failed search returns the server's reason
+
+## FAISS
+
+### BASED-FAISS-ENGINE: FAISS index files as read-only connections
+**Applies to:** based (core, ui)
+**Test category:** unit + integration
+
+A connection of engine `faiss` opens one index file and, optionally, one metadata file. It shows one table with
+the name of the file. No part of the app changes either file. The connection test reads both files, and its
+message gives the kind of the index, the number of vectors, and their size.
+
+**Acceptance criteria:**
+- The table has `faiss_id`, the metadata columns, and a `vector` column with its size and metric
+- `capabilities.write` is false, and a `DELETE` on the table fails
+- The connection test names a missing file, a file that is not an index, and an ID column that does not exist
+- A pickle file is refused as index and as metadata, and is not read
+
+### BASED-FAISS-FILE: The index file format
+**Applies to:** based (core)
+**Test category:** unit
+
+based reads Flat, HNSW Flat, and IVF Flat indexes, with or without an ID map, without the FAISS library. From
+a compressed index (PQ, SQ) it reads the kind, size, metric, and IDs, and the
+vector cells are empty. A file that is cut or not an index gives
+an error and no partial data.
+
+**Acceptance criteria:**
+- For each such index, the five nearest IDs and distances are those that the FAISS library gives
+- The first and the last vector are exactly the vectors that were added, also when the file has another order
+
+### BASED-FAISS-ROWS: Metadata for the vectors
+**Applies to:** based (core)
+**Test category:** integration
+
+The metadata file is Parquet, CSV, TSV, JSON, JSONL, or SQLite. Its ID column joins to the FAISS ID. Without
+an ID column, row n of the file belongs to ID n, from 0. SQL, filters, sort, and exports work on the rows.
+
+**Acceptance criteria:**
+- The table has exactly one row for each vector, also when the file has an ID two times or lacks one
+- A SQLite file with more than one table needs a table name, and the error lists the tables
+
+### BASED-FAISS-SEARCH: Vector search in an index file
+**Applies to:** based (core, ui)
+**Test category:** integration + e2e (`vector.e2e.ts`)
+
+FAISS has vector search through the pipeline of `BASED-LANCE-SEARCH-UNIFIED`, and no keyword or hybrid
+search. The metric is the index's own unless the request names one. With the inner product, the score column
+is `_score`, where more is better. The search is exact where the file holds the vectors. A compressed index
+uses the `faiss` extension of DuckDB and only its own metric. `where` is one DuckDB condition over the rows.
+
+**Acceptance criteria:**
+- A filter limits the rows before they are ranked, so five matches give five results
+- A filter with a second statement is refused, and that statement does not run
+- The search bar and the agent offer vector search only
+
+## MySQL and MariaDB
+
+### BASED-MYSQL-ENGINE: MySQL and MariaDB connections
+**Applies to:** based (core, ui)
+**Test category:** unit + integration
+
+A connection of engine `mysql` has the same sign-in and encryption fields as PostgreSQL, and checks the
+certificate's host name when it checks the certificate. The database picker lists databases without the
+system ones; objects have no schema name. The client refuses a server's request for a local file.
+
+A tab has its own connection (`BASED-TAB-SESSION`). In manual mode, a read runs in a read-only
+transaction that ends with it. When the server refuses that because a function writes, the statement runs
+again in a transaction that stays open. A locking read also stays open. MySQL commits some statements at
+once, such as CREATE; the output shall then say that this also saved the changes before it. Agent
+queries and exports accept only reads, and run in a read-only transaction.
+
+**Acceptance criteria:** (on MySQL and on MariaDB)
+- A wrong password and an unknown certificate each give the server's or driver's own reason
+- Manual mode: `SELECT * FROM t` leaves no transaction; `SELECT f()` leaves one when `f` inserts, and inserts once
+- A CREATE after an INSERT in manual mode gives the message
+- Cancel stops `SLEEP(20)`, and the tab then runs `SELECT 1`
+- A connection that dies with an open transaction gives an error, and the next run is not sent
+- `readOnly` refuses `SELECT f()` when `f` inserts, and refuses CREATE before it reaches the server
+
+### BASED-MYSQL-VALUES: Results keep every digit
+**Applies to:** based (core)
+**Test category:** unit + integration
+
+Values follow the rule of `BASED-PG-VALUES`. A `bit` value is its number. Binary columns are binary, and
+text is UTF-8. A procedure gives each of its result sets. Warnings go to the output. Errors point at the
+line, and at the column when the server quotes the text there. Plan capture gives a measured plan for a
+read (`EXPLAIN ANALYZE`, or `ANALYZE FORMAT=JSON` on MariaDB) and an estimate for every other statement.
+
+**Acceptance criteria:**
+- `9007199254740993` arrives as text; `1.10` with two decimals arrives as `"1.10"`
+- `CALL` of a procedure with two SELECTs gives two result sets
+- With plan capture on, a function that inserts runs once
+- A row with the key `18446744073709551610` can be added, shown, and deleted
+
+### BASED-MYSQL-SCRIPT: Scripts from SHOW CREATE
+**Applies to:** based (core)
+**Test category:** integration
+
+Script as CREATE gives the server's own text, with the triggers of a table and without the next
+AUTO_INCREMENT value. A text with a body uses DELIMITER, so it runs here and in the `mysql` client.
+
+**Acceptance criteria:**
+- The scripts of two related tables build the same tables in an empty database
+- DROP and CREATE of a view, a function, and a procedure run from their scripts
+
+## Tunnels
+
+### BASED-TUNNEL: SSH tunnels and SOCKS5 proxies
+**Applies to:** based (core, ui)
+**Test category:** integration
+
+A SQL Server, PostgreSQL, or MySQL connection can go through an SSH tunnel or a SOCKS5 proxy. The form shows
+these fields after the database sign-in. SSH sign-in is by password, private key file (with an optional
+passphrase), or SSH agent. The far side resolves the database's host name. Encryption to the database
+stays on inside the tunnel, and the certificate check still uses the database's own host name. Every
+connection that based opens for the database (explorer, grid, and tabs) goes through the tunnel, and it
+connects again after a drop. An Azure SQL redirect also goes through the tunnel.
+
+The tunnel's secret goes to the OS credential store, with one entry per kind of secret, so an SSH
+password never goes to a proxy. Drivers reach the tunnel over a loopback port that takes one connection,
+from based only. Microsoft Entra sign-in does not go through the tunnel. An engine whose form has no
+tunnel fields ignores tunnel settings.
+
+**Acceptance criteria:**
+- Password, question-style password, key with passphrase, and agent sign-in each carry data
+- Several sockets share one SSH connection, and 2 MB arrives unchanged
+- A wrong password, no secret, an unreachable SSH server, an unreachable database, and a proxy refusal each give their own message
+- After the SSH connection drops, the next database connection opens a new one
+- `SELECT 42` runs in a tab on PostgreSQL and MySQL (with TLS) and on SQL Server through both kinds
+- `tunnelSecret` is not in the stored connection, and a connection delete removes it
+- An import of `@based/core` does not load the SSH client
+
+### BASED-TUNNEL-HOST-KEY: The user confirms an SSH server's key
+**Applies to:** based (core, ui)
+**Test category:** integration (core) + manual (ui)
+
+based shall not sign in to an SSH server until the user has trusted its host key. A new key shows its
+type and SHA-256 fingerprint, with "Trust and connect". A changed key shows both fingerprints and a
+warning. Trust applies to the exact key that the user saw. Cancel leaves the connection closed.
+
+**Acceptance criteria:**
+- An unknown or changed key fails with the key's details, before any sign-in
+- After trust, the same key connects without a question
+- The connection test asks in the same way
+
+**Verification (manual, ui):** save a connection with an SSH tunnel to a new server. Compare the
+fingerprint with `ssh-keygen -lf` on the server's public key. Trust it: the connection opens.
 
 ## Lance SQL + LSP (Phase 4)
 
@@ -3574,7 +4464,7 @@ Importing `@based/core` shall evaluate no engine module: `mssql`/tedious, `@lanc
 
 ### BASED-LANCE-SQL: DuckDB-backed SQL for local LanceDB
 **Applies to:** based (core)
-**Test category:** integration
+**Test category:** integration + e2e (`vector.e2e.ts`)
 
 `LanceDbAdapter.capabilities` becomes dynamic: `sql: true` for local configs, `false` for Cloud (`db://`) — the lance extension reads storage, not the cloud API. Local `execute()` delegates to a per-adapter `LanceSqlBridge` (`core/src/db/lanceSql.ts`), created lazily on first SQL/LSP use (connecting/browsing never pays DuckDB startup or needs network): dynamic-import `@duckdb/node-api` → in-memory instance → `INSTALL lance; LOAD lance;` (downloads from extensions.duckdb.org into `%USERPROFILE%\.duckdb` on first ever use; failure becomes a descriptive error chunk naming the download, retried on the next run, never cached) → `ATTACH` the local dir (single-db mode gets `USE db` re-applied per query connection — USE is session-scoped while ATTACH is instance-scoped; base-folder mode attaches each subfolder as a namespace matching the explorer's schema names, double-quoted, names containing `"` rejected). Statements are split via `extractStatements` and streamed per result set through the standard `QueryChunk` contract; each query runs on its own connection so `cancel()` (flag + `interrupt()`) only aborts that query. Row cap: unlike MSSQL (which keeps counting the true total), scanning stops once the cap is exceeded — `truncated: true`, `rowCount` = rows seen. Value mapping: fixed-size FLOAT/DOUBLE arrays (Lance vectors) → the `{$:"vec",dim,preview}` wire form; BigInt → number when safe else string; blobs → `{$:"bin"}`; timestamps/decimals via their faithful string forms; lists/structs → JSON summaries.
 
@@ -3659,7 +4549,7 @@ was rejected (its resolver/binder is a closed-source SMO binary, not in the repo
 **Test category:** integration (JSON-RPC against the dev DB via azure-cli auth — the thing sqls
 could never test) + unit (pure context/alias helpers) + manual (editor procedure)
 
-MSSQL sessions get LSP from an in-house server (`core/src/lsp/mssqlLsp.ts`) mirroring the DuckDB
+MSSQL sessions get LSP from an in-house server (`core/src/lsp/sqlLsp.ts`, shared with Snowflake) mirroring the DuckDB
 server's shape: full-document sync, UTF-16 positions, completion (trigger chars `.`, `[`, space)
 and hover, **no diagnostics v1** (duckdb precedent; the client degrades gracefully). Data comes
 from the session's **live authenticated adapter** — `listObjects()` plus a new bulk
@@ -3668,8 +4558,8 @@ type works, including Entra (the adapter already handles token refresh), and no 
 download, or DSN exists. Completion context is deliberately heuristic (sqls-grade, not a parser),
 implemented as exported pure functions: after `FROM`/`JOIN`/`APPLY`/`UPDATE`/`INTO`/`DELETE FROM`
 → objects (schema-qualified; `dbo` members also offered bare); after `schema.` → that schema's
-objects; after `alias.` or `table.` → that object's columns (alias resolution by regex over the
-whole document, bracket-quoted names included); after `EXEC`/`EXECUTE` → procedures; otherwise →
+objects; after `alias.` or `table.` → that object's columns (alias resolution over the tokens of the
+whole document, quoted names included); inside a string or a comment → nothing; after `EXEC`/`EXECUTE` → procedures; otherwise →
 T-SQL keywords + objects + columns of objects referenced in the document. Hover: table/view →
 markdown column list (PK-flagged); column → type + owning table. Crash/HTTP failures degrade to
 keyword-only completions, never an error to the client.
@@ -3986,6 +4876,29 @@ warning when the `TAP_PUSH_TOKEN` secret is absent, so a missing tap never block
 **Verification procedure:** cut a release with `scripts/release.ps1`; confirm the workflow goes
 green, the release page shows all four packages with install notes, and `Casks/based.rb` in the tap
 points at the new version with the DMG's real SHA-256.
+
+### BASED-PUSH-CI: Checks on every pull request and push to main
+**Applies to:** based (repo)
+**Test category:** manual
+
+`.github/workflows/ci.yml` runs on each pull request and each push to `main`: the secret guard
+(BASED-SECRET-GUARD), the typecheck of all packages, the UI build, and the full test suite and the
+browser tests (`specs/based/tests/e2e`) on Windows. It uses the same Bun version as `release.yml`. Tests that need a live database skip
+themselves.
+
+**Verification procedure:** open a pull request → the `typecheck`, `tests`, and `e2e` jobs run and report on it.
+
+### BASED-SECRET-GUARD: Keys and env files are never committed
+**Applies to:** based (repo)
+**Test category:** unit
+
+`scripts/check-secrets.ts` fails when a tracked path is an env file (`.env`, `.env.*`) or a key file
+(`*.p8`, `*.pem`, `*.key`, `*_rsa_key*`). CI runs it on every tracked file. With `--staged` it checks
+only staged files, for the optional pre-commit hook in `.githooks/`. It checks names, not contents.
+
+**Acceptance criteria (`unit.secretGuard.test.ts`):**
+- `.env`, `core/.env.local`, `based_rsa_key.p8`, `certs/server.pem` → refused, in any letter case and with either path separator
+- `core/src/env.ts`, `docs/keys.md` → accepted
 
 ### BASED-SQL-ASSOC-WIN: .sql "Open with" registration
 **Applies to:** based (installer)

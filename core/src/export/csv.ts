@@ -13,8 +13,17 @@ function csvField(s: string): string {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
+/** The whole value as text, for rows that were read with `fullValues`. */
+export function fullText(v: WireValue): string {
+  if (v === null) return "";
+  if (typeof v === "object") return v.$ === "vec" ? `[${v.preview.join(",")}]` : v.preview;
+  return String(v);
+}
+
+export function csvLine(cells: string[]): string {
+  return `${cells.map(csvField).join(",")}\r\n`;
+}
+
 export function toCsv(columns: ColumnInfo[], rows: WireValue[][]): string {
-  const lines = [columns.map((c) => csvField(c.name)).join(",")];
-  for (const row of rows) lines.push(row.map((v) => csvField(cellText(v))).join(","));
-  return lines.join("\r\n") + "\r\n";
+  return csvLine(columns.map((c) => c.name)) + rows.map((row) => csvLine(row.map(cellText))).join("");
 }

@@ -6,7 +6,9 @@ import { ResultGrid } from "./ResultGrid";
 import { ResultText } from "./ResultText";
 import { PlanView } from "./PlanView";
 import { GridContextMenu } from "./GridContextMenu";
-import { GridToolbarActions, useGridExportActions } from "./GridToolbarActions";
+import { GridToolbarActions, useGridExportActions, type FullExport } from "./GridToolbarActions";
+import { isReadOnly } from "@based/sql";
+import { activeDialect } from "../lib/engineProfile";
 import { IconButton } from "./IconButton";
 import { Tabs } from "./Tabs";
 import { ChevronDownIcon, ErrorIcon } from "./icons";
@@ -52,10 +54,24 @@ export function ResultsPane({
     getSlice: () => selectionSliceRef.current?.() ?? computeSelectionSlice(undefined, rs?.columns.length ?? 0),
   });
 
+  const dialect = useStore(activeDialect);
+  const full: FullExport | undefined =
+    slot?.kind !== "grid" || !tab.runSql || tab.running
+      ? undefined
+      : isReadOnly(tab.runSql, dialect)
+        ? { source: { kind: "sql", sql: tab.runSql, result: slot.result, params: tab.runParams }, name: tab.title, tabId: tab.id }
+        : "The query runs again for this, so it must only read data.";
+
   // If a rerun without the Execution Plan toggle clears tab.plan, fall back off the Plan view.
   useEffect(() => {
     if (view === "plan" && !hasPlan) setView("grid");
   }, [view, hasPlan]);
+
+  // An estimate has no rows, so its plan is the result.
+  const estimated = tab.resultSets.length === 0 && errors.length === 0 && !!tab.plan?.some((p) => p.estimated);
+  useEffect(() => {
+    if (estimated) setView("plan");
+  }, [estimated, tab.plan]);
 
   const views: View[] = hasPlan ? ["grid", "text", "plan"] : ["grid", "text"];
 
@@ -107,7 +123,7 @@ export function ResultsPane({
               {rs.complete ? plural(rs.rowCount, "row") : `${rs.rows.length.toLocaleString()}…`}
               {tab.stats && <span className="@max-md:hidden"> · {tab.stats.durationMs.toLocaleString()} ms</span>}
             </span>
-            <GridToolbarActions actions={exportActions} onFitColumns={() => fitColumnsRef.current()} />
+            <GridToolbarActions actions={exportActions} full={full} onFitColumns={() => fitColumnsRef.current()} />
           </>
         )}
         {onMinimize && (
@@ -121,7 +137,7 @@ export function ResultsPane({
       {rs?.truncated && (
         <div className="px-3 py-1 text-[length:var(--fs-sm)] bg-brass/10 text-brass border-b border-brass-soft/30 shrink-0">
           Result truncated for display: showing the first {rs.rows.length.toLocaleString()} of {rs.rowCount.toLocaleString()} rows.
-          Sort and filters apply to the fetched rows only.
+          Sort and filters apply to the fetched rows only. Export ▾ can save all rows.
         </div>
       )}
 

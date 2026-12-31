@@ -3,6 +3,8 @@
 // deliberately NOT enumerated here any more. They arrive from GET /api/engines as data, so adding an
 // engine is a core-only change and this file cannot drift out of step with the registry. Anything
 // the UI needs to *do* per engine comes from an EngineProfile field, never from comparing an id.
+import type { DialectId } from "@based/sql";
+
 export type AuthType = string;
 export type DbEngine = string;
 export type ConnectionVariant = string;
@@ -42,6 +44,8 @@ export interface FieldSpec {
   help?: string;
   default?: string | boolean;
   options?: Array<{ value: string; label: string }>;
+  fileKind?: "sqlite" | "cert" | "key" | "faiss" | "metadata";
+  section?: "tunnel" | "search";
   visibleWhen?: { field: string; equals: string[] };
 }
 
@@ -62,6 +66,7 @@ export interface NamespaceProfile {
   objectNoun: string;
   objectNounPlural: string;
   grouping: "typed" | "flat";
+  noRoutines?: boolean;
 }
 
 /** Served by GET /api/engines. Everything the UI needs to render an engine it has never heard of. */
@@ -73,6 +78,7 @@ export interface EngineProfile {
   namespace: NamespaceProfile;
   subtitleField: string;
   quote: { open: string; close: string; escape: string };
+  dialect: DialectId;
   defaultCapabilities: EngineCapabilities;
 }
 
@@ -84,6 +90,17 @@ export function engineOf(c: { engine?: DbEngine }): DbEngine {
 export interface ConnectionInput extends Omit<ConnectionConfig, "id" | "createdAt" | "updatedAt"> {
   id?: string;
   secret?: string;
+  tunnelSecret?: string;
+}
+
+/** Traces: BASED-TUNNEL-HOST-KEY */
+export interface HostKeyInfo {
+  host: string;
+  port: number;
+  type: string;
+  fingerprint: string;
+  key: string;
+  known: string | null;
 }
 
 export type DbObjectType = "table" | "view" | "procedure" | "function";
@@ -106,7 +123,7 @@ export interface TableColumn {
   fkTarget: string | null;
   isVector?: boolean;
   vectorDimension?: number | null;
-  vectorMetric?: "l2" | "cosine" | "dot" | null;
+  vectorMetric?: "l2" | "cosine" | "dot" | "l1" | null;
   elementType?: string | null;
 }
 
@@ -135,8 +152,8 @@ export type QueryChunk =
   | { type: "resultset"; columns: ColumnInfo[] }
   | { type: "rows"; rows: WireValue[][] }
   | { type: "resultsetEnd"; rowCount: number; truncated: boolean }
-  | { type: "plan"; format: "showplan-xml"; xml: string }
-  | { type: "plan"; format: "duckdb-json"; json: string }
+  | { type: "plan"; format: "showplan-xml"; xml: string; estimated?: boolean }
+  | { type: "plan"; format: "duckdb-json"; json: string; estimated?: boolean }
   | { type: "message"; text: string }
   /** `line` is batch-relative, `textLine` is in the submitted text; `statement` = the script stopped there, `batch` = later batches still ran. */
   | {
@@ -152,7 +169,13 @@ export type QueryChunk =
       batch?: number;
     }
   | { type: "cancelled" }
-  | { type: "done"; durationMs: number; status: "ok" | "error" | "cancelled"; statementCount?: number };
+  | { type: "done"; durationMs: number; status: "ok" | "error" | "cancelled"; statementCount?: number; transaction?: TransactionState };
+
+// Traces: BASED-TAB-TRANSACTION — mirrors core/src/db/types.ts
+export interface TransactionState {
+  mode: "auto" | "manual";
+  open: boolean;
+}
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "reconnecting";
 
@@ -161,9 +184,10 @@ export interface TestResult {
   error?: string;
   serverVersion?: string;
   identity?: string;
+  hostKey?: HostKeyInfo;
 }
 
-export type TabKind = "query" | "table" | "routine" | "diagram" | "docs";
+export type TabKind = "query" | "table" | "routine" | "diagram" | "docs" | "design" | "sessions";
 
 export interface TabRecord {
   id: string;
@@ -187,9 +211,62 @@ export interface WindowState {
   capiThreadId: string | null;
 }
 
+// Traces: BASED-EXPLORER-CATALOG — mirrors core/src/db/types.ts.
+export type CatalogKind = "index" | "trigger" | "sequence" | "synonym" | "type";
+
+export interface CatalogObject {
+  type: CatalogKind;
+  schema: string;
+  name: string;
+  table: string | null;
+  detail: string | null;
+}
+
+// Traces: BASED-SESSION-MONITOR — mirrors core/src/db/types.ts.
+export interface ServerSessionInfo {
+  id: string;
+  /** Tells two sessions with the same id apart, because a server can use an id again. */
+  token: string;
+  user: string;
+  host: string | null;
+  program: string | null;
+  database: string | null;
+  state: "running" | "waiting" | "idle" | "idle in transaction" | "unknown";
+  waitingFor: string | null;
+  blockedBy: string[];
+  inTransaction: boolean;
+  /** How long the session has been in this state. */
+  seconds: number | null;
+  /** The statement that runs, or the last one. */
+  sql: string | null;
+}
+
+export interface ServerActivity {
+  sessions: ServerSessionInfo[];
+  /** What this account cannot see. */
+  note: string | null;
+}
+
+export interface ServerLock {
+  object: string;
+  kind: string;
+  mode: string;
+  granted: boolean;
+  count: number;
+}
+
+export interface StopSession {
+  id: string;
+  token: string;
+  /** "cancel" stops the statement; "end" also closes the session. */
+  how: "cancel" | "end";
+}
+
 export interface EngineCapabilities {
   sql: boolean;
   search: boolean;
+  searchModes?: SearchMode[];
+  textSearchNeedsIndex?: boolean;
   write: boolean;
   /** Table creation (BASED-LANCE-CREATE-TABLE) — narrower than `write`: local LanceDB creates
    *  empty tables while rows stay read-only. */
@@ -209,7 +286,73 @@ export interface EngineCapabilities {
   structuredFilters: boolean;
   countRows: boolean;
   takeByKey: boolean;
+  transactions: boolean;
   indexIntrospect: boolean;
+  tableDesign?: boolean;
+  catalog?: CatalogKind[];
+  stopSession?: Array<StopSession["how"]>;
+}
+
+// Traces: BASED-TABLE-DESIGN — mirrors core/src/db/types.ts
+export interface DesignColumn {
+  /** Stays the same when the name changes; indexes and keys point to it. */
+  id: string;
+  /** The name in the database, or null for a new column. */
+  was: string | null;
+  name: string;
+  /** As the engine writes it, such as "varchar(50)". */
+  type: string;
+  nullable: boolean;
+  /** An SQL expression, or "" for none. */
+  default: string;
+  identity: boolean;
+  /** The expression of a computed column. The form can only rename or remove it. */
+  computed: string | null;
+  /** Engine text that a changed definition must not lose, such as ON UPDATE or a comment. */
+  keep?: string;
+  /** The same for text types only: character set and collation. */
+  textKeep?: string;
+  defaultName?: string;
+}
+
+export interface DesignIndex {
+  id: string;
+  was: string | null;
+  name: string;
+  columns: Array<{ column: string; descending: boolean }>;
+  unique: boolean;
+  /** Set when the index has more than the form can show. It can stay or go. */
+  locked: string | null;
+  constraint?: boolean;
+  keep?: string;
+}
+
+export interface DesignForeignKey {
+  id: string;
+  was: string | null;
+  name: string;
+  columns: string[];
+  refSchema: string;
+  refTable: string;
+  refColumns: string[];
+  onDelete: string;
+  onUpdate: string;
+  keep?: string;
+}
+
+export interface TableDesign {
+  schema: string;
+  name: string;
+  columns: DesignColumn[];
+  primaryKey: string[];
+  primaryKeyName: string | null;
+  primaryKeyKeep?: string;
+  indexes: DesignIndex[];
+  foreignKeys: DesignForeignKey[];
+  /** SQLite: the text of the table, its indexes, and its triggers, for a rebuild. */
+  source?: { table: string; others: Array<{ name: string; sql: string }>; foreignKeys: boolean };
+  /** Rules that stay as they are. */
+  notes?: string[];
 }
 
 // Traces: BASED-TABLE-DETAILS — mirrors core/src/db/types.ts
@@ -231,7 +374,7 @@ export interface TableIndex {
   keyColumns: Array<{ name: string; descending: boolean }>;
   includedColumns: string[];
   // Traces: BASED-INDEX-INTROSPECT — vector-engine fields, absent on SQL Server.
-  distanceType?: "l2" | "cosine" | "dot" | null;
+  distanceType?: "l2" | "cosine" | "dot" | "l1" | null;
   numIndexedRows?: number | null;
   numUnindexedRows?: number | null;
   numIndices?: number | null;
@@ -274,6 +417,7 @@ export interface TableDetails {
   triggers: TableTrigger[];
 }
 
+export type ScriptTarget = DbObject | CatalogObject;
 export type ScriptAction = "create" | "drop" | "drop-create" | "alter" | "select" | "insert";
 
 // Traces: BASED-RELATIONS — mirrors core/src/db/types.ts
@@ -317,18 +461,18 @@ export interface ConnectResponse {
   capabilities: EngineCapabilities;
 }
 
-export type LanceSearchMode = "text" | "vector" | "hybrid";
+export type SearchMode = "text" | "vector" | "hybrid";
 
 export interface RerankerRunOptions {
   topN?: number;
   temperature?: number;
 }
 
-/** Unified vector/keyword/hybrid search request — mirrors core's LanceSearchRequest. */
-export interface LanceSearchRequest {
+/** Unified vector/keyword/hybrid search request — mirrors core's SearchRequest. */
+export interface SearchRequest {
   schema?: string;
   table: string;
-  mode: LanceSearchMode;
+  mode: SearchMode;
   query?: string;
   vector?: number[];
   /** Which vector column to search — needed only on tables with more than one. */
@@ -346,6 +490,9 @@ export interface LanceSearchRequest {
   minScore?: number;
   /** Direction-aware gap from the #1 result (was `delta`). */
   maxScoreGapFromTop?: number;
+  distanceType?: "l2" | "cosine" | "dot";
+  ef?: number;
+  nprobes?: number;
 }
 
 export interface SearchRows {
@@ -573,4 +720,14 @@ export function cellText(v: WireValue): string {
     return `<binary ${v.len} bytes> ${v.preview}`;
   }
   return String(v);
+}
+
+// Traces: BASED-SAVED-QUERIES
+export interface SavedQuery {
+  id: string;
+  name: string;
+  sql: string;
+  /** Null: every connection sees it. */
+  connectionId: string | null;
+  updatedAt: string;
 }
