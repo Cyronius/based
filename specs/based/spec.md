@@ -586,11 +586,12 @@ mapping UI. `POST /api/import/csv/run { path, schema, table, hasHeader, mapping,
 skipBadRows }` streams NDJSON progress (`progress` / `rowError` / `done` chunks) while inserting
 via multi-row parameterized INSERTs built by a pure command builder
 (`buildInsertBatches` — rows per statement = `floor(2000 / mappedColumns)`, respecting SQL
-Server's 2,100-parameter limit; NULLs are parameters too). ≤ 5,000 total rows run as **one**
+Server's 2,100-parameter limit; NULLs are parameters too; names and placeholders follow the
+connection's dialect). ≤ 5,000 total rows run as **one**
 transaction (all-or-nothing via `runCommands`); larger files run per-batch transactions (1,000
 rows) with progress. A coercion or SQL failure stops the import (reporting the 1-based CSV row)
 unless `skipBadRows`, which skips coercion-failed rows and reports each. Gated on
-`capabilities.write` + engine mssql; a summary history row is recorded.
+`capabilities.write`; a summary history row is recorded.
 
 **Acceptance criteria:**
 - A valid CSV imports atomically; a read-back matches (scratch table, self-skips without perms)
