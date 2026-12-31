@@ -22,6 +22,7 @@
 
 #define AppName "based"
 #define ProgId "based.sql"
+#define DbProgId "based.sqlite"
 
 [Setup]
 AppId={{7E1B62D3-4C60-4E2A-9E01-BA5ED1C60A2F}
@@ -72,10 +73,24 @@ Root: HKCU; Subkey: "Software\Classes\{#ProgId}\shell\open\command"; ValueType: 
 ; Add based to .sql's Open With list WITHOUT touching the extension's default handler. Only our
 ; value is removed on uninstall — the .sql key belongs to the system/other apps.
 Root: HKCU; Subkey: "Software\Classes\.sql\OpenWithProgids"; ValueType: string; ValueName: "{#ProgId}"; ValueData: ""; Flags: uninsdeletevalue
+; The same for SQLite files (BASED-SQLITE-FILE-OPEN).
+Root: HKCU; Subkey: "Software\Classes\{#DbProgId}"; ValueType: string; ValueData: "SQLite database"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\{#DbProgId}\DefaultIcon"; ValueType: string; ValueData: "{app}\icon.ico"
+Root: HKCU; Subkey: "Software\Classes\{#DbProgId}\shell\open\command"; ValueType: string; ValueData: """{app}\based-shell.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.db\OpenWithProgids"; ValueType: string; ValueName: "{#DbProgId}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.db3\OpenWithProgids"; ValueType: string; ValueName: "{#DbProgId}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.s3db\OpenWithProgids"; ValueType: string; ValueName: "{#DbProgId}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.sqlite\OpenWithProgids"; ValueType: string; ValueName: "{#DbProgId}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.sqlite3\OpenWithProgids"; ValueType: string; ValueName: "{#DbProgId}"; ValueData: ""; Flags: uninsdeletevalue
 ; Default Programs registration so based shows up in Settings → Default apps for .sql.
 Root: HKCU; Subkey: "Software\{#AppName}\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#AppName}"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\{#AppName}\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "SQL client"
 Root: HKCU; Subkey: "Software\{#AppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".sql"; ValueData: "{#ProgId}"
+Root: HKCU; Subkey: "Software\{#AppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".db"; ValueData: "{#DbProgId}"
+Root: HKCU; Subkey: "Software\{#AppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".db3"; ValueData: "{#DbProgId}"
+Root: HKCU; Subkey: "Software\{#AppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".s3db"; ValueData: "{#DbProgId}"
+Root: HKCU; Subkey: "Software\{#AppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".sqlite"; ValueData: "{#DbProgId}"
+Root: HKCU; Subkey: "Software\{#AppName}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".sqlite3"; ValueData: "{#DbProgId}"
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "{#AppName}"; ValueData: "Software\{#AppName}\Capabilities"; Flags: uninsdeletevalue
 
 [Run]

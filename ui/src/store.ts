@@ -50,6 +50,7 @@ import { disposeModel, getModel, setRunMarkers } from "./editorModels";
 import { newChatThreadId } from "./agent/threadIds";
 import { deriveTabTitle } from "./lib/deriveTabTitle";
 import { popClosed, pushClosed } from "./lib/closedTabs";
+import { connectionForFile, fileName } from "./lib/databaseFile";
 import { gridPendingCount } from "./lib/gridPending";
 import type { RowLink } from "./lib/rowLinks";
 import { heldTransactions } from "./lib/tabTransactions";
@@ -473,6 +474,8 @@ export interface AppState {
    *  chosen file is activated instead. No `path` → native dialog; explicit `path` skips it
    *  (BASED-OPEN-SQL-ARGV: OS file-association launches). */
   openSqlFile(path?: string): Promise<void>;
+  /** BASED-SQLITE-FILE-OPEN: connects this window to the file, and saves a connection for a new one. */
+  openDatabaseFile(path: string): Promise<void>;
   /** BASED-CTRL-N: asks the shell to open a new native window; a no-op under BASED_DEV_URL dev mode. */
   newWindow(): Promise<void>;
   setDialog(dialog: DialogState): void;
@@ -1908,6 +1911,17 @@ export const useStore = create<AppState>((set, get) => {
 
     // Traces: BASED-FILE-OPEN-SQL — native dialog + read server-side; the chosen file lands in a
     // new query tab (or focuses the tab already backed by it).
+    async openDatabaseFile(path) {
+      let conn = connectionForFile(get().connections, path);
+      if (!conn) {
+        const input: ConnectionInput = { name: fileName(path), engine: "sqlite", authType: "sqlite-file", database: "", settings: { path } };
+        const test = await get().testConnection(input);
+        if (!test.ok) throw new Error(`${fileName(path)}: ${test.error ?? "The file did not open."}`);
+        conn = await get().saveConnection(input);
+      }
+      await get().connect(conn.id);
+    },
+
     async openSqlFile(path) {
       const state = get();
       if (state.capabilities && !state.capabilities.sql) return;

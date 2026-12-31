@@ -11,6 +11,12 @@
         "name": "SQL script",
         "mimeType": "application/sql",
         "role": "Editor"
+      },
+      {
+        "ext": ["db", "db3", "s3db", "sqlite", "sqlite3"],
+        "name": "SQLite database",
+        "mimeType": "application/vnd.sqlite3",
+        "role": "Editor"
       }
     ],
     "linux": {
