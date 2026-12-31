@@ -233,6 +233,16 @@ describe("BASED-TAB-TRANSACTION on SQLite", () => {
     await Promise.all([a.close(), b.close()]);
   }, 20_000);
 
+  test("a plan leaves no statement open, so Commit works, and an error keeps its column", async () => {
+    const tab = open().openSession();
+    await tab.setMode("manual");
+    expect((await run(tab, "DELETE FROM notes WHERE tag = -1", { capturePlan: true })).plans).toHaveLength(1);
+    expect(await tab.commit()).toEqual({ mode: "manual", open: false });
+    const { errors } = await run(tab, "SELECT nope FROM notes", { capturePlan: true });
+    expect(errors[0]).toMatchObject({ textLine: 1, textColumn: 8 });
+    await tab.close();
+  }, 20_000);
+
   test("a run with no tab cannot leave a transaction open", async () => {
     const adapter = open();
     expect((await run(adapter, "BEGIN; DELETE FROM notes")).status).toBe("error");
