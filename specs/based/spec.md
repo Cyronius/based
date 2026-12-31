@@ -3,7 +3,7 @@
 Requirement prefix: `BASED`. Home repo: `based`.
 Architecture reference: [.claude/plans/feasibility-and-architecture.md](../../.claude/plans/feasibility-and-architecture.md).
 
-Test infrastructure: `bun test` from `specs/` (`bun test` is the doctrine deviation recorded in the Phase 1 plan — app runtime is Bun). Integration tests target a real Azure SQL dev DB via AzureCliCredential and self-skip when unavailable.
+Test infrastructure: `bun test` from `specs/` (`bun test` is the doctrine deviation recorded in the Phase 1 plan — app runtime is Bun). Integration tests target a real Azure SQL dev DB via AzureCliCredential and self-skip when unavailable. Category `e2e`: Playwright tests in `specs/based/tests/e2e` use the built app in a headless browser (`bun run test:e2e`).
 
 ---
 
@@ -205,7 +205,7 @@ A running execution shall be cancellable; cancellation ends the stream promptly 
 
 ### BASED-TAB-SESSION: One database session per query tab
 **Applies to:** based (core, ui)
-**Test category:** unit + integration
+**Test category:** unit + integration + e2e (`transactions.e2e.ts`)
 
 On an engine with `capabilities.transactions`, each query tab shall have its own database
 connection. It opens on the tab's first run and serves every later run, so temporary tables, `SET`
@@ -233,7 +233,7 @@ options, and transactions carry over to the next run and stay out of other tabs.
 
 ### BASED-TAB-TRANSACTION: Auto-commit, manual commit, Commit, and Roll back
 **Applies to:** based (core, ui)
-**Test category:** unit + integration + manual
+**Test category:** unit + integration + manual + e2e (`transactions.e2e.ts`)
 
 Auto-commit is the default. In manual mode the first statement opens a transaction, and only Commit
 or Roll back ends it. The mode belongs to the tab and is not saved. The tab reports the state that the
@@ -258,7 +258,7 @@ server gives, so a `BEGIN TRAN` typed in the editor shows as open too.
 
 ### BASED-TAB-TRANSACTION-CLOSE: Ask before an open transaction is lost
 **Applies to:** based (core, ui, shell-tauri)
-**Test category:** unit + integration + manual
+**Test category:** unit + integration + manual + e2e (`transactions.e2e.ts`)
 
 Before an action ends the session of a tab with an open transaction, based shall ask. The actions are:
 close tabs, switch connection, switch database, delete the active connection, and close the window.
@@ -306,7 +306,7 @@ SQL errors (syntax, permissions, timeout, runtime) shall surface as error chunks
 
 ### BASED-ESTIMATED-PLAN: Plan without a run
 **Applies to:** based (core, ui)
-**Test category:** unit + integration
+**Test category:** unit + integration + e2e (`queryTools.e2e.ts`, `servers.e2e.ts`)
 
 **Show estimated plan** (Ctrl+L, and a button in the tab strip beside the actual-plan toggle) asks the engine for
 the plan of the selection, or of the whole tab, and runs nothing. It uses the tab's own session, so its temporary tables and
@@ -336,7 +336,7 @@ open transaction count.
 
 ### BASED-SQL-FORMAT: Format SQL
 **Applies to:** based (sql, ui)
-**Test category:** unit + manual
+**Test category:** unit + manual + e2e (`queryTools.e2e.ts`)
 
 **Format** in the query toolbar, Shift+Alt+F, and **Format SQL** in the editor's menu lay out the SQL of the tab. With
 a selection, only the queries that it touches change. The dialect is that of the connection.
@@ -365,7 +365,7 @@ a selection, only the queries that it touches change. The dialect is that of the
 
 ### BASED-QUERY-PARAMS: Values for placeholders
 **Applies to:** based (sql, core, ui)
-**Test category:** unit + integration + manual
+**Test category:** unit + integration + manual + e2e (`queryTools.e2e.ts`)
 
 A run whose text has placeholders first asks for their values. One name is asked once, also when it occurs in
 several statements, and names do not depend on case.
@@ -481,7 +481,7 @@ Tabs of every kind — query (content, optional file path), table/view (schema, 
 
 ### BASED-WINDOW-RESTORE: Per-window session restore
 **Applies to:** based (core, ui, shell)
-**Test category:** manual
+**Test category:** manual + e2e (`connections.e2e.ts`)
 
 On launch, the app shall reopen one native window per window that was still open when it last exited (cleanly or via kill), each reconnecting to its last connection and restoring its active tab and schema filter. A window that was closed cleanly before the app exited shall not be reopened. Each window's state (connection id, active tab id, schema filter) is keyed by the same per-window session id (`sid`) the backend already uses to give each window an independent DB session — the shell reuses a window's prior `sid` across restarts instead of minting a fresh one, so window state and DB session share one durable key.
 
@@ -523,7 +523,7 @@ App-wide user preferences (the active theme id; `fontScale`, the app-wide text-s
 
 ### BASED-THEME-CONTRAST: Secondary text is readable in every theme
 **Applies to:** based (ui)
-**Test category:** unit
+**Test category:** unit + e2e (`workspace.e2e.ts`)
 
 In every theme in `ui/src/theme.ts`, the `muted` and `faint` text tokens reach a WCAG contrast
 ratio of at least 4.5:1 against `bg0`, `bg1`, and `bg2` (the surfaces they are drawn on). Text on
@@ -607,7 +607,7 @@ The UI shall offer a theme picker (LeftRail header) listing all themes grouped d
 
 ### BASED-UI-FONT-ZOOM: App-wide text zoom from the wheel and the keyboard
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`workspace.e2e.ts`)
 
 The app-wide font size is one setting (`fontScale`, persisted per BASED-SETTINGS) applied by writing
 `--font-scale` onto `<html>`; every `--fs-*` size and the Monaco editor's `fontSize` derive from it.
@@ -713,7 +713,7 @@ A result set shall export to a valid `.xlsx` (header row + data rows) that round
 
 ### BASED-EXPORT-FULL: Export all rows of a query or a table
 **Applies to:** based (core, ui)
-**Test category:** unit + integration
+**Test category:** unit + integration + e2e (`export.e2e.ts`)
 
 The grid holds at most the fetched rows. **Export ▾ → All rows to CSV / Excel / JSON / JSON Lines / SQL INSERT…**
 reads the source again and writes every row to the chosen file.
@@ -850,7 +850,7 @@ unless `skipBadRows`, which skips coercion-failed rows and reports each. Gated o
 
 ### BASED-IMPORT-CSV-UI: Import stepper
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`tableData.e2e.ts`)
 
 The Data tab toolbar of an editable table gains an "Import CSV" button (mssql tables only) opening
 a stepper dialog: pick file (native dialog) → column mapping (auto-map by case-insensitive name;
@@ -900,7 +900,7 @@ filtered to `*.csv`, parented to the app window; cancel returns to the stepper w
 
 ### BASED-FILE-OPEN-SQL: Open a .sql file into a query tab
 **Applies to:** based (core + ui)
-**Test category:** integration (endpoint) + manual (UI)
+**Test category:** integration (endpoint) + manual (UI) + e2e (`export.e2e.ts`)
 
 `POST /api/file/open-sql { path? }` opens a native OpenFileDialog filtered to `*.sql` when no
 `path` is given (cancel → `{ path: null }`), reads the file, and returns `{ path, content }`; an
@@ -992,7 +992,7 @@ A pure function shall turn a change set (row updates keyed by PK, inserts, delet
 
 ### BASED-TABLE-COMMIT: Transactional edit commit
 **Applies to:** based (core)
-**Test category:** integration
+**Test category:** integration + e2e (`servers.e2e.ts`, `tableData.e2e.ts`)
 
 `POST /api/session/table-edit` shall build the commands (`buildEditCommands`) and, unless `preview: true`, execute them via `runCommands` in one transaction (all-or-nothing) and record a history row. A build failure (no PK, invalid identifier) returns 400; a runtime failure returns the server message and nothing partially commits.
 
@@ -1111,7 +1111,7 @@ The adapter shall list a stored procedure or function's parameters (name, SQL ty
 
 ### BASED-UI-TABLE-EDIT: Editable data grid
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`tableData.e2e.ts`)
 
 The table/view tab's header tabs (Details / Edit Data / SQL — see BASED-TABLE-SQL-VIEW) sit at the left of the header, before the object title. Edit Data shows an editable grid (glide-data-grid edit mode) with page controls (Prev/Next plus a rows-per-page picker, backed by the `rowPageSize` app setting from BASED-SETTINGS, default 500), add-row and delete-row affordances, a **pending changes** indicator, a **Review SQL** peek, and **Commit**/**Discard**. Pending changes outlive the grid (BASED-TABLE-EDIT-RETAIN). Details additionally shows a view's SQL definition text (BASED-VIEW-DEFINITION) below its columns. No PK → read-only with a notice.
 
@@ -1127,7 +1127,7 @@ The table/view tab's header tabs (Details / Edit Data / SQL — see BASED-TABLE-
 
 ### BASED-TABLE-EDIT-RETAIN: Pending grid edits survive tab and view switches
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`tableData.e2e.ts`)
 
 A table tab keeps its Data view session in memory (`TableTabState.grid`, never written to the tab
 store): the loaded page and its offset, sort, filters, and browse `where`, the pending edits, new
@@ -1199,7 +1199,7 @@ A table/view tab's "SQL" tab (mssql connections only) is a full query-tab experi
 
 ### BASED-TABLE-DESIGN: Create and change a table in a form
 **Applies to:** based (core, ui)
-**Test category:** integration
+**Test category:** integration + e2e (`design.e2e.ts`)
 
 On SQL Server, PostgreSQL, MySQL, MariaDB, and SQLite (`capabilities.tableDesign`), a form shows a table's
 columns, primary key, indexes, and foreign keys. From the changes in the form, based writes the SQL for this
@@ -1285,7 +1285,7 @@ changes neither database.
 
 ### BASED-TRANSFER-UI: The copy dialog
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`export.e2e.ts`)
 
 "Copy to a connection…" in the explorer's menu opens a dialog for the selected tables and views. The user picks the
 connection, database, schema, names, and types. The copy then runs in the background, and the status bar shows the
@@ -1337,7 +1337,7 @@ without throwing.
 
 ### BASED-DIAGRAM-UI: ER diagram tab
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`explorer.e2e.ts`)
 
 A new tab kind `diagram` (persisted/restored like other tabs — amends BASED-TABSTORE's kind set)
 renders the relations graph with React Flow: custom table nodes (schema.name header, column rows
@@ -1373,7 +1373,7 @@ Provider config (kind ∈ {openai-compatible, openai, azure-openai, anthropic}, 
 
 ### BASED-READONLY-CONNECTION: Read-only connections
 **Applies to:** based (core, ui)
-**Test category:** unit + integration
+**Test category:** unit + integration + e2e (`tableData.e2e.ts`)
 
 **Read-only connection** in the connection dialog closes every write path of that connection. It is off by default, and
 the dialog offers it for each engine that can write. The core enforces it, so a request that does not come from the
@@ -1680,7 +1680,7 @@ list of all open tabs (≤30) — hard-capped at 8,000 chars total; absent/malfo
 
 ### BASED-AGENT-MUTATION-GATE: Approval-gated mutations
 **Applies to:** based (core)
-**Test category:** integration
+**Test category:** integration + e2e (`agent.e2e.ts`)
 
 The agent has no server tool that executes DML/DDL. Mutations run only through
 `POST /api/agent/mutation`, which requires `approved: true` **and** `capabilities.write`, and
@@ -2066,7 +2066,7 @@ Three-region workbench: left rail (connection selector, database selector, schem
 
 ### BASED-UI-CONNECTIONS: Connection management UI
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`connections.e2e.ts`, `servers.e2e.ts`)
 
 Single active connection. A failed connect or switch never drops the working one (`BASED-CONN-SWITCH-FAILURE`). "+ New connection" opens a form (name, server, auth type incl. all four, initial database, encrypt/trust-cert, Test Connection, Save); edit affordance opens the same form pre-filled with Delete + confirmation. Switching connections swaps the tab set. Database selector reconnects to the chosen database; schema dropdown: empty = all schemas with `schema.name` prefixes, a selection filters and drops the prefix.
 
@@ -2078,7 +2078,7 @@ Single active connection. A failed connect or switch never drops the working one
 
 ### BASED-CONN-SWITCH-FAILURE: A failed switch keeps the working connection
 **Applies to:** based (core, ui)
-**Test category:** integration + manual
+**Test category:** integration + manual + e2e (`connections.e2e.ts`)
 
 `connectSession` builds and connects the new adapter first. Only on success does it replace the
 session's adapter, connection id, and database, close the old adapter and LSP backend, and save
@@ -2118,7 +2118,7 @@ with no detail.
 
 ### BASED-WINDOW-IDENTITY: Each window names its connection
 **Applies to:** based (ui, shell-tauri)
-**Test category:** manual
+**Test category:** manual + e2e (`connections.e2e.ts`)
 
 A window holds one connection (`BASED-UI-CONNECTIONS`), so connection identity lives at the window
 level, never per tab. The identity is the connection name the user chose; based adds no environment
@@ -2141,7 +2141,7 @@ field, tag, or color, because environments differ for every user (they put that 
 
 ### BASED-UI-EXPLORER: Object explorer
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`explorer.e2e.ts`)
 
 Collapsible accordion grouped by type — Tables, Views, Stored Procedures, Functions — each header showing a count; collapsed groups hide members. Double-clicking a table/view opens a table-details tab (Name, Data Type, Size/Precision/Scale, Nullable, Key) sourced from the same introspection endpoint as everything else. Key, Size, and References columns (and the index Metric column) show only when some row has a value; a vector's dimension is in its type, never in Size, so a LanceDB table shows Name, Data Type, Nullable. Double-clicking a stored procedure/function opens a routine tab showing its parameter list (BASED-ROUTINE-DETAILS) and SQL definition text (BASED-VIEW-DEFINITION) — no Edit Data/SQL tabs, since a routine has no natural row set.
 
@@ -2151,7 +2151,7 @@ The explorer is a `tree` with one tab stop (roving tabindex): ↑/↓/Home/End m
 
 ### BASED-EXPLORER-FILTER: Filter the object explorer by name
 **Applies to:** based (ui)
-**Test category:** unit (the match) + manual
+**Test category:** unit (the match) + manual + e2e (`explorer.e2e.ts`)
 
 A field above the tree keeps only the objects whose `schema.name` has every typed word. While it has text,
 groups without a match are hidden and collapsed groups show their matches. Enter opens the first match, ↓ moves
@@ -2183,7 +2183,7 @@ second match, and the editor text does not change. Without a connection, Ctrl+P 
 
 ### BASED-EXPLORER-CATALOG: Indexes, triggers, sequences, synonyms, and types
 **Applies to:** based (core, ui)
-**Test category:** integration + manual
+**Test category:** integration + manual + e2e (`explorer.e2e.ts`)
 
 Below the four groups, the explorer has one group for each further kind of object that the engine knows:
 
@@ -2216,7 +2216,7 @@ Below the four groups, the explorer has one group for each further kind of objec
 
 ### BASED-SESSION-MONITOR: Sessions, blocks, and locks
 **Applies to:** based (core, ui)
-**Test category:** integration + manual
+**Test category:** integration + manual + e2e (`servers.e2e.ts`)
 
 On SQL Server, PostgreSQL, MySQL, and MariaDB, **Sessions** in the status bar opens a tab with the sessions of the
 server. There is one such tab for each window.
@@ -2289,7 +2289,7 @@ tab. Engines lacking the needed capability degrade to `details`.
 
 ### BASED-UI-TABS: SQL tabs
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`export.e2e.ts`, `query.e2e.ts`, `workspace.e2e.ts`)
 
 Connection-scoped multi-tabs; auto-persisted across restarts; the strip is a `tablist` with one tab stop (←/→/Home/End switch tabs, Delete closes the focused tab, Shift+F10 opens its menu; clicking a tab focuses its editor, keyboard switching keeps focus on the tab); a dirty mark (•) on query tabs with unsaved text and on table tabs with pending grid changes (BASED-TABLE-EDIT-RETAIN); explicit Save/Save-As to `.sql` (Ctrl+S; Ctrl+Shift+S / toolbar "Save As…" always re-dialogs, plain Ctrl+S on a file-backed tab overwrites in place); F5 runs the selection or the whole tab, Ctrl+Enter the selection or the statement at the cursor (BASED-RUN-SCOPE); closed tabs come back with Ctrl+Shift+T or the tab menu's "Reopen Closed Tab" (BASED-TAB-REOPEN); Cancel toolbar button + Ctrl+Break while running; each tab = three vertically stacked, independently resizable panes (editor → results → output), output collapsible.
 
@@ -2384,7 +2384,7 @@ the text that ran.
 
 ### BASED-TAB-REOPEN: Reopen closed tabs
 **Applies to:** based (ui)
-**Test category:** unit + manual
+**Test category:** unit + manual + e2e (`workspace.e2e.ts`)
 
 Each close action (one tab, Close Others/Left/Right/All, Ctrl+W, middle-click) pushes one batch of
 closed-tab snapshots onto an in-session stack kept per connection, capped at 20 batches (the
@@ -2458,7 +2458,7 @@ When a query run completes with status `ok` and the tab's title still matches th
 
 ### BASED-UI-RESULTS: Results pane
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`query.e2e.ts`)
 
 At the far left of the results toolbar, Grid/Text (and Plan, when a plan was captured — see BASED-UI-EXEC-PLAN) render as real tabs matching the document tab bar's visual language (border dividers, brass inset-shadow active indicator), not a filled pill. The run's slots (BASED-QUERY-BATCH-FAILURE) follow as a second `Tabs` list ("Result sets"), shown only when there are 2 or more slots: one tab per result set labelled "1 · 40 rows", plus error and skipped slots. Counts say "1 row", never "1 rows". Under 40rem of toolbar width, Fit columns, Copy, and Export fold into one "More actions" (⋯) menu (BASED-UI-NARROW-LAYOUT). A vector column shows `vec[dim]` once, in its header; its cells show only the values. Both grids (query results and the Data tab) use 26px rows and a 30px header, with row numbers in the muted text color at 11px. Text cut at a cell's edge ends with "…" (drawn over the cut; data and copy unchanged). Toolbar: row-count + execution-time stats; Copy cell/row/column/selection; a CSV icon (save via dialog) and an Excel icon (open in Excel), each with a hover tooltip. Row numbers are clickable to multi-select whole rows (shift/ctrl); Copy honors row, column, and range selections. Grid renders NULL, binary, XML, geography safely (placeholder/summary, no crash); truncation notice at the row cap (now the query toolbar's fetch-size input value, not a fixed constant).
 
@@ -2591,7 +2591,7 @@ or Escape, and clamps to the viewport.
 
 ### BASED-FK-NAVIGATION: Follow foreign keys between rows
 **Applies to:** based (core, ui)
-**Test category:** unit (the link rules) + integration (the keys of one table) + manual
+**Test category:** unit (the link rules) + integration (the keys of one table) + manual + e2e (`tableData.e2e.ts`)
 
 On an engine with `relations`, the cell menu of a table's Data view has links after the shared actions:
 
@@ -2616,7 +2616,7 @@ table in the explorer → a separate tab with all rows opens.
 
 ### BASED-UI-EXEC-PLAN: Execution plan & client statistics controls
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`queryTools.e2e.ts`)
 
 The query toolbar is a size container: below about 36rem of toolbar width, Open…, Save, and Save As… fold into one "More file actions" (⋯) menu and the file path hides; Run, Rows, and Output always stay visible, and no button label wraps. Beside Run in the query toolbar: a compact "Rows" fetch-size number input (max rows to fetch per run — reuses the app's existing `rowPageSize` setting, default 500, persisted; this is now the *only* place that setting is edited, replacing the page-size `<select>` formerly in the Table Data view). Far right of the document tab bar (`TabStrip`): two checkable icon toggles — **Execution Plan** (captures the actual plan, with runtime stats, on the next run) and **Client Statistics** (captures `STATISTICS TIME, IO` output on the next run) — each with a hover tooltip, styled with the tab bar's active-tab look (brass inset-shadow) when checked. Both toggles are global, not per-tab, and apply to whichever run happens next. When a run captured a plan, a **Plan** tab appears in the results toolbar (BASED-UI-RESULTS) showing an interactive `@xyflow/react` operator-tree diagram: pan (drag), zoom (wheel/pinch), and click a node to open a detail panel (physical/logical operator, estimated vs. actual rows, IO/CPU estimates, subtree cost, object accessed, predicate). A multi-statement run shows a small "Statement 1/2/…" picker above the canvas.
 
@@ -2658,7 +2658,7 @@ A boundary clears when its key changes (another tab, another view).
 
 ### BASED-UI-QUERY-ERROR: A failed run says why where the results would be
 **Applies to:** based (ui, core)
-**Test category:** manual (batch-line mapping: unit; DuckDB line mapping: BASED-QUERY-ERROR-LINE)
+**Test category:** manual (batch-line mapping: unit; DuckDB line mapping: BASED-QUERY-ERROR-LINE) + e2e (`query.e2e.ts`)
 
 A failed run shows its errors in the results pane, never only in Output: alone when nothing else
 ran, or as an error slot among the result sets (BASED-QUERY-BATCH-FAILURE). The error uses the
@@ -2717,7 +2717,7 @@ statement 2 of 3"; the squiggle is under `bogus`; Output stays closed.
 
 ### BASED-QUERY-ERROR-LINE: Query errors carry a text line
 **Applies to:** based (core)
-**Test category:** unit (`unit.queryErrorLine.test.ts`)
+**Test category:** unit (`unit.queryErrorLine.test.ts`) + e2e (`servers.e2e.ts`)
 
 `duckErrorPosition(message)` (`core/src/db/errorLine.ts`) reads DuckDB's `LINE n:` suffix and the `^` caret under it; n counts lines of the whole submitted script. The column is the caret's place in that line, or null when DuckDB cut the line short (`...`). Parser errors (raised while the script is split) carry the true column. Errors raised when one statement runs (binder, catalog) carry a caret shifted right by the statement's offset in the script, so the bridge subtracts `statementStarts(script)[i].offset` (the character just after the `;` that ended the statement before); a result below 1 sends no column. When an error has no `LINE n:`, the bridge uses the failed statement's first line from `statementStarts`, but only when that count matches DuckDB's statement count. Otherwise it sends no `textLine`; the error still shows, with no mark. Snowflake runs the editor text as one statement, so its error `line` is already the text line. SQL Server counts lines from the start of its batch, so the `SET` options that based adds stay on the first line of the batch.
 
@@ -2765,7 +2765,7 @@ line, and "Full error" opens the driver text.
 
 ### BASED-UI-SESSION-RESUME: Auto-resume a lost server session
 **Applies to:** based (ui), based (core)
-**Test category:** manual
+**Test category:** manual + e2e (`workspace.e2e.ts`)
 **External tests:** specs/based/tests/integration.server.test.ts (the 409 `session-lost` signal — `integration`)
 
 The based server keeps each window's session (active connection, adapter, tabs context) in memory; a server restart or crash wipes it while the browser tab stays open. The UI shall detect this and automatically re-establish the session (re-`connect()` to the same connection/database) with bounded exponential backoff, showing "reconnecting…" in the status strip, with open tabs/schema-filter/active-tab preserved throughout. Detection has two independent triggers, so resume fires whether or not the window is actively making requests when the server comes back:
@@ -2787,7 +2787,7 @@ Concurrent triggers collapse to a single in-flight resume attempt. If the backof
 
 ### BASED-SAVED-QUERIES: Saved queries
 **Applies to:** based (core, ui)
-**Test category:** integration + manual
+**Test category:** integration + manual + e2e (`queryTools.e2e.ts`)
 
 A saved query is a name, its SQL, and a scope: one connection or all connections. They live in based's own database on
 this computer.
@@ -2839,7 +2839,7 @@ the mutation gate).
 
 ### BASED-CHAT-UI: Ask Capi panel
 **Applies to:** based (ui)
-**Test category:** manual
+**Test category:** manual + e2e (`agent.e2e.ts`)
 
 The right rail hosts the AG-UI chat (`useAgent`/`AgentProvider`), Streamdown-rendered assistant markdown with Shiki SQL highlighting; each SQL block offers **Insert into editor** and **Run** (or **Open** for SQL that is not read-only — `BASED-CHAT-SQL-RUN-GATE`), labeled with the block's leading `--` purpose comment plus its first SQL line (falling back to "sql N" when no comment is present — see `BASED-CHAT-SQL-LABELS`); `run_mutation` renders an approval card (`BASED-UI-APPROVAL-CARD`) whose Approve calls the gated endpoint. Run errors surface in the rail — both mid-stream failures (the server's `RUN_ERROR` events) and pre-stream ones (the endpoint answering with an HTTP error — no AI profile configured, session not connected, 500 — or the server being unreachable), which reject `runAgent` before any event arrives; the send path catches these and renders the reason as an error block in the thread (`describeRunError` extracts the server's JSON `error` body from the transport's wrapper; user-initiated Stop is never reported as a failure). A third shape reaches neither path: a run that completes having emitted no text, no tool calls and no `RUN_ERROR`, and therefore never rejects. A provider that answers an unknown path with HTTP 200 and a JSON error body produces exactly this — every layer below reads 200 as success and the response simply carries no choices, so a typo in a profile's base URL renders as silence plus a turn-duration readout. `classifySettledTurn` detects it from the settled transcript and the rail reuses the `BASED-AGENT-CONTINUE-PROMPT` block to report it. Unit coverage: `unit.uiRunError.test.ts`. A mid-stream provider rejection is described by `describeProviderError` before it becomes a `RUN_ERROR`: the AI SDK's `APICallError` message is little more than the HTTP status (`AI_APICallError: Bad Request`), while the reason the provider gave — an unsupported parameter, an unknown model, a rejected tool schema — sits in `responseBody`/`data`/`cause` and was being discarded. It unwraps the OpenAI-compatible `{"error":{"message":…}}` envelope, appends `param` when the sentence omits it, truncates at 600 chars, and does not repeat a body the message already contains. Unit coverage: `integration.contextRecovery.test.ts`. `CapiAvatar` (full body, ~80 px tall, mood-driven — `BASED-CAPI-AVATAR`) sits at the bottom-left of the prompt input row, stretched to that row's full height; the send control is an icon button positioned inside the textarea's bottom-right corner (Enter also sends). AI provider setup lives in the settings popover's Agent tab (`BASED-AI-PROVIDER-PROFILES`), not in this rail. An empty thread shows one line of intro and three example prompts; a click puts the prompt in the composer and focuses it, and nothing is sent. The prompts follow the active tab: "What is in <table>, and what is it for?" on a table tab, "Explain the last error and fix my query" on a query tab whose last run failed.
 
@@ -3299,7 +3299,7 @@ requirement owns only the key assignments and their discoverability.
 
 ### BASED-HELP-DOCS: In-app help documentation tab
 **Applies to:** based (ui + core)
-**Test category:** manual
+**Test category:** manual + e2e (`workspace.e2e.ts`)
 
 The help tab's shortcut table includes Ctrl+M (⌃⇧M on macOS), Monaco's switch that makes Tab move focus out of the editor (`BASED-UI-A11Y-KEYBOARD`).
 
@@ -4110,7 +4110,7 @@ agent tools work as they do on SQL Server.
 
 ### BASED-SQLITE-FILE-OPEN: Open a database file from the system
 **Applies to:** based (shell-tauri, installer, ui)
-**Test category:** unit (the match) + manual
+**Test category:** unit (the match) + manual + e2e (`connections.e2e.ts`)
 
 The installers offer based for `.db`, `.db3`, `.s3db`, `.sqlite`, and `.sqlite3` files, and never change the default
 program (as BASED-SQL-ASSOC-WIN does for `.sql`). Each file opens in a new window, because a window has one connection,
@@ -4235,7 +4235,7 @@ names its argument types.
 
 ### BASED-PGVECTOR-SEARCH: Vector, keyword, and hybrid search on PostgreSQL
 **Applies to:** based (core, ui)
-**Test category:** unit + integration
+**Test category:** unit + integration + e2e (`vector.e2e.ts`)
 
 A PostgreSQL connection has search when its database has the `vector` extension at connect. It uses the
 pipeline and the request of `BASED-LANCE-SEARCH-UNIFIED`, so the Data tab, thresholds, and rerankers work
@@ -4325,7 +4325,7 @@ an ID column, row n of the file belongs to ID n, from 0. SQL, filters, sort, and
 
 ### BASED-FAISS-SEARCH: Vector search in an index file
 **Applies to:** based (core, ui)
-**Test category:** integration
+**Test category:** integration + e2e (`vector.e2e.ts`)
 
 FAISS has vector search through the pipeline of `BASED-LANCE-SEARCH-UNIFIED`, and no keyword or hybrid
 search. The metric is the index's own unless the request names one. With the inner product, the score column
@@ -4447,7 +4447,7 @@ Importing `@based/core` shall evaluate no engine module: `mssql`/tedious, `@lanc
 
 ### BASED-LANCE-SQL: DuckDB-backed SQL for local LanceDB
 **Applies to:** based (core)
-**Test category:** integration
+**Test category:** integration + e2e (`vector.e2e.ts`)
 
 `LanceDbAdapter.capabilities` becomes dynamic: `sql: true` for local configs, `false` for Cloud (`db://`) — the lance extension reads storage, not the cloud API. Local `execute()` delegates to a per-adapter `LanceSqlBridge` (`core/src/db/lanceSql.ts`), created lazily on first SQL/LSP use (connecting/browsing never pays DuckDB startup or needs network): dynamic-import `@duckdb/node-api` → in-memory instance → `INSTALL lance; LOAD lance;` (downloads from extensions.duckdb.org into `%USERPROFILE%\.duckdb` on first ever use; failure becomes a descriptive error chunk naming the download, retried on the next run, never cached) → `ATTACH` the local dir (single-db mode gets `USE db` re-applied per query connection — USE is session-scoped while ATTACH is instance-scoped; base-folder mode attaches each subfolder as a namespace matching the explorer's schema names, double-quoted, names containing `"` rejected). Statements are split via `extractStatements` and streamed per result set through the standard `QueryChunk` contract; each query runs on its own connection so `cancel()` (flag + `interrupt()`) only aborts that query. Row cap: unlike MSSQL (which keeps counting the true total), scanning stops once the cap is exceeded — `truncated: true`, `rowCount` = rows seen. Value mapping: fixed-size FLOAT/DOUBLE arrays (Lance vectors) → the `{$:"vec",dim,preview}` wire form; BigInt → number when safe else string; blobs → `{$:"bin"}`; timestamps/decimals via their faithful string forms; lists/structs → JSON summaries.
 
@@ -4865,11 +4865,11 @@ points at the new version with the DMG's real SHA-256.
 **Test category:** manual
 
 `.github/workflows/ci.yml` runs on each pull request and each push to `main`: the secret guard
-(BASED-SECRET-GUARD), the typecheck of all packages, the UI build, and the full test suite on
-Windows. It uses the same Bun version as `release.yml`. Tests that need a live database skip
+(BASED-SECRET-GUARD), the typecheck of all packages, the UI build, and the full test suite and the
+browser tests (`specs/based/tests/e2e`) on Windows. It uses the same Bun version as `release.yml`. Tests that need a live database skip
 themselves.
 
-**Verification procedure:** open a pull request → the `typecheck` and `tests` jobs run and report on it.
+**Verification procedure:** open a pull request → the `typecheck`, `tests`, and `e2e` jobs run and report on it.
 
 ### BASED-SECRET-GUARD: Keys and env files are never committed
 **Applies to:** based (repo)
