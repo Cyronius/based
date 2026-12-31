@@ -187,6 +187,8 @@ export interface ExecuteOptions {
   rowCap?: number;
   /** Ask the engine itself to refuse writes. Engines without such a mode ignore it. */
   readOnly?: boolean;
+  /** Send whole binary values and vectors, not previews. For a file, never for the grid. */
+  fullValues?: boolean;
 }
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "reconnecting";
@@ -556,7 +558,7 @@ export interface DatabaseAdapter {
   readTablePage(
     schema: string,
     table: string,
-    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[]; where?: string; fullVectors?: boolean },
+    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[]; where?: string; fullValues?: boolean },
   ): Promise<TablePage>;
   /** Row count, optionally narrowed. Present when `capabilities.countRows` is true. `where` is the
    *  engine predicate (LanceDB); `filters` is the structured, parameterized form (SQL Server).

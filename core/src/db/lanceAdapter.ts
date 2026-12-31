@@ -394,7 +394,7 @@ export class LanceDbAdapter implements DatabaseAdapter {
   async readTablePage(
     schema: string,
     table: string,
-    opts: { offset: number; limit: number; where?: string },
+    opts: { offset: number; limit: number; where?: string; fullValues?: boolean },
   ): Promise<TablePage> {
     const t = await this.resolveTable(table, schema || undefined);
     const columns = await this.getTableColumns(schema, table);
@@ -403,7 +403,7 @@ export class LanceDbAdapter implements DatabaseAdapter {
     let q = t.query();
     if (opts.where) q = q.where(opts.where);
     const records = await q.offset(offset).limit(limit).toArray();
-    const rows = this.serializeRecords(records, columns);
+    const rows = this.serializeRecords(records, columns, opts.fullValues);
     return { columns, rows, orderBy: [] };
   }
 
@@ -526,9 +526,9 @@ export class LanceDbAdapter implements DatabaseAdapter {
 
   /** Turn LanceDB result records into wire rows, summarizing vector cells. Columns not in `cols`
    *  (e.g. `_distance`/`_relevance_score` added by a search) are appended as plain scalar columns. */
-  private serializeRecords(records: Array<Record<string, unknown>>, cols: TableColumn[]): WireValue[][] {
+  private serializeRecords(records: Array<Record<string, unknown>>, cols: TableColumn[], full = false): WireValue[][] {
     const vectorNames = new Set(cols.filter((c) => c.isVector).map((c) => c.name));
-    return records.map((rec) => cols.map((c) => serializeLanceValue(rec[c.name], vectorNames.has(c.name))));
+    return records.map((rec) => cols.map((c) => serializeLanceValue(rec[c.name], vectorNames.has(c.name), full)));
   }
 
   // Traces: BASED-LANCE-SEARCH-KNOBS — chain the SDK's vector-query tuning knobs onto a VectorQuery.

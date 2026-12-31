@@ -4,10 +4,9 @@ import type { TokenCredential } from "@azure/identity";
 import { settingBool, settingStr } from "./connectionSettings";
 import { TSQL_DIALECT, type SqlDialect } from "./dialect";
 import { createCredential, mintSqlToken, type SecretProvider } from "./entra";
-import { errMessage, giveBack, isDead, MssqlSession, pin, runBatches } from "./mssqlSession";
+import { errMessage, giveBack, isDead, mssqlValue, MssqlSession, pin, runBatches } from "./mssqlSession";
 import { isRetryableError, withReconnect } from "./retry";
 import { DEFAULT_ROW_CAP } from "./rowcap";
-import { serializeRow, serializeValue } from "./serialize";
 import { quoteIdent, qualified } from "./tableEdit";
 import type {
   CommandResult,
@@ -483,7 +482,7 @@ export class MssqlAdapter implements DatabaseAdapter {
   async readTablePage(
     schema: string,
     table: string,
-    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[] },
+    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[]; fullValues?: boolean },
   ): Promise<TablePage> {
     const columns = await this.getTableColumns(schema, table);
     if (columns.length === 0) throw new Error(`No columns for ${schema}.${table}`);
@@ -514,7 +513,7 @@ export class MssqlAdapter implements DatabaseAdapter {
       const r = await request.query<Record<string, unknown>>(
         `SELECT * FROM ${qualified(schema, table)}${where} ORDER BY ${orderParts.join(", ")} OFFSET @off ROWS FETCH NEXT @lim ROWS ONLY`,
       );
-      const rows = r.recordset.map((row) => columns.map((c) => serializeValue(row[c.name])));
+      const rows = r.recordset.map((row) => columns.map((c) => mssqlValue(row[c.name], c.type, opts.fullValues)));
       return { columns, rows, orderBy: stableCols };
     });
   }

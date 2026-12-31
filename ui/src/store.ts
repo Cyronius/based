@@ -1,7 +1,10 @@
 import { create } from "zustand";
 import {
   api,
+  streamFullExport,
   streamQuery,
+  type FullExportFormat,
+  type FullExportRequest,
   getSettings,
   saveSettings,
   fetchObjectDefinition,
@@ -86,6 +89,18 @@ export interface ResultSetData {
   complete: boolean;
 }
 
+/** One export of all rows (BASED-EXPORT-FULL). It belongs to the window, so it goes on when its tab closes. */
+export interface ExportJob {
+  id: string;
+  file: string;
+  rows: number;
+  state: "choosing" | "running" | "done" | "error";
+  message?: string;
+  cancel: () => void;
+}
+
+const EXPORT_DONE_MS = 10_000;
+
 export interface OutputLine {
   kind: "message" | "error" | "system";
   text: string;
@@ -124,6 +139,8 @@ export interface QueryTabState {
   openedBy?: "capi";
   /** BASED-RUN-SCOPE: editor line where the last run's text starts (1 for a whole-buffer run). */
   runStartLine?: number;
+  /** The text of the last run, which a full export runs again. Never persisted. */
+  runSql?: string;
   /** BASED-UI-QUERY-ERROR: errors from the last run, `line` already mapped to the editor. */
   queryErrors?: QueryError[];
   /** BASED-TAB-TRANSACTION: as the server last reported it. Never persisted. */
@@ -375,6 +392,9 @@ export interface AppState {
   /** BASED-RUN-SCOPE: `sql` runs that text instead of the whole buffer; `startLine` is the
    *  editor line it starts on, so error lines can be mapped back. */
   runQuery(id: string, opts?: { sql?: string; startLine?: number }): Promise<void>;
+  exports: ExportJob[];
+  startFullExport(request: FullExportRequest, format: FullExportFormat): Promise<void>;
+  dismissExport(id: string): void;
   cancelQuery(id: string): Promise<void>;
   /** `as: true` always pops the save dialog (Save As), even on a file-backed tab. */
   saveTab(id: string, opts?: { as?: boolean }): Promise<void>;
@@ -837,6 +857,7 @@ export const useStore = create<AppState>((set, get) => {
     schemaFilter: "",
     objects: [],
     tabs: [],
+    exports: [],
     activeTabId: null,
     capiThreads: {},
     dialog: { mode: "closed" },
@@ -1444,6 +1465,7 @@ export const useStore = create<AppState>((set, get) => {
           plan: null,
           version: 0,
           runStartLine: opts?.startLine ?? 1,
+          runSql: sql,
           queryErrors: [],
         }),
       });
@@ -1551,6 +1573,43 @@ export const useStore = create<AppState>((set, get) => {
           output: [...(t?.output ?? []), { kind: "error", text: err instanceof Error ? err.message : String(err) }],
         });
       }
+    },
+
+    // Traces: BASED-EXPORT-FULL
+    async startFullExport(request, format) {
+      const id = crypto.randomUUID();
+      const abort = new AbortController();
+      const job = (p: Partial<ExportJob>) => set({ exports: get().exports.map((e) => (e.id === id ? { ...e, ...p } : e)) });
+      const drop = () => set({ exports: get().exports.filter((e) => e.id !== id) });
+      set({ exports: [...get().exports, { id, file: `${request.name}.${format}`, rows: 0, state: "choosing", cancel: () => abort.abort() }] });
+      try {
+        await streamFullExport(
+          { ...request, format },
+          (chunk) => {
+            if (chunk.type === "start") job({ state: "running", file: chunk.path.split(/[\\/]/).pop()! });
+            else if (chunk.type === "progress") job({ rows: chunk.rows });
+            else {
+              if (chunk.transaction && request.tabId) patchTransaction(request.tabId, chunk.transaction);
+              if (chunk.type === "cancelled") drop();
+              else if (chunk.type === "error") job({ state: "error", message: chunk.message });
+              else {
+                job({ state: "done", rows: chunk.rows, message: chunk.note ?? undefined });
+                if (!chunk.note) setTimeout(drop, EXPORT_DONE_MS);
+              }
+            }
+          },
+          abort.signal,
+        );
+        const left = get().exports.find((e) => e.id === id)?.state;
+        if (left === "running" || left === "choosing") job({ state: "error", message: "The connection to based's core was lost." });
+      } catch (err) {
+        if (abort.signal.aborted) drop();
+        else job({ state: "error", message: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    dismissExport(id) {
+      set({ exports: get().exports.filter((e) => e.id !== id) });
     },
 
     async setTransactionMode(id, mode) {

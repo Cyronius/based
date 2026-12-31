@@ -44,6 +44,9 @@ import { parseCsv } from "./import/csvParse";
 import { runCsvImport, type CsvImportRequest } from "./import/csvImport";
 import { toCsv } from "./export/csv";
 import { writeXlsx } from "./export/xlsx";
+import { ExportCancelled, exportData, type ExportSource } from "./export/exportData";
+import { EXPORT_FORMATS, type ExportFormat } from "./export/rowWriter";
+import { isReadOnly } from "@based/sql";
 import { AiConfigStore, resolveModel, resolveExecutionDefaults, resolveAiTimeouts, type ProviderKind } from "./agent/provider";
 import { AuditStore } from "./agent/audit";
 import { agentReadiness, listProviderModels } from "./agent/readiness";
@@ -1136,6 +1139,11 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       return json({ path: target });
     }
 
+    if (path === "/api/export/full" && method === "POST") {
+      const body = (await req.json()) as { source: ExportSource; format: ExportFormat; name: string; tabId?: string };
+      return fullExport(sid, body);
+    }
+
     // --- shell dialog relay ---
     // The Tauri shell subscribes here for the app's lifetime and answers each request with a real
     // native dialog (shell-tauri/src/main.rs). Token-authed like everything else; no sid — dialogs
@@ -1264,6 +1272,51 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
     return new Response(stream, {
       headers: { "content-type": "application/x-ndjson", "x-query-id": queryId },
     });
+  }
+
+  // Traces: BASED-EXPORT-FULL
+  function fullExport(sid: string, body: { source: ExportSource; format: ExportFormat; name: string; tabId?: string }): Response {
+    const adapter = requireAdapter(sid);
+    const { source, format } = body;
+    if (!EXPORT_FORMATS.includes(format)) return json({ error: `Unknown export format: ${format}` }, 400);
+    if (source.kind === "sql" && !isReadOnly(source.sql, adapter.dialect.id)) {
+      return json({ error: "This export runs the query again, so the query must only read data." }, 400);
+    }
+    const session = source.kind === "sql" && body.tabId ? (getSession(sid).tabs.get(body.tabId) ?? null) : null;
+    const abort = new AbortController();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const send = (obj: unknown) => {
+          if (!abort.signal.aborted) controller.enqueue(encoder.encode(JSON.stringify(obj) + "\n"));
+        };
+        const run = async () => {
+          const target = await dialogs.saveFile(`${body.name.replace(/[<>:"/\\|?*]/g, "_")}.${format}`, filterFor(format));
+          if (!target) throw new ExportCancelled();
+          send({ type: "start", path: target });
+          let sent = 0;
+          const { path, rowCount, note } = await exportData(adapter, source, format, target, {
+            session,
+            signal: abort.signal,
+            onProgress(rows) {
+              if (performance.now() - sent < 250) return;
+              sent = performance.now();
+              send({ type: "progress", rows });
+            },
+          });
+          send({ type: "done", path, rows: rowCount, note, transaction: session?.transaction });
+        };
+        void run()
+          .catch((err) => {
+            const end = err instanceof ExportCancelled ? { type: "cancelled" } : { type: "error", message: err instanceof Error ? err.message : String(err) };
+            send({ ...end, transaction: session?.transaction });
+          })
+          .finally(() => {
+            if (!abort.signal.aborted) controller.close();
+          });
+      },
+      cancel: () => abort.abort(),
+    });
+    return new Response(stream, { headers: { "content-type": "application/x-ndjson" } });
   }
 
   // Traces: BASED-TABLE-DML, BASED-TABLE-COMMIT — builds parameterized commands from a change set,

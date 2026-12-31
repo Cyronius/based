@@ -337,6 +337,8 @@ implementation and one action set:
   and **Open in Excel** — available from the toolbar and from a right-click context menu, both
   selection-scoped. All four are **WYSIWYG**: they read the currently sorted and filtered view, not
   raw arrival order.
+- **Export all rows** — reads the query or the table again and writes every row to CSV, Excel, JSON, JSON
+  Lines, or SQL `INSERT` statements, with progress and cancel. Binary values and vectors are complete.
 - **Safe rendering** for the cell types that crash naive grids: `NULL`, `varbinary` (shown as a
   length + preview, not raw bytes), XML, geography/geometry, and vector columns (`vec[1024] [0.02,
   -0.18, …]`).
@@ -414,7 +416,7 @@ what the connection can actually do:
 | `run_query` | Read-only SQL (T-SQL, Snowflake SQL, or DuckDB, depending on engine) — mutations are rejected outright |
 | `vector_search` / `text_search` / `hybrid_search` | LanceDB and pgvector search, with the full tuning surface; FAISS has `vector_search` |
 | `script_object` | Generates CREATE/DROP/ALTER/SELECT/INSERT DDL as text — never executes it |
-| `sample_rows` / `export_data` | Quick previews; write a CSV/XLSX to Downloads |
+| `sample_rows` / `export_data` | Quick previews; write a CSV, XLSX, JSON, or SQL INSERT file to Downloads |
 | `get_connection_info` | The whole capability picture in one call, so limits are known, not discovered |
 | `load_skill` | Pulls a skill's full body on demand — the system prompt advertises only names |
 | `run_mutation` *(frontend)* | Proposes an INSERT/UPDATE/DELETE/DDL statement — renders an approval card |
@@ -597,7 +599,8 @@ with no server round-trip, and flushes any unsaved editor edits first rather tha
 Row caps exist at three independent layers so nothing — a runaway `SELECT *`, an agent tool call, an
 export — can accidentally pull an unbounded result set into memory: 50,000 rows displayed per result
 set (SQL Server keeps counting the true total past that point; DuckDB/LanceDB simply stop scanning),
-1,000 rows fetched / 50 previewed back to the agent per tool call, and 100,000 rows per export.
+1,000 rows fetched / 50 previewed back to the agent per tool call, and 100,000 rows per agent export.
+Your own "All rows" export has no cap: it writes each row to disk as it arrives.
 </details>
 
 ## Keyboard shortcuts

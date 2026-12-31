@@ -122,6 +122,23 @@ export function closeTabSessionsApi(tabIds: string[]): Promise<unknown> {
   return api("/api/session/tab-close", { method: "POST", body: JSON.stringify({ tabIds }) }, false);
 }
 
+async function readNdjson<T>(res: Response, onChunk: (chunk: T) => void): Promise<void> {
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let idx;
+    while ((idx = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, idx).trim();
+      buf = buf.slice(idx + 1);
+      if (line) onChunk(JSON.parse(line) as T);
+    }
+  }
+}
+
 /** POST the query and feed NDJSON chunks to the callback as they stream in. */
 export async function streamQuery(
   sql: string,
@@ -142,20 +159,7 @@ export async function streamQuery(
     if (body.error === "transaction-lost") throw new TransactionLostError();
     throw new Error(body.error ?? `${res.status} ${res.statusText}`);
   }
-  const reader = res.body!.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    let idx;
-    while ((idx = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, idx).trim();
-      buf = buf.slice(idx + 1);
-      if (line) onChunk(JSON.parse(line) as QueryChunk);
-    }
-  }
+  await readNdjson(res, onChunk);
 }
 
 // --- CSV import (BASED-IMPORT-CSV-UI) ---
@@ -207,20 +211,44 @@ export async function streamCsvImport(reqBody: CsvImportRequest, onChunk: (chunk
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(body.error ?? `${res.status} ${res.statusText}`);
   }
-  const reader = res.body!.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    let idx;
-    while ((idx = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, idx).trim();
-      buf = buf.slice(idx + 1);
-      if (line) onChunk(JSON.parse(line) as CsvImportChunk);
-    }
+  await readNdjson(res, onChunk);
+}
+
+export type FullExportFormat = "csv" | "xlsx" | "json" | "jsonl" | "sql";
+
+export interface FullExportRequest {
+  source:
+    | { kind: "sql"; sql: string; result: number }
+    | { kind: "table"; schema: string; table: string; sort?: TableSort[]; filters?: TableFilter[]; where?: string };
+  /** File name without its extension, for the save dialog. */
+  name: string;
+  tabId?: string;
+}
+
+export type FullExportChunk =
+  | { type: "start"; path: string }
+  | { type: "progress"; rows: number }
+  | { type: "done"; path: string; rows: number; note: string | null; transaction?: TransactionState }
+  | { type: "cancelled"; transaction?: TransactionState }
+  | { type: "error"; message: string; transaction?: TransactionState };
+
+/** Aborting `signal` stops the query and removes the unfinished file. */
+export async function streamFullExport(
+  body: FullExportRequest & { format: FullExportFormat },
+  onChunk: (chunk: FullExportChunk) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const res = await fetch(apiUrl("/api/export/full"), {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok) {
+    const { error } = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(error ?? `${res.status} ${res.statusText}`);
   }
+  await readNdjson(res, onChunk);
 }
 
 /** Core's liveness probe, carrying the running build's version for the status bar. */

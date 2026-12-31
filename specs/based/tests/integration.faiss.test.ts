@@ -84,7 +84,7 @@ describe("BASED-FAISS-ROWS", () => {
     expect(await a.countRows("", "ivf_flat")).toBe(120);
     const rows = await page(a, "ivf_flat", { limit: 200 });
     expect(rows.every(([id, doc, title]) => id === doc && (id === 1000 || title === `Doc ${((id as number) - 1000) / 10}`))).toBe(true);
-    const [first] = await page(a, "ivf_flat", { filters: [{ column: "faiss_id", op: "eq", value: 2190 }], fullVectors: true });
+    const [first] = await page(a, "ivf_flat", { filters: [{ column: "faiss_id", op: "eq", value: 2190 }], fullValues: true });
     expect(JSON.parse(first!.at(-1) as string).map((v: number) => v.toFixed(4))).toEqual(expected.vectors["119"].map((v: number) => v.toFixed(4)));
     const newest = await page(a, "ivf_flat", { orderBy: [{ column: "year", dir: "desc" }, { column: "faiss_id", dir: "asc" }], filters: [{ column: "title", op: "like", value: "Doc 1%" }] });
     expect(newest.map((r) => [r[0], r[3]])).toEqual([[1190, 2019], [2190, 2019], [1180, 2018]]);

@@ -309,7 +309,7 @@ export class FaissAdapter implements DatabaseAdapter {
   async readTablePage(
     _schema: string,
     table: string,
-    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[]; fullVectors?: boolean },
+    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[]; fullValues?: boolean },
   ): Promise<TablePage> {
     const columns = await this.getTableColumns("", table);
     const where = this.where(opts.filters, columns);
@@ -323,7 +323,7 @@ export class FaissAdapter implements DatabaseAdapter {
     const byPosition = await this.rowsAt(positions, columns);
     const page = positions.map((p) => byPosition.get(p)!);
     const file = this.requireFile();
-    if (opts.fullVectors && file.hasVectors) {
+    if (opts.fullValues && file.hasVectors) {
       const { dim } = file.info;
       const all = await file.vectorsAt(positions);
       page.forEach((row, i) => (row[row.length - 1] = `[${all.subarray(i * dim, (i + 1) * dim).join(",")}]`));

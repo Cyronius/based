@@ -125,8 +125,8 @@ export class SqliteAdapter implements DatabaseAdapter {
     return main;
   }
 
-  private async values(sql: string, params: Array<string | number | null> = []): Promise<QueryResult> {
-    return (await (await this.open()).process.request({ op: "query", sql, params })) as QueryResult;
+  private async values(sql: string, params: Array<string | number | null> = [], full = false): Promise<QueryResult> {
+    return (await (await this.open()).process.request({ op: "query", sql, params, full })) as QueryResult;
   }
 
   private async query(sql: string, params: Array<string | number | null> = []): Promise<Row[]> {
@@ -272,7 +272,7 @@ export class SqliteAdapter implements DatabaseAdapter {
   async readTablePage(
     _schema: string,
     table: string,
-    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[] },
+    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[]; fullValues?: boolean },
   ): Promise<TablePage> {
     const columns = await this.browseColumns(table);
     const q = (name: string) => this.dialect.escapeIdent(name);
@@ -286,6 +286,7 @@ export class SqliteAdapter implements DatabaseAdapter {
       `SELECT ${columns.map((c) => q(c.name)).join(", ")} FROM ${q(table)}${where.sql} ORDER BY ${order.join(", ")} ` +
         this.dialect.page(Math.max(0, Math.floor(opts.offset)), limit),
       where.params,
+      opts.fullValues,
     );
     return { columns, rows, orderBy: stable };
   }

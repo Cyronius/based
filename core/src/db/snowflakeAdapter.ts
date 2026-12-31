@@ -603,7 +603,7 @@ export class SnowflakeAdapter implements DatabaseAdapter {
   async readTablePage(
     schema: string,
     table: string,
-    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[] },
+    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[]; fullValues?: boolean },
   ): Promise<TablePage> {
     const { columns, requireCol } = await this.columnIndex(schema, table);
     const target = await this.resolveObject(schema, table);
@@ -630,7 +630,7 @@ export class SnowflakeAdapter implements DatabaseAdapter {
     );
     return {
       columns,
-      rows: rows.map((row) => columns.map((c) => serializeValue(row[c.name]))),
+      rows: rows.map((row) => columns.map((c) => serializeValue(row[c.name], opts.fullValues))),
       orderBy: stableCols,
     };
   }
@@ -966,7 +966,7 @@ export class SnowflakeAdapter implements DatabaseAdapter {
                   const stream = s.streamRows();
                   stream.on("data", (row: Record<string, unknown>) => {
                     if (cancelled) return;
-                    collector.push(serializeRow(columns.map((c) => row[c.name])));
+                    collector.push(serializeRow(columns.map((c) => row[c.name]), opts.fullValues));
                   });
                   stream.on("error", (streamErr: unknown) => {
                     errored = true;

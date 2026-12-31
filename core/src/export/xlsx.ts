@@ -7,7 +7,7 @@ import { cellText } from "./csv";
 // reports "Repaired Records: String properties from /xl/sharedStrings.xml part". ExcelJS already
 // drops C0 controls, but writes lone surrogates and U+FFFE/FFFF raw, which corrupt the file.
 // Tab/LF/CR are legal and preserved; valid surrogate pairs (emoji, CJK ext) are kept intact.
-function xmlSafe(s: string): string {
+export function xmlSafe(s: string): string {
   let out = "";
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);

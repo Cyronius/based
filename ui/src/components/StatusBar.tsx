@@ -3,6 +3,7 @@ import { fetchHealth } from "../api/client";
 import { activeQueryTab, useStore } from "../store";
 import { VIM_STATUS_NODE_ID } from "../vimMode";
 import { connTarget, profileFor } from "../lib/engineProfile";
+import { ExportStatus } from "./ExportStatus";
 import { MiddleTruncate } from "./MiddleTruncate";
 
 export function StatusBar() {
@@ -67,6 +68,7 @@ export function StatusBar() {
           contents are written by monaco-vim, never by React (see vimMode.ts). */}
       {editorKeymap === "vim" && <span id={VIM_STATUS_NODE_ID} className="vim-status min-w-0 text-muted" />}
       <div className="flex-1" />
+      <ExportStatus />
       <span className="contents" aria-live="polite">
       {tab?.running && <span className="shrink-0 text-brass pulse-soft">executing…</span>}
       {tab?.stats && !tab.running && (

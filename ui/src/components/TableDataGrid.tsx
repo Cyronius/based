@@ -41,7 +41,7 @@ import { NUMERIC_TYPES, parseFilterToTableFilter } from "../gridView";
 import { cellDisplayText, DataGrid, type DataGridColumnDef } from "./DataGrid";
 import { GridColumnMenu } from "./GridColumnMenu";
 import { GridContextMenu } from "./GridContextMenu";
-import { GridToolbarActions, useGridExportActions } from "./GridToolbarActions";
+import { GridToolbarActions, useGridExportActions, type FullExport } from "./GridToolbarActions";
 import { ImportCsvDialog } from "./ImportCsvDialog";
 import { IconButton } from "./IconButton";
 import { TrashIcon } from "./icons";
@@ -443,6 +443,20 @@ export function TableDataGrid({
     getRows: () => displayRows,
     getSlice: () => computeSelectionSlice(selection, effectivePage?.columns.length ?? 0),
   });
+
+  const full: FullExport | undefined = hasSearchResult
+    ? undefined
+    : {
+        source: {
+          kind: "table",
+          schema: tab.schema,
+          table: tab.table,
+          sort: sort ? [sort] : undefined,
+          filters: buildFilters(filterExprs, page?.columns),
+          where: browseWhere || undefined,
+        },
+        name: tab.table,
+      };
 
   const headerInteractive = orderedBrowse && !hasSearchResult;
   const columns = useMemo<DataGridColumnDef[]>(
@@ -1219,7 +1233,7 @@ export function TableDataGrid({
 
             <div className="flex-1" />
 
-            {page && <GridToolbarActions actions={exportActions} onFitColumns={() => fitFnRef.current()} />}
+            {page && <GridToolbarActions actions={exportActions} full={full} onFitColumns={() => fitFnRef.current()} />}
 
             {editable && pendingCount > 0 && <span className="text-brass font-mono text-[length:var(--fs-sm)]">{pendingCount} pending</span>}
             {editable && (

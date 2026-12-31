@@ -240,7 +240,7 @@ describe("BASED-PGVECTOR-COLUMNS", () => {
     const { rows } = await adapter.readTablePage(S, "wide", { offset: 0, limit: 1 });
     expect(rows[0]![1]).toMatchObject({ $: "vec", dim: 1536 });
     expect((rows[0]![1] as { preview: number[] }).preview).toHaveLength(8);
-    const full = await adapter.readTablePage(S, "wide", { offset: 0, limit: 1, fullVectors: true });
+    const full = await adapter.readTablePage(S, "wide", { offset: 0, limit: 1, fullValues: true });
     expect(JSON.parse(full.rows[0]![1] as string)).toHaveLength(1536);
   });
 

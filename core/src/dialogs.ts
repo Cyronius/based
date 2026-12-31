@@ -22,6 +22,8 @@ const FILTERS = {
   sql: { name: "SQL files", extensions: ["sql"] },
   csv: { name: "CSV files", extensions: ["csv"] },
   xlsx: { name: "Excel workbook", extensions: ["xlsx"] },
+  json: { name: "JSON files", extensions: ["json"] },
+  jsonl: { name: "JSON Lines files", extensions: ["jsonl"] },
   md: { name: "Markdown files", extensions: ["md"] },
   sqlite: { name: "SQLite databases", extensions: ["db", "sqlite", "sqlite3", "db3", "s3db"] },
   cert: { name: "Certificates", extensions: ["pem", "crt", "cer"] },

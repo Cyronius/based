@@ -41,13 +41,13 @@ export function mysqlTypeName(f: MysqlField): string {
   return OTHERS[f.columnType] ?? STRINGS[f.columnType]?.[isBinary(f) ? 1 : 0] ?? "";
 }
 
-export function mysqlValue(f: MysqlField, raw: Buffer | null): WireValue {
+export function mysqlValue(f: MysqlField, raw: Buffer | null, full = false): WireValue {
   if (raw === null) return null;
   if (f.columnType === 16) {
     const n = BigInt(`0x${raw.toString("hex") || "0"}`);
     return n <= Number.MAX_SAFE_INTEGER ? Number(n) : String(n);
   }
-  if (isBinary(f)) return serializeValue(raw);
+  if (isBinary(f)) return serializeValue(raw, full);
   const text = raw.toString("utf8");
   if (f.columnType in NUMBERS) {
     const n = Number(text);
@@ -261,14 +261,14 @@ export class MysqlConnection implements ServerConnection {
           let rows: number;
           let readTransaction = wrap && reads;
           try {
-            rows = await this.statement(stmt.text, keyword, onChunk, opts.rowCap);
+            rows = await this.statement(stmt.text, keyword, onChunk, opts);
           } catch (err) {
             if (!readTransaction || refusesWrites || (err as { errno?: number }).errno !== READ_ONLY_REFUSED) throw err;
             // The server found a write inside a function, so this statement does need a transaction.
             await this.send("ROLLBACK");
             await this.send("START TRANSACTION");
             readTransaction = false;
-            rows = await this.statement(stmt.text, keyword, onChunk, opts.rowCap);
+            rows = await this.statement(stmt.text, keyword, onChunk, opts);
           }
           if ((wrap || wasOpen) && !this.inTransaction && !ENDS.has(keyword) && !cancelled) {
             onChunk({ type: "message", text: `MySQL commits at once for ${keyword}. This also saved the changes before it in the transaction.` });
@@ -310,7 +310,7 @@ export class MysqlConnection implements ServerConnection {
     return { cancel, done };
   }
 
-  private statement(sql: string, keyword: string, onChunk: (chunk: QueryChunk) => void, rowCap: number): Promise<number> {
+  private statement(sql: string, keyword: string, onChunk: (chunk: QueryChunk) => void, { rowCap, fullValues }: RunOptions): Promise<number> {
     return new Promise<{ total: number; warnings: number }>((resolve, reject) => {
       let total = 0;
       let warnings = 0;
@@ -334,7 +334,7 @@ export class MysqlConnection implements ServerConnection {
         collector = new RowCollector((batch) => onChunk({ type: "rows", rows: batch }), rowCap);
       });
       query.on("result", (row: unknown) => {
-        if (Array.isArray(row)) return void collector!.push(++seen > rowCap ? [] : row.map((v, i) => mysqlValue(fields![i]!, v as Buffer | null)));
+        if (Array.isArray(row)) return void collector!.push(++seen > rowCap ? [] : row.map((v, i) => mysqlValue(fields![i]!, v as Buffer | null, fullValues)));
         const { affectedRows, changedRows, warningStatus } = row as Header;
         warnings += warningStatus;
         if (!COUNTED.has(keyword)) return;

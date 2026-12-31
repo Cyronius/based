@@ -16,7 +16,7 @@ const CANCEL_GRACE_MS = 5_000;
 
 const OID = { bool: 16, bytea: 17, int8: 20, int2: 21, int4: 23, oid: 26, float4: 700, float8: 701, numeric: 1700 };
 
-export function pgValue(oid: number, text: string | null): WireValue {
+export function pgValue(oid: number, text: string | null, full = false): WireValue {
   if (text === null) return null;
   switch (oid) {
     case OID.bool:
@@ -33,7 +33,7 @@ export function pgValue(oid: number, text: string | null): WireValue {
       return String(n) === text && Math.abs(n) <= Number.MAX_SAFE_INTEGER ? n : text;
     }
     case OID.bytea:
-      return text.startsWith("\\x") ? serializeValue(Buffer.from(text.slice(2), "hex")) : text;
+      return text.startsWith("\\x") ? serializeValue(Buffer.from(text.slice(2), "hex"), full) : text;
     default:
       return text;
   }
@@ -191,7 +191,7 @@ export class PgConnection implements ServerConnection {
             await this.client.query("BEGIN");
             begun = true;
           }
-          const rows = await this.statement(stmt.text, keyword, onChunk, opts.rowCap, () => cancelled);
+          const rows = await this.statement(stmt.text, keyword, onChunk, opts, () => cancelled);
           if (opts.captureStats) onChunk({ type: "message", text: `Statement ${i + 1}: ${(performance.now() - started).toFixed(1)} ms, ${rows} row${rows === 1 ? "" : "s"}` });
           if (opts.capturePlan && EXPLAINABLE.has(keyword) && !cancelled) await this.plan(stmt.text, onChunk);
         }
@@ -231,7 +231,7 @@ export class PgConnection implements ServerConnection {
     return { cancel, done };
   }
 
-  private async statement(sql: string, keyword: string, onChunk: (chunk: QueryChunk) => void, rowCap: number, cancelled: () => boolean): Promise<number> {
+  private async statement(sql: string, keyword: string, onChunk: (chunk: QueryChunk) => void, { rowCap, fullValues }: RunOptions, cancelled: () => boolean): Promise<number> {
     const cursor = this.client.query(new Cursor(sql, [], { rowMode: "array", types: RAW_TYPES } as never));
     const read = () =>
       new Promise<{ rows: Array<Array<string | null>>; result: pg.QueryResult }>((resolve, reject) =>
@@ -249,7 +249,7 @@ export class PgConnection implements ServerConnection {
     const collector = new RowCollector((batch) => onChunk({ type: "rows", rows: batch }), rowCap);
     let seen = 0;
     for (;;) {
-      for (const row of rows) collector.push(++seen > rowCap ? [] : row.map((v, i) => pgValue(oids[i]!, v)));
+      for (const row of rows) collector.push(++seen > rowCap ? [] : row.map((v, i) => pgValue(oids[i]!, v, fullValues)));
       if (rows.length < FETCH_ROWS || cancelled()) break;
       ({ rows } = await read());
     }

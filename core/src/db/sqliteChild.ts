@@ -19,9 +19,9 @@ export interface ChildStatement {
 
 export type ChildRequest =
   | { op: "open"; path: string; readOnly: boolean; create: boolean; foreignKeys: boolean }
-  | { op: "query"; sql: string; params: Array<string | number | null> }
+  | { op: "query"; sql: string; params: Array<string | number | null>; full?: boolean }
   | { op: "commands"; commands: DbCommand[] }
-  | { op: "run"; statements: ChildStatement[]; rowCap: number; plan: boolean; stats: boolean }
+  | { op: "run"; statements: ChildStatement[]; rowCap: number; plan: boolean; stats: boolean; full: boolean }
   | { op: "exec"; sql: string };
 
 export type ParentMessage = { id: number; request: ChildRequest } | { cancel: true } | { close: true };
@@ -44,9 +44,10 @@ let db: Database | null = null;
 let cancelled = false;
 
 /** Whole numbers arrive as bigint; one that a JS number cannot hold stays exact as text. */
-function wire(row: unknown[]): WireValue[] {
+function wire(row: unknown[], full = false): WireValue[] {
   return serializeRow(
     row.map((v) => (typeof v === "bigint" && v >= Number.MIN_SAFE_INTEGER && v <= Number.MAX_SAFE_INTEGER ? Number(v) : v)),
+    full,
   );
 }
 
@@ -74,7 +75,7 @@ function storageClass(v: unknown): string {
   return v == null ? "" : "blob";
 }
 
-async function runStatement(stmt: ChildStatement, rowCap: number, emit: (chunk: QueryChunk) => void): Promise<number> {
+async function runStatement(stmt: ChildStatement, rowCap: number, full: boolean, emit: (chunk: QueryChunk) => void): Promise<number> {
   const raw = db!.prepare(stmt.text);
   let active = raw;
   try {
@@ -89,7 +90,7 @@ async function runStatement(stmt: ChildStatement, rowCap: number, emit: (chunk: 
       const rows = (raw.values() ?? []) as unknown[][];
       emit({ type: "resultset", columns: names.map((name) => ({ name, type: "" })) });
       const collector = new RowCollector((batch) => emit({ type: "rows", rows: batch }), rowCap);
-      for (const row of rows) collector.push(wire(row));
+      for (const row of rows) collector.push(wire(row, full));
       emit({ type: "resultsetEnd", ...collector.finish() });
       return rows.length;
     }
@@ -123,7 +124,7 @@ async function runStatement(stmt: ChildStatement, rowCap: number, emit: (chunk: 
     let sliceStart = performance.now();
     for (let n = 1; !next.done; n++, next = rows.next()) {
       const row = next.value;
-      collector.push(n > rowCap ? [] : wire(keys.map((k) => row[k])));
+      collector.push(n > rowCap ? [] : wire(keys.map((k) => row[k]), full));
       if (n % 512 === 0 && performance.now() - sliceStart > SLICE_MS) {
         await new Promise((resolve) => setTimeout(resolve, 0));
         if (cancelled) break;
@@ -163,7 +164,7 @@ export function planTree(rows: Array<{ id: number; parent: number; detail: strin
 }
 
 async function run(request: Extract<ChildRequest, { op: "run" }>, id: number): Promise<{ failed: boolean }> {
-  const { statements, rowCap, plan, stats } = request;
+  const { statements, rowCap, plan, stats, full } = request;
   const emit = (chunk: QueryChunk) => send({ id, chunk });
   for (const [i, stmt] of statements.entries()) {
     if (cancelled) break;
@@ -176,7 +177,7 @@ async function run(request: Extract<ChildRequest, { op: "run" }>, id: number): P
         const tree = planTree(rows.map((r) => ({ id: Number(r.id), parent: Number(r.parent), detail: r.detail })));
         if (tree.length > 0) emit({ type: "plan", format: "duckdb-json", json: JSON.stringify(tree) });
       }
-      const rows = await runStatement(stmt, rowCap, emit);
+      const rows = await runStatement(stmt, rowCap, full, emit);
       if (stats) emit({ type: "message", text: `Statement ${i + 1}: ${(performance.now() - started).toFixed(1)} ms, ${rows} row${rows === 1 ? "" : "s"}` });
     } catch (err) {
       const offset = (err as { byteOffset?: number }).byteOffset ?? -1;
@@ -235,7 +236,7 @@ async function handle(request: ChildRequest, id: number): Promise<unknown> {
       const stmt = db!.prepare(request.sql);
       try {
         const rows = (stmt.values(...request.params) ?? []) as unknown[][];
-        return { names: stmt.columnNames, rows: rows.map(wire) } satisfies QueryResult;
+        return { names: stmt.columnNames, rows: rows.map((row) => wire(row, request.full)) } satisfies QueryResult;
       } finally {
         stmt.finalize();
       }

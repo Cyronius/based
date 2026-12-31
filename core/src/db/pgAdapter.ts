@@ -338,7 +338,7 @@ export class PgAdapter implements DatabaseAdapter {
   async readTablePage(
     schema: string,
     table: string,
-    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[]; fullVectors?: boolean },
+    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[]; fullValues?: boolean },
   ): Promise<TablePage> {
     const columns = await this.requireColumns(schema, table);
     const q = (name: string) => this.dialect.escapeIdent(name);
@@ -353,7 +353,7 @@ export class PgAdapter implements DatabaseAdapter {
     }
     const where = this.where(opts.filters, columns);
     const limit = Math.min(Math.max(1, Math.floor(opts.limit)), this.rowCap);
-    const extension = opts.fullVectors ? null : await this.extension();
+    const extension = opts.fullValues ? null : await this.extension();
     const short = new Set(extension ? columns.filter((c) => c.isVector).map((c) => c.name) : []);
     const text =
       `SELECT ${columns.map((c) => (short.has(c.name) ? previewSql(this.dialect, extension!.schema, c.name) : q(c.name))).join(", ")} FROM ${this.dialect.qualified(schema, table)}${where.sql}` +
@@ -362,7 +362,7 @@ export class PgAdapter implements DatabaseAdapter {
     const result = await pool
       .query({ text, values: where.params, rowMode: "array", types: RAW_TYPES })
       .catch((err: unknown) => Promise.reject(new Error(pgMessage(err))));
-    const rows = (result.rows as unknown as Array<Array<string | null>>).map((row) => row.map((v, i) => (short.has(columns[i]!.name) ? parsePreview(v) : pgValue(result.fields[i]!.dataTypeID, v))));
+    const rows = (result.rows as unknown as Array<Array<string | null>>).map((row) => row.map((v, i) => (short.has(columns[i]!.name) ? parsePreview(v) : pgValue(result.fields[i]!.dataTypeID, v, opts.fullValues))));
     return { columns, rows, orderBy: pk };
   }
 

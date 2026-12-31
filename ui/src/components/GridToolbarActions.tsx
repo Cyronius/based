@@ -5,12 +5,13 @@
 // renders the toolbar buttons and GridContextMenu renders the same actions on right-click, both
 // from the SAME hook instance so notices surface in one place.
 import { useState } from "react";
-import { api } from "../api/client";
+import { api, type FullExportFormat, type FullExportRequest } from "../api/client";
 import type { WireValue } from "../api/types";
 import { selectionMarkdown, selectionTsv, sliceRows, type SelectionSlice } from "../gridSelectionText";
 import { IconButton } from "./IconButton";
 import { CopyIcon } from "./icons";
-import { MenuButton } from "./MenuButton";
+import { MenuButton, type MenuAction } from "./MenuButton";
+import { useStore } from "../store";
 
 export interface GridExportActions {
   notice: string | null;
@@ -108,8 +109,36 @@ export function ExcelIcon() {
   );
 }
 
+/** What "All rows to …" reads again, or a sentence that says why it cannot. */
+export type FullExport = FullExportRequest | string;
+
+const FULL_FORMATS: Array<{ format: FullExportFormat; label: string; icon?: React.ReactNode }> = [
+  { format: "csv", label: "All rows to CSV…", icon: <CsvIcon /> },
+  { format: "xlsx", label: "All rows to Excel…", icon: <ExcelIcon /> },
+  { format: "json", label: "All rows to JSON…" },
+  { format: "jsonl", label: "All rows to JSON Lines…" },
+  { format: "sql", label: "All rows to SQL INSERT…" },
+];
+
+// Traces: BASED-EXPORT-FULL
+function fullExportItems(full: FullExport | undefined): MenuAction[] {
+  if (full === undefined) return [];
+  if (typeof full === "string") return [{ label: "All rows to a file", hint: full, disabled: true, separatorBefore: true, run: () => {} }];
+  return FULL_FORMATS.map(({ format, label, icon }, i) => ({
+    label,
+    icon,
+    separatorBefore: i === 0,
+    run: () => void useStore.getState().startFullExport(full, format),
+  }));
+}
+
 // Traces: BASED-UI-NARROW-LAYOUT — under 40rem of toolbar the set folds into one menu so the row never wraps.
-export function GridToolbarActions({ actions, onFitColumns }: { actions: GridExportActions; onFitColumns: () => void }) {
+export function GridToolbarActions({ actions, full, onFitColumns }: { actions: GridExportActions; full?: FullExport; onFitColumns: () => void }) {
+  const files: MenuAction[] = [
+    { label: "Save as CSV", hint: full && "The rows in the grid", icon: <CsvIcon />, run: () => void actions.exportFile("csv"), separatorBefore: true },
+    { label: "Open in Excel", hint: full && "The rows in the grid", icon: <ExcelIcon />, run: () => void actions.exportFile("xlsx", { openAfter: true }) },
+    ...fullExportItems(full),
+  ];
   return (
     <>
       {actions.notice && <span className="text-[length:var(--fs-sm)] text-brass mr-1">{actions.notice}</span>}
@@ -121,8 +150,7 @@ export function GridToolbarActions({ actions, onFitColumns }: { actions: GridExp
           { label: "Fit columns", run: onFitColumns },
           { label: "Copy", icon: <CopyIcon />, run: () => void actions.copy(), separatorBefore: true },
           { label: "Copy as Markdown", icon: <MarkdownIcon />, run: () => void actions.copyMarkdown() },
-          { label: "Save as CSV", icon: <CsvIcon />, run: () => void actions.exportFile("csv"), separatorBefore: true },
-          { label: "Open in Excel", icon: <ExcelIcon />, run: () => void actions.exportFile("xlsx", { openAfter: true }) },
+          ...files,
         ]}
       >
         ⋯
@@ -142,11 +170,10 @@ export function GridToolbarActions({ actions, onFitColumns }: { actions: GridExp
       </IconButton>
       <MenuButton
         className={`${btn} whitespace-nowrap shrink-0`}
-        title="Copy as markdown, save as CSV, or open in Excel"
+        title="Copy as markdown, or save to a file"
         items={[
           { label: "Copy as Markdown", icon: <MarkdownIcon />, run: () => void actions.copyMarkdown() },
-          { label: "Save as CSV", icon: <CsvIcon />, run: () => void actions.exportFile("csv"), separatorBefore: true },
-          { label: "Open in Excel", icon: <ExcelIcon />, run: () => void actions.exportFile("xlsx", { openAfter: true }) },
+          ...files,
         ]}
       >
         Export ▾

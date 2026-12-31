@@ -3,8 +3,8 @@ import sql from "mssql";
 import { splitBatches } from "@based/sql";
 import { skipsWrap, wrapBatch } from "./planWrap";
 import { RowCollector } from "./rowcap";
-import { serializeRow } from "./serialize";
-import type { ColumnInfo, ExecuteOptions, QueryChunk, QueryExecution, QuerySession, TransactionMode, TransactionState } from "./types";
+import { formatSqlDate, serializeValue } from "./serialize";
+import type { ColumnInfo, ExecuteOptions, QueryChunk, QueryExecution, QuerySession, TransactionMode, TransactionState, WireValue } from "./types";
 
 /** SQL Server names the extra result set SET STATISTICS XML ON emits with this exact literal —
  *  stable across every server version and Azure SQL. Single column, one nvarchar(max) XML row. */
@@ -63,6 +63,16 @@ function typeName(col: unknown): string {
   const t = (col as { type?: { declaration?: { type?: string }; name?: string } | string })?.type;
   if (typeof t === "string") return t.toLowerCase();
   return String(t?.declaration?.type ?? t?.name ?? "").toLowerCase();
+}
+
+/** A value for a file: the driver keeps the digits after the milliseconds apart, and a
+ *  datetimeoffset without its offset would name another moment. */
+export function mssqlValue(v: unknown, type: string, full = false): WireValue {
+  if (!full || !(v instanceof Date)) return serializeValue(v, full);
+  const rest = Math.round(((v as { nanosecondsDelta?: number }).nanosecondsDelta ?? 0) * 1e7);
+  const digits = rest > 0 ? String(rest).padStart(4, "0") : "";
+  if (type === "datetimeoffset") return `${v.toISOString().replace("T", " ").slice(0, -1)}${digits} +00:00`;
+  return formatSqlDate(v) + digits;
 }
 
 /** Run every GO batch of a text on the one connection that `open` returns. `settle` runs after the
@@ -134,6 +144,7 @@ function runBatch(
     (request as unknown as Record<string, unknown>).arrayRowMode = true;
     setRequest(request);
     let collector: RowCollector | null = null;
+    let types: string[] = [];
     let planRows: string[] | null = null; // non-null while the current recordset is a showplan resultset
     let errored = false;
     let wasCancelled = false;
@@ -159,6 +170,7 @@ function runBatch(
       }
       const columns: ColumnInfo[] = arr.map((c, i) => ({ name: c.name || `(col ${i + 1})`, type: typeName(c) }));
       onChunk({ type: "resultset", columns });
+      types = columns.map((c) => c.type);
       collector = new RowCollector((rows) => onChunk({ type: "rows", rows }), opts.rowCap);
     });
     request.on("row", (row: unknown) => {
@@ -167,7 +179,7 @@ function runBatch(
         planRows.push(String(values[0] ?? ""));
         return;
       }
-      collector?.push(serializeRow(values));
+      collector?.push(values.map((v, i) => mssqlValue(v, types[i] ?? "", opts.fullValues)));
     });
     request.on("rowsaffected", (n: number) => {
       onChunk({ type: "message", text: `(${n} row${n === 1 ? "" : "s"} affected)` });

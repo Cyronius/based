@@ -31,6 +31,7 @@ import { scriptWithAdapter } from "../../db/scriptDispatch";
 import { collectQuery, AGENT_ROW_CAP } from "../runSql";
 import { boundRows, payloadBudget } from "../toolPayload";
 import { exportData, sanitizeExportFileName, EXPORT_ROW_CAP } from "../../export/exportData";
+import { EXPORT_FORMATS, type ExportFormat } from "../../export/rowWriter";
 import {
   MAX_SAVE_FILE_BYTES,
   SAVE_FILE_EXTENSIONS,
@@ -602,9 +603,9 @@ function exportDataTool(deps: ToolDeps, caps: EngineCapabilities, prose: EngineA
   const sources = caps.sql ? "`sql` (a read-only SELECT) or `table` (exports the whole table" : "`table` (exports the whole table";
   return createTool({
     id: "export_data",
-    description: `Export data to a CSV or XLSX file on the user's machine and return the file path. Provide ${caps.sql ? "exactly one of " : ""}${sources}, capped at ${EXPORT_ROW_CAP.toLocaleString("en-US")} rows). The file is written to the user's Downloads folder; set openAfter to open it immediately.`,
+    description: `Export data to a CSV, XLSX, JSON, JSON Lines, or SQL INSERT file on the user's machine and return the file path. Provide ${caps.sql ? "exactly one of " : ""}${sources}, capped at ${EXPORT_ROW_CAP.toLocaleString("en-US")} rows). The file is written to the user's Downloads folder; set openAfter to open it immediately.`,
     inputSchema: z.object({
-      format: z.enum(["csv", "xlsx"]).describe("Output file format"),
+      format: z.enum(EXPORT_FORMATS).describe("Output file format; sql writes INSERT statements"),
       ...when(caps.sql, { sql: z.string().optional().describe("A read-only SELECT to export (exactly one of sql/table)") }),
       table: z.string().optional().describe(caps.sql ? "Table to export in full (exactly one of sql/table)" : "Table to export in full"),
       ...namespaceFields(caps, prose),
@@ -614,7 +615,7 @@ function exportDataTool(deps: ToolDeps, caps: EngineCapabilities, prose: EngineA
     execute: async (raw) => {
       const adapter = deps.getAdapter();
       const args = raw as {
-        format: "csv" | "xlsx";
+        format: ExportFormat;
         sql?: string;
         table?: string;
         schema?: string;

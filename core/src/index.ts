@@ -144,7 +144,9 @@ export {
 } from "./agent/contextRecovery";
 export { describeLanceSchema } from "./db/lanceDescribe";
 export { buildLanceSchema, MAX_VECTOR_DIM, type LanceColumnSpec, type LanceSchemaLike } from "./db/lanceSchema";
-export { exportData, sanitizeExportFileName, EXPORT_ROW_CAP, type ExportSource, type ExportResult } from "./export/exportData";
+export { exportData, sanitizeExportFileName, EXPORT_ROW_CAP, ExportCancelled, type ExportSource, type ExportResult } from "./export/exportData";
+export { jsonKeys, type ExportFormat } from "./export/rowWriter";
+export { InsertScript, sqlLiteral } from "./export/insert";
 export {
   sanitizeSaveFileName,
   isAllowedSaveExtension,

@@ -252,7 +252,7 @@ export abstract class DuckBridge {
         if (!chunk || chunk.rowCount === 0) break;
         for (const row of chunk.getRows()) {
           seen++;
-          collector.push(row.map((v, c) => duckToWire(duckdb, v, isVector[c] ?? false)));
+          collector.push(row.map((v, c) => duckToWire(duckdb, v, isVector[c] ?? false, opts.fullValues)));
         }
         // Unlike MSSQL (which keeps counting the true total), stop scanning once past the cap:
         // there is no server to drain, and a Lance scan can be arbitrarily large.
@@ -345,13 +345,13 @@ export abstract class DuckBridge {
 /** Map a DuckDBValue to the JSON-safe wire form. Vector columns (fixed-size FLOAT/DOUBLE arrays —
  *  how the lance extension surfaces Lance vectors) reuse the {$:"vec"} summary so the grid renders
  *  them exactly like browse/search results (BASED-LANCE-WIRE). */
-export function duckToWire(duckdb: DuckDbModule, v: unknown, isVectorCol: boolean): WireValue {
+export function duckToWire(duckdb: DuckDbModule, v: unknown, isVectorCol: boolean, full = false): WireValue {
   if (v === null || v === undefined) return null;
   if (typeof v === "bigint") return Number.isSafeInteger(Number(v)) ? Number(v) : v.toString();
   if (v instanceof duckdb.DuckDBArrayValue || v instanceof duckdb.DuckDBListValue) {
-    return serializeLanceValue(v.items, isVectorCol);
+    return serializeLanceValue(v.items, isVectorCol, full);
   }
-  if (v instanceof duckdb.DuckDBBlobValue) return serializeValue(v.bytes);
+  if (v instanceof duckdb.DuckDBBlobValue) return serializeValue(v.bytes, full);
   if (v instanceof duckdb.DuckDBStructValue || v instanceof duckdb.DuckDBMapValue) {
     try {
       return String(v);

@@ -292,7 +292,7 @@ export class MysqlAdapter implements DatabaseAdapter {
   async readTablePage(
     _schema: string,
     table: string,
-    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[] },
+    opts: { offset: number; limit: number; orderBy?: TableSort[]; filters?: TableFilter[]; fullValues?: boolean },
   ): Promise<TablePage> {
     const columns = await this.requireColumns(table);
     const q = (name: string) => this.dialect.escapeIdent(name);
@@ -309,7 +309,7 @@ export class MysqlAdapter implements DatabaseAdapter {
       this.openPool().query({ sql, values: where.params, rowsAsArray: true, typeCast: RAW_CAST } as mysql.QueryOptions, (err, rows, fields) => {
         if (err) return reject(new Error(mysqlMessage(err)));
         const meta = fields as unknown as MysqlField[];
-        resolve({ columns, rows: (rows as unknown as Array<Array<Buffer | null>>).map((row) => row.map((v, i) => mysqlValue(meta[i]!, v))), orderBy: pk });
+        resolve({ columns, rows: (rows as unknown as Array<Array<Buffer | null>>).map((row) => row.map((v, i) => mysqlValue(meta[i]!, v, opts.fullValues))), orderBy: pk });
       });
     });
   }

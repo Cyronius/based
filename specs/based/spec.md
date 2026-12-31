@@ -615,6 +615,60 @@ A result set shall export to a valid `.xlsx` (header row + data rows) that round
 - NULL cells are empty; numbers stay numeric
 - A cell containing a lone surrogate or U+FFFF reads back with those characters removed (file opens without repair); valid surrogate pairs (emoji) survive
 
+### BASED-EXPORT-FULL: Export all rows of a query or a table
+**Applies to:** based (core, ui)
+**Test category:** unit + integration
+
+The grid holds at most the fetched rows. **Export ▾ → All rows to CSV / Excel / JSON / JSON Lines / SQL INSERT…**
+reads the source again and writes every row to the chosen file.
+
+- **Results grid:** the text of the last run executes again in the tab's own session, so its temporary tables and
+  its open transaction count. Only the active result set is written. A text that is not read-only
+  (`isReadOnly`) cannot be exported this way; the menu says so, and the server refuses it too.
+- **Data tab:** the whole table with the active sort, filters, and `where`. Unsaved edits are not part of it.
+  Search results have no "All rows" items.
+- Rows go to disk as they arrive. There is no row cap.
+- Values are complete. Binary is `0x…` hex and a vector is `[…]`, not the grid's summary. SQL Server keeps all 7
+  digits of a `datetime2`, and a `datetimeoffset` is written in UTC with `+00:00`.
+- The data goes to `<file>.part`, which replaces the file at the end. An error or a cancel removes the part and
+  leaves the old file as it was. When the old file cannot be replaced, the part stays and the message names it.
+- The status bar shows the file, the row count, and a cancel button. A finished export closes its message after
+  10 seconds; an error stays until the user closes it.
+- Excel: a second sheet starts at 1,048,576 rows. A text over 32,767 characters is cut, and the message counts
+  the cut values.
+
+**Acceptance criteria:**
+- A query with 60,000 rows writes 60,000 rows, more than the grid's cap; with two result sets, the chosen one
+- A `DELETE` → HTTP 400, nothing runs
+- Cancel during an endless query → the query stops, no `.part` file is left, the old file is unchanged
+- An error after the first rows → the same
+- A binary value of 200 bytes is complete, both in a whole table and in a filtered one
+
+### BASED-EXPORT-JSON: JSON and JSON Lines export
+**Applies to:** based (core)
+**Test category:** unit
+
+JSON is one array of objects; JSON Lines is one object on each line. Numbers, booleans, and NULL keep their type. A number
+that JavaScript cannot hold exactly stays text. A repeated column name gets a number that no other column has.
+
+**Acceptance criteria:**
+- Columns `id, id, id_2, id` → keys `id, id_3, id_2, id_4`
+- No rows → `[]`
+
+### BASED-EXPORT-SQL: SQL INSERT export
+**Applies to:** based (core)
+**Test category:** unit + integration
+
+The script uses the dialect of the connection, with up to 100 rows or 1 MB in each `INSERT`. A table export names
+its table; a query export uses the file name as the table name. Computed columns and SQL Server `rowversion` columns are left out. A
+table with an identity column gets `SET IDENTITY_INSERT` (SQL Server) or `OVERRIDING SYSTEM VALUE`
+(PostgreSQL). SQL Server scripts have a `GO` after every 10 statements.
+
+**Acceptance criteria:**
+- On SQLite, SQL Server, PostgreSQL, MySQL, and MariaDB: the script of a table with quotes, backslashes, line
+  breaks, emoji, NULL, big numbers, binary, dates, and an identity column fills an empty copy with the same values
+- `'007'` in a text column stays quoted; a big number in a numeric column is a bare number
+
 ### BASED-SAVE-FILE-WRITER: Document file writer
 **Applies to:** based (core)
 **Test category:** unit
@@ -1264,14 +1318,14 @@ Unknown objects return `{ error, validNames }`, mirroring `load_skill`. Calls ar
 **Test category:** unit + integration
 
 An engine-neutral `export_data({ format, sql? | table?, schema?, fileName?, openAfter? })` tool
-writes a query result or a whole table to a CSV/XLSX file and returns `{ path, rowCount,
+writes a query result or a whole table to a CSV, XLSX, JSON, JSON Lines, or SQL INSERT file and returns `{ path, rowCount,
 truncated }`. Exactly one of `sql`/`table` is required. A `sql` source needs `capabilities.sql` and
 an `isReadOnly` pass (a mutating statement is refused without touching the adapter); a `table`
-source loops `readTablePage` in pages of 1,000 on any engine. Rows cap at `EXPORT_ROW_CAP`
+source reads the whole table on any engine. Rows cap at `EXPORT_ROW_CAP`
 (100,000, `truncated: true` past it). The file writes server-side to the user's Downloads folder
 (fallback: temp dir) — no dialog mid-run — as `based-export-<name>-<timestamp>.<ext>`; `fileName`
 is sanitized (path separators and `..` rejected, extension enforced); `openAfter` shell-opens the
-result. Writers are the existing `toCsv`/`writeXlsx` (BASED-EXPORT-CSV/XLSX). Calls audit as
+result. It writes through the pipeline of BASED-EXPORT-FULL, so values are complete. Calls audit as
 reads. The agent-side **import** counterpart is BASED-AGENT-IMPORT (approval-gated, frontend).
 
 **Acceptance criteria:**
@@ -2148,7 +2202,8 @@ Both the query-results grid (BASED-UI-RESULTS) and the Edit Data grid (BASED-UI-
 Every data grid — the SQL results grid (ResultsPane), the Data tab grid (TableDataGrid), and the
 embeddings Selection grid (SelectionGrid) — exposes the same toolbar action set: Fit columns, Copy
 (selection-or-all, tab-separated; a `CopyIcon` icon button), and one **Export ▾** menu with Copy as
-Markdown (BASED-GRID-COPY-MD), Save as CSV, and Open in Excel. The results toolbar wraps onto a
+Markdown (BASED-GRID-COPY-MD), Save as CSV, and Open in Excel; the results grid and the Data tab add
+the "All rows" items of BASED-EXPORT-FULL. The results toolbar wraps onto a
 second line instead of hiding actions in a narrow pane; only the result-set buttons scroll. The action behavior lives in one shared hook (`useGridExportActions` in
 `ui/src/components/GridToolbarActions.tsx`); each host creates a single instance that feeds both
 its toolbar buttons and its right-click context menu (BASED-GRID-CONTEXT-MENU), so notices ("Copied",
@@ -3810,7 +3865,7 @@ agent get a short preview of each vector. Query results and exports keep every n
 works as on LanceDB (`BASED-EMBED-VECTORS`); on a large table, it takes a random sample of rows.
 
 **Acceptance criteria:**
-- A page of a `vector(1536)` column carries 8 numbers for each row; with `fullVectors` it carries 1536
+- A page of a `vector(1536)` column carries 8 numbers for each row; with `fullValues` it carries 1536
 - The map sample has the exact numbers, and leaves out rows without a vector
 
 ### BASED-PGVECTOR-AGENT: Search tools for the agent
