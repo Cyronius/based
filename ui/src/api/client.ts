@@ -31,6 +31,7 @@ import type {
   TableSort,
   VectorSampleHeader,
   WindowState,
+  TransactionState,
 } from "./types";
 
 // Per-launch token: the shell passes it in the URL hash; dev falls back to the fixed dev token.
@@ -86,11 +87,27 @@ export async function api<T>(path: string, init?: RequestInit, retry = true): Pr
   return (await res.json()) as T;
 }
 
+/** The server restarted, so the transaction that the tab shows is gone. Nothing was run. */
+export class TransactionLostError extends Error {
+  constructor() {
+    super("The session was lost, so the server rolled back this tab's open transaction. Nothing in this run was sent.");
+  }
+}
+
+// Traces: BASED-TAB-TRANSACTION
+export function tabTransactionApi(tabId: string, action: "auto" | "manual" | "commit" | "rollback"): Promise<TransactionState> {
+  return api<TransactionState>("/api/session/tab-transaction", { method: "POST", body: JSON.stringify({ tabId, action }) });
+}
+
+export function closeTabSessionsApi(tabIds: string[]): Promise<unknown> {
+  return api("/api/session/tab-close", { method: "POST", body: JSON.stringify({ tabIds }) }, false);
+}
+
 /** POST the query and feed NDJSON chunks to the callback as they stream in. */
 export async function streamQuery(
   sql: string,
   onChunk: (chunk: QueryChunk) => void,
-  opts?: { capturePlan?: boolean; captureStats?: boolean; rowCap?: number },
+  opts?: { tabId?: string; transaction?: TransactionState; capturePlan?: boolean; captureStats?: boolean; rowCap?: number },
   retry = true,
 ): Promise<void> {
   const res = await fetch(apiUrl("/api/session/query"), {
@@ -103,6 +120,7 @@ export async function streamQuery(
     if (retry && isSessionLost(res.status, body.error) && sessionHealer && (await sessionHealer())) {
       return streamQuery(sql, onChunk, opts, false);
     }
+    if (body.error === "transaction-lost") throw new TransactionLostError();
     throw new Error(body.error ?? `${res.status} ${res.statusText}`);
   }
   const reader = res.body!.getReader();

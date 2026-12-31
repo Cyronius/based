@@ -66,6 +66,8 @@ import type {
   ExecuteOptions,
   LanceSearchRequest,
   QueryExecution,
+  QuerySession,
+  TransactionState,
   TableFilter,
   TableSort,
   WireValue,
@@ -108,6 +110,8 @@ interface SessionState {
   connectionId: string | null;
   database: string | null;
   status: ConnectionStatus;
+  /** Traces: BASED-TAB-SESSION — one database session per query tab that has run, by tab id. */
+  tabs: Map<string, QuerySession>;
 }
 
 const encoder = new TextEncoder();
@@ -200,7 +204,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
   function getSession(sid: string): SessionState {
     let s = sessions.get(sid);
     if (!s) {
-      s = { adapter: null, connectionId: null, database: null, status: "disconnected" };
+      s = { adapter: null, connectionId: null, database: null, status: "disconnected", tabs: new Map() };
       sessions.set(sid, s);
     }
     return s;
@@ -266,9 +270,40 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
     session.connectionId = connectionId;
     session.database = nextDatabase;
     lsp.closeForSession(sid); // the old engine's LSP backend is wrong for the new connection
+    await closeTabSessions(session);
     if (previous) await previous.disconnect().catch(() => {});
     setStatus(sid, "connected");
     windowState.save(sid, { connectionId });
+  }
+
+  async function closeTabSessions(session: SessionState): Promise<void> {
+    const open = [...session.tabs.values()];
+    session.tabs.clear();
+    await Promise.all(open.map((s) => s.close().catch(() => {})));
+  }
+
+  // Traces: BASED-TAB-SESSION
+  function tabSession(sid: string, tabId: string): QuerySession | null {
+    const adapter = requireAdapter(sid);
+    if (!adapter.openSession) return null;
+    const { tabs } = getSession(sid);
+    let tab = tabs.get(tabId);
+    if (!tab) tabs.set(tabId, (tab = adapter.openSession()));
+    return tab;
+  }
+
+  // Traces: BASED-TAB-TRANSACTION
+  async function tabTransaction(sid: string, body: { tabId: string; action: "auto" | "manual" | "commit" | "rollback" }): Promise<Response> {
+    const known = getSession(sid).tabs.has(body.tabId);
+    const tab = tabSession(sid, body.tabId);
+    if (!tab) return json({ error: "This connection has no transactions." }, 400);
+    try {
+      if (body.action === "auto" || body.action === "manual") return json(await tab.setMode(body.action));
+      if (!known) return json({ error: "This tab's transaction is gone, because its session was closed.", transaction: tab.transaction }, 400);
+      return json(await (body.action === "commit" ? tab.commit() : tab.rollback()));
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : String(err), transaction: tab.transaction }, 400);
+    }
   }
 
   function requireAdapter(sid: string): DatabaseAdapter {
@@ -393,6 +428,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
     if (path === "/api/session/disconnect" && method === "POST") {
       const session = getSession(sid);
       lsp.closeForSession(sid);
+      await closeTabSessions(session);
       if (session.adapter) await session.adapter.disconnect().catch(() => {});
       session.adapter = null;
       session.connectionId = null;
@@ -405,6 +441,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
     if (path === "/api/session/close" && method === "POST") {
       const session = sessions.get(sid);
       lsp.closeForSession(sid);
+      if (session) await closeTabSessions(session);
       if (session?.adapter) await session.adapter.disconnect().catch(() => {});
       sessions.delete(sid);
       windowState.delete(sid);
@@ -446,8 +483,24 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       return json(parameters);
     }
     if (path === "/api/session/query" && method === "POST") {
-      const body = (await req.json()) as { sql: string; capturePlan?: boolean; captureStats?: boolean; rowCap?: number };
-      return streamQuery(sid, body.sql, {
+      const body = (await req.json()) as {
+        sql: string;
+        tabId?: string;
+        /** What the tab shows. This process may have restarted since, and then it knows nothing. */
+        transaction?: TransactionState;
+        capturePlan?: boolean;
+        captureStats?: boolean;
+        rowCap?: number;
+      };
+      const resumed = body.tabId !== undefined && !getSession(sid).tabs.has(body.tabId);
+      const tab = body.tabId ? tabSession(sid, body.tabId) : null;
+      if (tab && resumed && body.transaction) {
+        await tab.setMode(body.transaction.mode);
+        if (body.transaction.open) {
+          return json({ error: "transaction-lost" }, 409);
+        }
+      }
+      return streamQuery(sid, body.sql, tab, {
         capturePlan: !!body.capturePlan,
         captureStats: !!body.captureStats,
         rowCap: body.rowCap,
@@ -566,6 +619,20 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
     if (path === "/api/session/table-edit" && method === "POST") {
       const body = (await req.json()) as TableChangeSet & { preview?: boolean };
       return tableEdit(sid, body);
+    }
+    if (path === "/api/session/tab-transaction" && method === "POST") return tabTransaction(sid, (await req.json()) as never);
+    // Traces: BASED-TAB-TRANSACTION-CLOSE — the shell asks before it closes a window.
+    if (path === "/api/session/open-transactions") {
+      const open = [...(sessions.get(sid)?.tabs.values() ?? [])].filter((s) => s.transaction.open);
+      return json({ count: open.length });
+    }
+    if (path === "/api/session/tab-close" && method === "POST") {
+      const { tabIds } = (await req.json()) as { tabIds: string[] };
+      const { tabs: open } = getSession(sid);
+      const closing = tabIds.flatMap((id) => open.get(id) ?? []);
+      for (const id of tabIds) open.delete(id);
+      await Promise.all(closing.map((s) => s.close().catch(() => {})));
+      return json({ ok: true });
     }
     if (path === "/api/session/cancel" && method === "POST") {
       const body = (await req.json()) as { queryId: string };
@@ -1118,7 +1185,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
     return json({ error: "Not found" }, 404);
   }
 
-  function streamQuery(sid: string, sqlText: string, opts: ExecuteOptions): Response {
+  function streamQuery(sid: string, sqlText: string, tab: QuerySession | null, opts: ExecuteOptions): Response {
     const adapter = requireAdapter(sid);
     if (!adapter.capabilities.sql) {
       return json({ error: "This connection does not support raw SQL queries." }, 400);
@@ -1145,7 +1212,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
           }
         };
         send({ type: "start", queryId });
-        const exec = adapter.execute(
+        const exec = (tab ?? adapter).execute(
           sqlText,
           (chunk) => {
             if (chunk.type === "error" && !firstError) {
@@ -1468,6 +1535,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       await lsp.stopAll();
       for (const exec of executions.values()) exec.cancel();
       for (const session of sessions.values()) {
+        await closeTabSessions(session);
         if (session.adapter) await session.adapter.disconnect().catch(() => {});
       }
       // Bounded: after a server-initiated WebSocket close, Bun's stop(force) can wedge forever

@@ -7,7 +7,7 @@ import { mkdtempSync } from "node:fs";
 import { startServer, getSecret } from "@based/core";
 import { MssqlAdapter } from "@based/core/mssql";
 import type { ConnectionInput, ConnectionConfig } from "@based/core";
-import { DEV_DB_AVAILABLE, devConnection, warnDevDbSkip } from "./_devDb";
+import { DEV_DB_AVAILABLE, devConnection, devInput, devSecret, warnDevDbSkip } from "./_devDb";
 
 const TOKEN = "spec-token";
 const server = startServer({ token: TOKEN, dbPath: join(mkdtempSync(join(tmpdir(), "based-spec-srv-")), "app.db") });
@@ -174,7 +174,7 @@ if (!DEV_DB_AVAILABLE) warnDevDbSkip("integration.server", "history-over-API");
 
 d("BASED-HISTORY: query history via API", () => {
   test("ok and error executions are recorded most-recent-first", async () => {
-    const { id: _omit, createdAt: _c, updatedAt: _u, ...input } = devCfg;
+    const input = devInput(devCfg.id);
     const created = (await (
       await api("/api/connections", { method: "POST", body: JSON.stringify(input) })
     ).json()) as ConnectionConfig;
@@ -209,10 +209,57 @@ d("BASED-HISTORY: query history via API", () => {
   }, 120_000);
 });
 
+// Traces: BASED-TAB-SESSION, BASED-TAB-TRANSACTION, BASED-TAB-TRANSACTION-CLOSE
+d("BASED-TAB-TRANSACTION: tab sessions over the API", () => {
+  type Tx = { mode: string; open: boolean };
+  const post = (path: string, body: unknown) => api(path, { method: "POST", body: JSON.stringify(body) });
+  const run = async (tabId: string, sql: string, transaction?: Tx) => {
+    const res = await post("/api/session/query", { sql, tabId, transaction });
+    if (!res.ok) return { httpStatus: res.status, error: ((await res.json()) as { error: string }).error };
+    const chunks = (await res.text()).trim().split("\n").map((l) => JSON.parse(l));
+    const done = chunks.find((c) => c.type === "done");
+    return { httpStatus: 200, status: done.status, transaction: done.transaction as Tx, rows: chunks.find((c) => c.type === "rows")?.rows };
+  };
+  const act = async (tabId: string, action: string) => (await (await post("/api/session/tab-transaction", { tabId, action })).json()) as Tx & { error?: string };
+  const openCount = async () => ((await (await api("/api/session/open-transactions")).json()) as { count: number }).count;
+
+  test("run, count, commit, close, and a session that is gone", async () => {
+    const created = (await (await post("/api/connections", devInput("spec-srv-tabs"))).json()) as ConnectionConfig;
+    try {
+      const connect = () => post("/api/session/connect", { connectionId: created.id });
+      await connect();
+      await run("a", "CREATE TABLE #t (n int)");
+      expect(await act("a", "manual")).toEqual({ mode: "manual", open: false });
+      expect((await run("a", "INSERT #t VALUES (1)")).transaction).toEqual({ mode: "manual", open: true });
+      expect(await openCount()).toBe(1);
+      expect(await act("a", "commit")).toEqual({ mode: "manual", open: false });
+      expect(await openCount()).toBe(0);
+      expect((await run("a", "SELECT n FROM #t")).rows).toEqual([[1]]);
+      await act("a", "rollback");
+
+      await run("b", "BEGIN TRAN");
+      expect(await openCount()).toBe(1);
+      await post("/api/session/tab-close", { tabIds: ["b"] });
+      expect(await openCount()).toBe(0);
+      expect((await act("b", "commit")).error).toContain("gone");
+
+      await run("c", "BEGIN TRAN");
+      await connect();
+      expect(await openCount()).toBe(0);
+      const lost = await run("c", "SELECT 1", { mode: "manual", open: true });
+      expect(lost).toEqual({ httpStatus: 409, error: "transaction-lost" });
+      expect((await run("c", "SELECT 1", { mode: "manual", open: false })).transaction?.mode).toBe("manual");
+    } finally {
+      await post("/api/session/disconnect", {});
+      await api(`/api/connections/${created.id}`, { method: "DELETE" });
+    }
+  }, 120_000);
+});
+
 // --- table-edit endpoint: needs CREATE/DROP TABLE; probes once and self-skips otherwise ---
 let canWrite = false;
 if (DEV_DB_AVAILABLE) {
-  const a = new MssqlAdapter(devCfg, () => null);
+  const a = new MssqlAdapter(devCfg, devSecret);
   const name = `based_spec_srv_probe_${Date.now()}`;
   try {
     const r = await a.runCommands([{ sql: `CREATE TABLE dbo.[${name}] (id int PRIMARY KEY)` }]);
@@ -229,7 +276,7 @@ const dw = canWrite ? describe : describe.skip;
 
 dw("BASED-TABLE-COMMIT: table-edit endpoint applies changes and records history", () => {
   test("commit an insert+update+delete via the endpoint; a history row is recorded", async () => {
-    const { id: _i, createdAt: _c, updatedAt: _u, ...input } = devCfg;
+    const input = devInput(devCfg.id);
     const created = (await (await api("/api/connections", { method: "POST", body: JSON.stringify(input) })).json()) as ConnectionConfig;
     await api("/api/session/connect", { method: "POST", body: JSON.stringify({ connectionId: created.id }) });
 
@@ -302,7 +349,7 @@ dw("BASED-TABLE-COMMIT: table-edit endpoint applies changes and records history"
 
 dw("BASED-SCRIPT-API + BASED-TABLE-DETAILS: scripting endpoints", () => {
   test("multi-object script joins with GO in order; per-object failures collect; table-details returns createScript", async () => {
-    const { id: _i, createdAt: _c, updatedAt: _u, ...input } = devCfg;
+    const input = devInput(devCfg.id);
     const created = (await (await api("/api/connections", { method: "POST", body: JSON.stringify(input) })).json()) as ConnectionConfig;
     await api("/api/session/connect", { method: "POST", body: JSON.stringify({ connectionId: created.id }) });
 
@@ -381,7 +428,7 @@ dw("BASED-SCRIPT-API + BASED-TABLE-DETAILS: scripting endpoints", () => {
 
 dw("BASED-IMPORT-CSV-RUN: inspect + batched transactional import", () => {
   test("atomic import, rollback on bad value, skip-bad-rows accounting", async () => {
-    const { id: _i, createdAt: _c, updatedAt: _u, ...input } = devCfg;
+    const input = devInput(devCfg.id);
     const created = (await (await api("/api/connections", { method: "POST", body: JSON.stringify(input) })).json()) as ConnectionConfig;
     await api("/api/session/connect", { method: "POST", body: JSON.stringify({ connectionId: created.id }) });
 
@@ -780,7 +827,7 @@ dCreateGate("BASED-LANCE-CREATE-TABLE: refused on an engine without the capabili
   const SID = "mssql-create-gate";
 
   test("POST /api/session/create-table on SQL Server is a 400", async () => {
-    const { id: _omit, createdAt: _c, updatedAt: _u, ...input } = devConnection("srv-create-gate");
+    const input = devInput("srv-create-gate");
     const created = (await (
       await api("/api/connections", { method: "POST", body: JSON.stringify(input) })
     ).json()) as ConnectionConfig;

@@ -102,6 +102,7 @@ export const LANCEDB_ENGINE: EngineDescriptor = {
       structuredFilters: false,
       countRows: true,
       takeByKey: true,
+      transactions: false,
       indexIntrospect: true,
     },
   },

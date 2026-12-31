@@ -70,6 +70,7 @@ export const SNOWFLAKE_ENGINE: EngineDescriptor = {
       structuredFilters: true,
       countRows: true,
       takeByKey: false,
+      transactions: false,
       indexIntrospect: false,
     },
   },

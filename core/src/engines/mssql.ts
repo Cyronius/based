@@ -66,6 +66,7 @@ export const MSSQL_ENGINE: EngineDescriptor = {
       structuredFilters: true,
       countRows: true,
       takeByKey: false,
+      transactions: true,
       indexIntrospect: true,
     },
   },

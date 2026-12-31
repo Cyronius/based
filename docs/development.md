@@ -85,6 +85,15 @@ There is deliberately **no default** for those variables ([specs/based/tests/_de
 a real hostname must never be committed, and a silent fallback would make a green run ambiguous
 about which database it actually hit. Auth is `AzureCliCredential`, so `az login` has to be current.
 
+For a local SQL Server, set a SQL login too. The suites then use it in place of the Azure identity,
+without encryption:
+
+```powershell
+$env:BASED_TEST_SERVER   = "127.0.0.1,1433"
+$env:BASED_TEST_USER     = "your_login"
+$env:BASED_TEST_PASSWORD = "your_password"
+```
+
 Most suites only need connect + read. The table-edit suites additionally probe for `CREATE TABLE`
 permission and skip themselves if it isn't there.
 

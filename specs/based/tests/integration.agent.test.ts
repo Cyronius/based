@@ -31,7 +31,7 @@ import {
 } from "@based/core";
 import { MssqlAdapter } from "@based/core/mssql";
 import type { ConnectionConfig } from "@based/core";
-import { DEV_DB_AVAILABLE, devConnection, warnDevDbSkip } from "./_devDb";
+import { DEV_DB_AVAILABLE, devConnection, devInput, devSecret, warnDevDbSkip } from "./_devDb";
 
 const dir = mkdtempSync(join(tmpdir(), "based-spec-agent-"));
 const TOKEN = "agent-token";
@@ -416,7 +416,7 @@ if (!DEV_DB_AVAILABLE) warnDevDbSkip("integration.agent", "tool/audit tests");
 
 d("agent tools over the live adapter", () => {
   test("list_objects, describe_table, read_table, run_query, refusal, and read audit", async () => {
-    const adapter = new MssqlAdapter(devCfg, () => null);
+    const adapter = new MssqlAdapter(devCfg, devSecret);
     await adapter.connect();
     const audit = new AuditStore(openDb(join(mkdtempSync(join(tmpdir(), "based-audit-")), "app.db")));
     const tools = buildAgentTools({
@@ -473,7 +473,7 @@ d("agent tools over the live adapter", () => {
 
   // Traces: BASED-SCRIPT-OBJECT, BASED-AGENT-READ-ROWS
   test("describe_table scripts a table's CREATE and a view's definition; read_table pages with sort", async () => {
-    const adapter = new MssqlAdapter(devCfg, () => null);
+    const adapter = new MssqlAdapter(devCfg, devSecret);
     await adapter.connect();
     const audit = new AuditStore(openDb(join(mkdtempSync(join(tmpdir(), "based-audit-script-")), "app.db")));
     const tools = buildAgentTools({
@@ -531,7 +531,7 @@ d("agent tools over the live adapter", () => {
   }, 120_000);
 
   test("BASED-AGENT-MUTATION-GATE + AUDIT: approved mutation runs via the endpoint and is audited", async () => {
-    const { id: _i, createdAt: _c, updatedAt: _u, ...input } = devCfg;
+    const input = devInput(devCfg.id);
     const created = (await (await api("/api/connections", { method: "POST", body: JSON.stringify(input) })).json()) as ConnectionConfig;
     const conn = await api("/api/session/connect", { method: "POST", body: JSON.stringify({ connectionId: created.id }) });
     expect(conn.status).toBe(200);
