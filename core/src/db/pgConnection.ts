@@ -1,7 +1,7 @@
 // Traces: BASED-PG-ENGINE, BASED-PG-VALUES, BASED-TAB-TRANSACTION
 import pg from "pg";
 import Cursor from "pg-cursor";
-import { firstKeyword, isReadOnly, keywordOf, lex, splitStatements } from "@based/sql";
+import { type BoundSql, createBinder, firstKeyword, isReadOnly, keywordOf, lex, splitStatements } from "@based/sql";
 import { RowCollector } from "./rowcap";
 import { serializeValue } from "./serialize";
 import type { RunOptions, ServerConnection } from "./serverSession";
@@ -105,6 +105,9 @@ function needsBegin(sql: string, keyword: string): boolean {
   return !words.includes("CONCURRENTLY") && !["DATABASE", "TABLESPACE", "SYSTEM"].includes(words[1] ?? "");
 }
 
+/** As text without a type, so the server gives each value the type that its place needs. */
+const pgValues = (values: BoundSql["values"]) => values.map((v) => (v.value === null ? null : String(v.value)));
+
 export interface PgHooks {
   typeNames(oids: number[]): Promise<Map<number, string>>;
   cancelBackend(pid: number): Promise<void>;
@@ -167,6 +170,7 @@ export class PgConnection implements ServerConnection {
 
   run(sqlText: string, onChunk: (chunk: QueryChunk) => void, opts: RunOptions) {
     const statements = splitStatements(sqlText, "postgres");
+    const bind = createBinder("postgres", opts.params);
     let cancelled = false;
     let cancelling: Promise<void> | null = null;
     let cut: ReturnType<typeof setTimeout> | null = null;
@@ -191,9 +195,10 @@ export class PgConnection implements ServerConnection {
             await this.client.query("BEGIN");
             begun = true;
           }
-          const rows = await this.statement(stmt.text, keyword, onChunk, opts.rowCap, () => cancelled);
+          const bound = bind(stmt.text);
+          const rows = await this.statement(bound, keyword, onChunk, opts.rowCap, () => cancelled);
           if (opts.captureStats) onChunk({ type: "message", text: `Statement ${i + 1}: ${(performance.now() - started).toFixed(1)} ms, ${rows} row${rows === 1 ? "" : "s"}` });
-          if (opts.capturePlan && EXPLAINABLE.has(keyword) && !cancelled) await this.plan(stmt.text, onChunk);
+          if (opts.capturePlan && EXPLAINABLE.has(keyword) && !cancelled) await this.plan(bound, onChunk);
         }
         // Reads alone leave nothing to commit. The server knows: only a write gets a transaction id.
         if (begun && !openBefore && this.status === "T" && statements.every((s) => isReadOnly(s.text, "postgres"))) {
@@ -231,8 +236,8 @@ export class PgConnection implements ServerConnection {
     return { cancel, done };
   }
 
-  private async statement(sql: string, keyword: string, onChunk: (chunk: QueryChunk) => void, rowCap: number, cancelled: () => boolean): Promise<number> {
-    const cursor = this.client.query(new Cursor(sql, [], { rowMode: "array", types: RAW_TYPES } as never));
+  private async statement({ text, values }: BoundSql, keyword: string, onChunk: (chunk: QueryChunk) => void, rowCap: number, cancelled: () => boolean): Promise<number> {
+    const cursor = this.client.query(new Cursor(text, pgValues(values), { rowMode: "array", types: RAW_TYPES } as never));
     const read = () =>
       new Promise<{ rows: Array<Array<string | null>>; result: pg.QueryResult }>((resolve, reject) =>
         cursor.read(FETCH_ROWS, (err, rows, result) => (err ? reject(err) : resolve({ rows: rows as never, result }))),
@@ -263,9 +268,9 @@ export class PgConnection implements ServerConnection {
   }
 
   /** The measured plan runs the statement again, so only a statement that cannot write gets one. */
-  private async plan(sql: string, onChunk: (chunk: QueryChunk) => void): Promise<void> {
+  private async plan({ text: sql, values }: BoundSql, onChunk: (chunk: QueryChunk) => void): Promise<void> {
     const explain = async (options: string) => {
-      const { rows } = await this.client.query({ text: `EXPLAIN (${options}, FORMAT JSON) ${sql}`, rowMode: "array" });
+      const { rows } = await this.client.query({ text: `EXPLAIN (${options}, FORMAT JSON) ${sql}`, values: pgValues(values), rowMode: "array" });
       return (JSON.parse((rows[0] as unknown as string[])[0]!) as Array<{ Plan: ExplainNode }>)[0]!.Plan;
     };
     const nested = this.inTransaction;

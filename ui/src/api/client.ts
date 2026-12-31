@@ -1,3 +1,4 @@
+import type { ParamValues } from "@based/sql";
 import type {
   AgentInstructionsConfig,
   AiProfile,
@@ -126,7 +127,7 @@ export function closeTabSessionsApi(tabIds: string[]): Promise<unknown> {
 export async function streamQuery(
   sql: string,
   onChunk: (chunk: QueryChunk) => void,
-  opts?: { tabId?: string; transaction?: TransactionState; capturePlan?: boolean; captureStats?: boolean; rowCap?: number },
+  opts?: { tabId?: string; transaction?: TransactionState; capturePlan?: boolean; captureStats?: boolean; rowCap?: number; params?: ParamValues },
   retry = true,
 ): Promise<void> {
   const res = await fetch(apiUrl("/api/session/query"), {

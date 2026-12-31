@@ -3,7 +3,7 @@
 import { readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { splitStatements } from "@based/sql";
+import { createBinder, type ParamValue, splitStatements } from "@based/sql";
 import { duckErrorPosition } from "./errorLine";
 import { RowCollector } from "./rowcap";
 import { serializeLanceValue } from "./lanceSerialize";
@@ -162,13 +162,21 @@ export abstract class DuckBridge {
         const { duckdb } = await this.ensureInit();
         conn = await this.newConnection();
         if (profilePath) await this.enableProfiling(conn, profilePath);
-        const extracted = await conn.extractStatements(sqlText);
-        statementCount = extracted.count;
         const starts = splitStatements(sqlText, "duckdb");
+        const bind = createBinder("duckdb", opts.params);
+        const bound = starts.map((s) => bind(s.text));
+        let script = "";
+        let at = 0;
+        for (const [i, s] of starts.entries()) {
+          script += sqlText.slice(at, s.start) + bound[i]!.text;
+          at = s.start + s.text.length;
+        }
+        const extracted = await conn.extractStatements(script + sqlText.slice(at));
+        statementCount = extracted.count;
         const startOf = (i: number) => (starts.length === extracted.count ? starts[i] : undefined);
         for (let i = 0; i < extracted.count; i++) {
           if (cancelled) break;
-          const ok = await this.runStatement(duckdb, extracted, i, onChunk, opts, () => cancelled, profilePath, startOf(i));
+          const ok = await this.runStatement(duckdb, extracted, i, onChunk, opts, () => cancelled, profilePath, startOf(i), bound[i]?.values.map((v) => v.value));
           if (!ok) {
             errored = true;
             break; // DuckDB has no per-statement error recovery within one script; stop like a failed batch.
@@ -234,9 +242,11 @@ export abstract class DuckBridge {
     isCancelled: () => boolean,
     profilePath: string | null,
     start?: { line: number; offset: number },
+    params: ParamValue[] = [],
   ): Promise<boolean> {
     try {
       const prepared = await extracted.prepare(index);
+      if (params.length > 0) prepared.bind(params);
       if (profilePath) return await this.runCaptured(duckdb, prepared, onChunk, opts, isCancelled, profilePath);
       const result = await prepared.stream();
       const names = result.columnNames();

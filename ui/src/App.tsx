@@ -18,6 +18,7 @@ import { StatusBar } from "./components/StatusBar";
 import { ConnectionDialog } from "./components/ConnectionDialog";
 import { NewTableDialog } from "./components/NewTableDialog";
 import { CloseConfirmDialog } from "./components/CloseConfirmDialog";
+import { ParamsDialog } from "./components/ParamsDialog";
 import { TransactionConfirmDialog } from "./components/TransactionConfirmDialog";
 import { HostKeyDialog } from "./components/HostKeyDialog";
 import { ConnectFailureBanner } from "./components/ConnectFailureBanner";
@@ -318,6 +319,7 @@ export function App() {
       <NewTableDialog />
       <CloseConfirmDialog />
       <TransactionConfirmDialog />
+      <ParamsDialog />
       <HostKeyDialog />
     </div>
   );

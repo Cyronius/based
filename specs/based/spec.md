@@ -304,6 +304,43 @@ SQL errors (syntax, permissions, timeout, runtime) shall surface as error chunks
 - Cancelling a capture-enabled run does not leak `SET STATISTICS XML/IO/TIME ON` onto the pooled connection: a second query run afterward is completely clean (no plan chunks, no stray stats messages) — the very next query may carry one harmless echoed stats message (inherent SQL Server behavior: a statement executed while STATISTICS TIME is still on prints its own stats, even the OFF statement that turns it off)
 - A batch starting with `CREATE PROCEDURE` with `capturePlan`/`captureStats` requested still runs successfully and emits a "capture skipped" message rather than erroring
 
+### BASED-QUERY-PARAMS: Values for placeholders
+**Applies to:** based (sql, core, ui)
+**Test category:** unit + integration + manual
+
+A run whose text has placeholders first asks for their values. One name is asked once, also when it occurs in
+several statements, and names do not depend on case.
+
+| Dialect | Placeholders |
+|---|---|
+| All | `:name` |
+| SQL Server | `@name`, when the batch does not declare it |
+| PostgreSQL | `$1` |
+| SQLite | `?`, `?1`, `@name`, `$name` |
+| MySQL, MariaDB, Snowflake | `?` |
+| DuckDB (LanceDB, FAISS) | `?`, `$1`, `$name` |
+
+- These are not placeholders: text in strings, comments, and quoted names; `a::int`, `a[1:n]`, and Snowflake's `col:path`;
+  the argument name in `EXEC p @a = 1`; and everything in `CREATE`, `ALTER`, `PREPARE`, or a Snowflake block.
+- The dialog has a type for each value. **Auto** sends a plain number as a number and everything else as text, so `007`
+  stays text. **Run as written** sends the text without values. Enter runs, Esc stops.
+- The last values stay on this computer for each connection and name, until the connection is deleted.
+- Values never become SQL code. PostgreSQL, SQLite, DuckDB, and Snowflake bind them. SQL Server gets `sp_executesql` for
+  a batch that only reads, and `DECLARE` for any other, so that a `#temp` table or a transaction stays. MySQL gets text as a hex literal.
+- The history keeps the text without the values.
+
+**Acceptance criteria** (SQLite, SQL Server, PostgreSQL, MySQL, MariaDB; DuckDB for the first two):
+- A value with `'`, `\`, `; DROP TABLE`, and an emoji is stored and found again as the same text
+- Two statements that share a name both run; `?` marks count through the whole run
+- NULL, a negative decimal, a date, and text for a number column work
+- An error in the second statement is on its line, and plan capture gives a plan
+- SQL Server: `SELECT @a AS a INTO #t` → the next run in the tab reads `#t`
+
+**Verification procedure:**
+1. Run `select * from t where id = :id` → the dialog asks for `id`; type 1 and press Enter → the row shows
+2. Run it again → the value is there and selected
+3. Choose Number and type `x` → a message shows, and the run does not start
+
 ### BASED-CLIENT-STATS: Client statistics capture
 **Applies to:** based (core)
 **Test category:** integration

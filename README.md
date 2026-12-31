@@ -320,6 +320,9 @@ doesn't kill the rest), multiple result sets per run each with their own grid an
 mid-query (toolbar button or Ctrl+Break), and real SQL Server error text with line numbers, never a
 generic failure. A `Query 3` tab renames itself to something like `select Customers` on its first
 successful run, derived from the SQL by a simple tokenizer (deliberately not a full parser).
+
+Placeholders: a query with `:name` (or the engine's own form, such as `@name`, `$1`, or `?`) asks for its values
+before it runs. based sends them as values, never as SQL code, and remembers the last ones for each connection.
 </details>
 
 <details>

@@ -13,6 +13,7 @@
 // SNOWFLAKE_DISABLE_PLATFORM_DETECTION first — see snowflakeEnv.ts for why, and why a side-effect
 // import ordered above a static `import snowflake from "snowflake-sdk"` is not good enough here.
 // `import type` is fully erased, so this also keeps BASED-LAZY-ENGINES honest.
+import { createBinder } from "@based/sql";
 import type snowflake from "snowflake-sdk";
 import { disableSdkPlatformDetection } from "./snowflakeEnv";
 
@@ -924,8 +925,10 @@ export class SnowflakeAdapter implements DatabaseAdapter {
         await this.withConnection(
           (conn) =>
             new Promise<void>((resolve, reject) => {
+              const { text, values } = createBinder("snowflake", opts.params)(sqlText);
               const stmt = conn.execute({
-                sqlText,
+                sqlText: text,
+                ...(values.length > 0 ? { binds: values.map((v) => v.value) } : {}),
                 streamResult: true,
                 complete: (err, s) => {
                   if (err) {

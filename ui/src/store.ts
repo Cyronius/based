@@ -35,6 +35,8 @@ import {
   HostKeyError,
   trustHostKeyApi,
 } from "./api/client";
+import { paramNames, type ParamValues } from "@based/sql";
+import { forgetParams } from "./paramMemory";
 import { applyTheme, themeHint, applyFontScale, fontScaleHint, clampFontScale } from "./theme";
 import { disposeModel, getModel, setRunMarkers } from "./editorModels";
 import { newChatThreadId } from "./agent/threadIds";
@@ -247,6 +249,13 @@ export type TabState = QueryTabState | TableTabState | RoutineTabState | Diagram
 
 export type DialogState = { mode: "closed" } | { mode: "new" } | { mode: "edit"; connection: ConnectionConfig };
 
+export interface RunRequest {
+  sql?: string;
+  startLine?: number;
+  /** Null runs the text as written. Without it, a text with placeholders asks for their values first. */
+  params?: ParamValues | null;
+}
+
 export interface AppState {
   connections: ConnectionConfig[];
   /** Traces: BASED-ENGINE-PROFILE-WIRE — the engine catalog served by core. The UI enumerates no
@@ -374,7 +383,9 @@ export interface AppState {
   setActiveResult(id: string, index: number): void;
   /** BASED-RUN-SCOPE: `sql` runs that text instead of the whole buffer; `startLine` is the
    *  editor line it starts on, so error lines can be mapped back. */
-  runQuery(id: string, opts?: { sql?: string; startLine?: number }): Promise<void>;
+  runQuery(id: string, opts?: RunRequest): Promise<void>;
+  /** The run that waits for its values (BASED-QUERY-PARAMS). */
+  paramPrompt: { tabId: string; names: string[]; run: RunRequest } | null;
   cancelQuery(id: string): Promise<void>;
   /** `as: true` always pops the save dialog (Save As), even on a file-backed tab. */
   saveTab(id: string, opts?: { as?: boolean }): Promise<void>;
@@ -857,6 +868,7 @@ export const useStore = create<AppState>((set, get) => {
     transactionConfirm: null,
     focusEditorFor: null,
     closeConfirm: null,
+    paramPrompt: null,
     settingsRequest: null,
     openSettings(section) {
       set({ settingsRequest: section });
@@ -950,6 +962,7 @@ export const useStore = create<AppState>((set, get) => {
       if (!opts?.force && get().activeConnectionId === id && holdForTransactions("delete connection", null, () => void get().deleteConnection(id, { force: true }))) return;
       await api(`/api/connections/${id}`, { method: "DELETE" });
       connectionCache.delete(id);
+      forgetParams(id);
       if (get().activeConnectionId === id) await get().disconnect();
       await get().loadConnections();
     },
@@ -1432,6 +1445,13 @@ export const useStore = create<AppState>((set, get) => {
       if (get().status === "disconnected" || get().status === "connecting") return;
       const sql = opts?.sql ?? tab.content;
       if (!sql.trim()) return;
+      if (opts?.params === undefined) {
+        const names = paramNames(sql, activeDialect(get()));
+        if (names.length > 0) {
+          set({ paramPrompt: { tabId: id, names, run: { ...opts, sql } } });
+          return;
+        }
+      }
 
       set({
         tabs: updateTab(get().tabs, id, {
@@ -1539,7 +1559,7 @@ export const useStore = create<AppState>((set, get) => {
               }
             }
           },
-          { tabId: id, transaction: tab.transaction, capturePlan, captureStats, rowCap: rowPageSize },
+          { tabId: id, transaction: tab.transaction, capturePlan, captureStats, rowCap: rowPageSize, params: opts?.params ?? undefined },
         );
       } catch (err) {
         const t = current();

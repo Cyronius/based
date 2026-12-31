@@ -1,6 +1,6 @@
 // Traces: BASED-TAB-SESSION, BASED-TAB-TRANSACTION, BASED-QUERY-STREAM
 import sql from "mssql";
-import { splitBatches } from "@based/sql";
+import { type BoundSql, createBinder, isReadOnly, type ParamValue, splitBatches } from "@based/sql";
 import { skipsWrap, wrapBatch } from "./planWrap";
 import { RowCollector } from "./rowcap";
 import { serializeRow } from "./serialize";
@@ -65,6 +65,28 @@ function typeName(col: unknown): string {
   return String(t?.declaration?.type ?? t?.name ?? "").toLowerCase();
 }
 
+function bindInput(request: sql.Request, name: string, value: ParamValue): void {
+  if (typeof value !== "number") request.input(name, value !== null && value.length <= 4000 ? sql.NVarChar(4000) : sql.NVarChar(sql.MAX), value);
+  else if (!Number.isInteger(value)) request.input(name, sql.Decimal(...decimalSize(value)), value);
+  else request.input(name, Math.abs(value) < 2 ** 31 ? sql.Int : sql.BigInt, value);
+}
+
+/** Precision and scale of a number with at most 15 digits. */
+function decimalSize(value: number): [precision: number, scale: number] {
+  const [whole = "", part = ""] = String(Math.abs(value)).split(".");
+  return [Math.max(1, whole.length + part.length), part.length];
+}
+
+function declare(values: BoundSql["values"]): string {
+  const one = ({ name, value }: BoundSql["values"][number]) => {
+    if (value === null) return `@${name} nvarchar(max) = NULL`;
+    if (typeof value === "string") return `@${name} nvarchar(max) = N'${value.replace(/'/g, "''")}'`;
+    const type = Number.isInteger(value) ? (Math.abs(value) < 2 ** 31 ? "int" : "bigint") : `decimal(${decimalSize(value).join(", ")})`;
+    return `@${name} ${type} = ${value}`;
+  };
+  return `DECLARE ${values.map(one).join(", ")}; `;
+}
+
 /** Run every GO batch of a text on the one connection that `open` returns. `settle` runs after the
  *  last batch and reports the state the connection is left in. */
 export function runBatches(
@@ -75,6 +97,7 @@ export function runBatches(
   settle: (pinned: PinnedConnection | null, errored: boolean) => Promise<{ transaction?: TransactionState; error?: string }>,
 ): QueryExecution {
   const batches = splitBatches(sqlText);
+  const bind = createBinder("tsql", opts.params);
   let cancelled = false;
   let errored = false;
   let currentRequest: sql.Request | null = null;
@@ -87,7 +110,7 @@ export function runBatches(
       for (const [i, batch] of batches.entries()) {
         if (cancelled || isDead(pinned.conn)) break;
         const batchNo = batches.length > 1 ? i + 1 : undefined;
-        const res = await runBatch(pinned.parent, batch, batchNo, onChunk, (req) => (currentRequest = req), opts);
+        const res = await runBatch(pinned.parent, { ...batch, bound: bind(batch.text) }, batchNo, onChunk, (req) => (currentRequest = req), opts);
         if (res.errored) errored = true;
         if (res.cancelled) cancelled = true;
       }
@@ -122,7 +145,7 @@ export function runBatches(
 
 function runBatch(
   parent: sql.ConnectionPool,
-  batch: { text: string; startLine: number },
+  batch: { text: string; startLine: number; bound: BoundSql },
   batchNo: number | undefined,
   onChunk: (chunk: QueryChunk) => void,
   setRequest: (req: sql.Request) => void,
@@ -193,7 +216,12 @@ function runBatch(
     if ((opts.capturePlan || opts.captureStats) && skipsWrap(batch.text)) {
       onChunk({ type: "message", text: "Plan/stats capture skipped for this batch (CREATE must be the first statement)." });
     }
-    const maybePromise = request.batch(wrapBatch(batch.text, opts)) as unknown as Promise<unknown> | undefined;
+    const { text, values } = batch.bound;
+    // sp_executesql gives the same plan as an application, but a #temp table or a transaction would end with it.
+    const asQuery = values.length > 0 && isReadOnly(batch.text, "tsql");
+    if (asQuery) for (const v of values) bindInput(request, v.name, v.value);
+    const body = wrapBatch(values.length > 0 && !asQuery ? declare(values) + text : text, opts);
+    const maybePromise = (asQuery ? request.query(body) : request.batch(body)) as unknown as Promise<unknown> | undefined;
     if (maybePromise && typeof maybePromise.catch === "function") maybePromise.catch(() => {});
   });
 }

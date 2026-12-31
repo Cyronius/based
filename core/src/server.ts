@@ -1,3 +1,4 @@
+import type { ParamValues } from "@based/sql";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Database } from "bun:sqlite";
@@ -504,6 +505,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
         capturePlan?: boolean;
         captureStats?: boolean;
         rowCap?: number;
+        params?: ParamValues;
       };
       const resumed = body.tabId !== undefined && !getSession(sid).tabs.has(body.tabId);
       const tab = body.tabId ? tabSession(sid, body.tabId) : null;
@@ -517,6 +519,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
         capturePlan: !!body.capturePlan,
         captureStats: !!body.captureStats,
         rowCap: body.rowCap,
+        params: body.params,
       });
     }
     // Traces: BASED-TABLE-BROWSE, BASED-TABLE-ORDERBY — paginated table data read for the Data
