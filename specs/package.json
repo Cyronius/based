@@ -4,7 +4,8 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "test": "bun test ."
+    "test": "bun test .",
+    "test:e2e": "playwright test -c based/tests/e2e"
   },
   "dependencies": {
     "@based/core": "workspace:*",
@@ -16,6 +17,7 @@
     "@electric-sql/pglite-pgvector": "^0.2.0",
     "@electric-sql/pglite-socket": "^0.3.5",
     "@lancedb/lancedb": "^0.24.0",
+    "@playwright/test": "1.66.1",
     "@types/bun": "^1.2.0",
     "@types/ssh2": "^1.15.6",
     "ai": "^7.0.34",
