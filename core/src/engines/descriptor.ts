@@ -12,6 +12,7 @@
 //
 // Adapter and LSP construction are behind loaders so this module never pulls a native stack
 // (BASED-LAZY-ENGINES): importing the registry must stay free.
+import type { DialectId } from "@based/sql";
 import type { SqlDialect } from "../db/dialect";
 import type { SecretProvider } from "../db/entra";
 import type {
@@ -98,6 +99,8 @@ export interface EngineProfile {
   subtitleField: string;
   /** Identifier quoting, so the webview can build SQL snippets without importing a dialect. */
   quote: { open: string; close: string; escape: string };
+  /** Lexing rules for SQL text; equals the descriptor's `dialect.id`. */
+  dialect: DialectId;
   /** What a connection of this engine can do before one is live. Real sessions always use the
    *  adapter's own capabilities, which is the only thing that knows cloud from local. */
   defaultCapabilities: EngineCapabilities;

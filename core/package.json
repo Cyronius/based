@@ -23,6 +23,7 @@
     "@ai-sdk/openai": "^4.0.20",
     "@ai-sdk/openai-compatible": "^3.0.14",
     "@azure/identity": "^4.10.0",
+    "@based/sql": "workspace:*",
     "@duckdb/node-api": "^1.5.5-r.1",
     "@lancedb/lancedb": "^0.24.0",
     "@mastra/core": "^1.51.0",

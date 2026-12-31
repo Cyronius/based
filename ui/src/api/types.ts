@@ -3,6 +3,8 @@
 // deliberately NOT enumerated here any more. They arrive from GET /api/engines as data, so adding an
 // engine is a core-only change and this file cannot drift out of step with the registry. Anything
 // the UI needs to *do* per engine comes from an EngineProfile field, never from comparing an id.
+import type { DialectId } from "@based/sql";
+
 export type AuthType = string;
 export type DbEngine = string;
 export type ConnectionVariant = string;
@@ -73,6 +75,7 @@ export interface EngineProfile {
   namespace: NamespaceProfile;
   subtitleField: string;
   quote: { open: string; close: string; escape: string };
+  dialect: DialectId;
   defaultCapabilities: EngineCapabilities;
 }
 

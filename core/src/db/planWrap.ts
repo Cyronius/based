@@ -1,5 +1,5 @@
 // Traces: BASED-EXEC-PLAN, BASED-CLIENT-STATS
-import { firstKeyword } from "./classify";
+import { firstKeyword } from "@based/sql";
 import type { ExecuteOptions } from "./types";
 
 const OFF = "SET STATISTICS XML OFF;\nSET STATISTICS IO, TIME OFF;";
@@ -7,7 +7,7 @@ const OFF = "SET STATISTICS XML OFF;\nSET STATISTICS IO, TIME OFF;";
 /** CREATE PROCEDURE/VIEW/FUNCTION/TRIGGER must be the first statement in its batch — wrapping it in
  *  BEGIN TRY would break that. Batches starting with CREATE never get capture-wrapped. */
 export function skipsWrap(batchSql: string): boolean {
-  return firstKeyword(batchSql) === "CREATE";
+  return firstKeyword(batchSql, "tsql") === "CREATE";
 }
 
 /** Wraps a batch to capture an actual execution plan (SET STATISTICS XML ON) and/or client

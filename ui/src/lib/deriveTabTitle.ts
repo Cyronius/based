@@ -2,15 +2,15 @@
 // Derives a query-tab title ("verb object", e.g. "select Customers") from SQL text by
 // tokenizing, not parsing: T-SQL AST parsers reject too much valid input (APPLY, hints,
 // temp tables) to be the primary path, and a fallback heuristic would be needed anyway.
-import { stripCommentsAndStrings, tokenize, type Tok } from "./sqlText";
+import { isTrivia, keywordOf, lex, nameOf, type DialectId, type Token } from "@based/sql";
+
+type Tok = Token & { v: string };
 
 function isName(t: Tok | undefined): boolean {
-  return !!t && (t.ident || /^[A-Za-z_@#$]/.test(t.v));
+  return t?.kind === "word" || t?.kind === "ident";
 }
 
-function kw(t: Tok | undefined): string {
-  return t && !t.ident ? t.v.toUpperCase() : "";
-}
+const kw = keywordOf;
 
 /** Index just past the ")" matching the "(" at i (or end of input if unbalanced). */
 function skipParens(toks: Tok[], i: number): number {
@@ -64,12 +64,14 @@ const OBJECT_TYPE_WORDS = new Set([
  * lowercased, object as written minus schema/brackets), "{verb}" when no object can be
  * found, or null when the text has no leading keyword (empty / comments only).
  */
-export function deriveTabTitle(sql: string): string | null {
-  let toks = tokenize(stripCommentsAndStrings(sql));
+export function deriveTabTitle(sql: string, dialect: DialectId): string | null {
+  let toks: Tok[] = lex(sql, dialect)
+    .filter((t) => !isTrivia(t) && t.kind !== "command")
+    .map((t) => ({ ...t, v: nameOf(t) }));
 
   // Leading statement separators / grouping parens don't start a statement.
   let start = 0;
-  while (start < toks.length && (toks[start]!.v === ";" || toks[start]!.v === "(")) start++;
+  while (start < toks.length && (toks[start]!.kind === "end" || toks[start]!.kind === "go" || toks[start]!.v === "(")) start++;
   toks = toks.slice(start);
 
   // First statement only: cut at a depth-0 ";" or GO batch separator.
@@ -78,7 +80,7 @@ export function deriveTabTitle(sql: string): string | null {
     const v = toks[i]!.v;
     if (v === "(") depth++;
     else if (v === ")") depth--;
-    else if (depth === 0 && (v === ";" || kw(toks[i]) === "GO")) {
+    else if ((depth === 0 && toks[i]!.kind === "end") || toks[i]!.kind === "go") {
       toks = toks.slice(0, i);
       break;
     }

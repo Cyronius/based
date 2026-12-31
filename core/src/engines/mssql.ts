@@ -50,6 +50,7 @@ export const MSSQL_ENGINE: EngineDescriptor = {
     },
     subtitleField: "server",
     quote: { open: "[", close: "]", escape: "]]" },
+    dialect: "tsql",
     defaultCapabilities: {
       sql: true,
       search: false,
@@ -80,14 +81,14 @@ export const MSSQL_ENGINE: EngineDescriptor = {
   // adapter, so every auth type works (Entra included). listAllColumns is an MssqlAdapter method,
   // not part of the engine-agnostic DatabaseAdapter, so the structural cast lives here.
   loadLsp: async (adapter, send) => {
-    const { MssqlLspServer } = await import("../lsp/mssqlLsp");
+    const { SqlLspServer } = await import("../lsp/sqlLsp");
     const source = adapter as typeof adapter & {
       listAllColumns(): Promise<Array<{ schema: string; table: string; column: string; type: string; isPrimaryKey: boolean }>>;
     };
-    return new MssqlLspServer(
+    return new SqlLspServer(
       { listObjects: () => adapter.listObjects(), listAllColumns: () => source.listAllColumns() },
       send as never,
-      TSQL_KEYWORDS,
+      { dialect: TSQL_DIALECT, keywords: TSQL_KEYWORDS },
     );
   },
   agentProse: {

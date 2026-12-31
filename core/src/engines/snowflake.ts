@@ -51,6 +51,7 @@ export const SNOWFLAKE_ENGINE: EngineDescriptor = {
     },
     subtitleField: "account",
     quote: { open: '"', close: '"', escape: '""' },
+    dialect: "snowflake",
     // Traces: BASED-AGENT-SURFACE-VARIANT — indexIntrospect is false because Snowflake has no
     // user-defined indexes. get_indexes is therefore ABSENT from the surface rather than present
     // and answering a question the engine cannot answer.
@@ -84,14 +85,14 @@ export const SNOWFLAKE_ENGINE: EngineDescriptor = {
   // neutral — with Snowflake's keyword list instead of T-SQL's, so the editor never suggests TOP
   // or GETDATE on a connection that rejects them.
   loadLsp: async (adapter, send) => {
-    const { MssqlLspServer } = await import("../lsp/mssqlLsp");
+    const { SqlLspServer } = await import("../lsp/sqlLsp");
     const source = adapter as typeof adapter & {
       listAllColumns(): Promise<Array<{ schema: string; table: string; column: string; type: string; isPrimaryKey: boolean }>>;
     };
-    return new MssqlLspServer(
+    return new SqlLspServer(
       { listObjects: () => adapter.listObjects(), listAllColumns: () => source.listAllColumns() },
       send as never,
-      SNOWFLAKE_KEYWORDS,
+      { dialect: SNOWFLAKE_DIALECT, keywords: SNOWFLAKE_KEYWORDS },
     );
   },
   agentProse: {

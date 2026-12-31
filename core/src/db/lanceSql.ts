@@ -8,7 +8,8 @@
 import { readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { duckErrorPosition, statementStarts } from "./errorLine";
+import { splitStatements } from "@based/sql";
+import { duckErrorPosition } from "./errorLine";
 import { RowCollector } from "./rowcap";
 import { serializeLanceValue } from "./lanceSerialize";
 import { serializeValue } from "./serialize";
@@ -187,7 +188,7 @@ export class LanceSqlBridge {
         if (profilePath) await this.enableProfiling(conn, profilePath);
         const extracted = await conn.extractStatements(sqlText);
         statementCount = extracted.count;
-        const starts = statementStarts(sqlText);
+        const starts = splitStatements(sqlText, "duckdb");
         const startOf = (i: number) => (starts.length === extracted.count ? starts[i] : undefined);
         for (let i = 0; i < extracted.count; i++) {
           if (cancelled) break;

@@ -8,8 +8,11 @@
 // what its namespaces are CALLED will live in the engine descriptor. Keep those apart — conflating
 // them is what produced the mssql-vs-everything-else branches this replaces.
 
+import type { DialectId } from "@based/sql";
+
 export interface SqlDialect {
-  id: string;
+  /** Also picks the lexing rules in @based/sql. */
+  id: DialectId;
   /** Agent-facing name of the dialect, e.g. "T-SQL". Used verbatim in tool descriptions. */
   name: string;
   /** Strict-guarded quoting for the write path. Throws on anything outside the safe charset —

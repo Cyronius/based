@@ -6,7 +6,6 @@ export { startServer, type ServerOptions, type RunningServer } from "./server";
 export { serializeLanceValue } from "./db/lanceSerialize";
 export { encodeVectorSample, decodeVectorSample } from "./db/vectorWire";
 export { createAdapter, engineOf, testConnection } from "./db/adapterFactory";
-export { splitBatches, splitBatchesWithLines } from "./db/batch";
 export { serializeValue, serializeRow, formatSqlDate } from "./db/serialize";
 export { buildEditCommands, quoteIdent, qualified, type TableChangeSet, type EditColumnMeta } from "./db/tableEdit";
 export { isRetryableError, withReconnect, MAX_RECONNECT_ATTEMPTS } from "./db/retry";
@@ -40,7 +39,6 @@ export { AiProfileStore, type AiProfile, type AiProfileInput } from "./storage/a
 export { resolveEmbeddingProfile, resolveRerankerProfile } from "./db/searchProfileResolve";
 export { embedQuery } from "./db/embeddings";
 export { rerank, parseCohereRerankResults, scoreFromTopLogprobs, type RerankResult } from "./db/reranker";
-export { isReadOnly, firstKeyword, stripCommentsAndStrings } from "./db/classify";
 export { wrapBatch, skipsWrap } from "./db/planWrap";
 export {
   scriptObject,

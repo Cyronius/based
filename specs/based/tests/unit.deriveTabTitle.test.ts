@@ -2,7 +2,9 @@
 // Pure derivation of a query-tab title ("verb object") from SQL text — the tokenizing
 // alternative to an AST walk, since T-SQL parsers choke on APPLY/hints/temp tables.
 import { describe, it, expect } from "bun:test";
-import { deriveTabTitle } from "../../../ui/src/lib/deriveTabTitle";
+import { deriveTabTitle as derive } from "../../../ui/src/lib/deriveTabTitle";
+
+const deriveTabTitle = (sql: string) => derive(sql, "tsql");
 
 describe("BASED-TAB-AUTONAME-DERIVE: deriveTabTitle", () => {
   it("names a SELECT from the first depth-0 FROM identifier, last dotted segment", () => {

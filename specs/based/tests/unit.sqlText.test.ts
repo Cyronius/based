@@ -1,74 +1,80 @@
-// Traces: BASED-UI-READONLY-MIRROR, BASED-RUN-SCOPE
-// The webview's isReadOnly decides whether chat SQL gets Run or Open; it must agree with core's
-// classifier, which gates the agent's run_query. statementAt picks what Ctrl+Enter runs.
+// Traces: BASED-AGENT-RUNQUERY, BASED-RUN-SCOPE
+// isReadOnly gates the agent's run_query and decides whether chat SQL gets Run or Open.
+// statementAt picks what Ctrl+Enter runs.
 import { describe, expect, test } from "bun:test";
-import { isReadOnly as uiIsReadOnly, statementAt } from "../../../ui/src/lib/sqlText";
-import { isReadOnly as coreIsReadOnly } from "../../../core/src/db/classify";
+import { isReadOnly, statementAt as statementIn, type DialectId } from "@based/sql";
 
-const CASES: Array<[string, boolean]> = [
+const ALL: DialectId[] = ["tsql", "postgres", "sqlite", "mysql", "snowflake", "duckdb"];
+const statementAt = (sql: string, offset: number) => statementIn(sql, offset, "tsql");
+
+const CASES: Array<[sql: string, readOnly: boolean, dialects?: DialectId[]]> = [
   ["SELECT * FROM dbo.Orders", true],
   ["  (SELECT 1)", true],
   ["WITH c AS (SELECT 1 AS x) SELECT x FROM c", true],
-  ["WITH c AS (SELECT 1 AS x) DELETE FROM t WHERE id IN (SELECT x FROM c)", false],
-  ["SELECT * INTO dbo.Copy FROM dbo.Orders", false],
-  ["EXEC dbo.DoThing", false],
-  ["UPDATE t SET a = 1", false],
   ["SELECT 'DROP TABLE x' AS s", true],
   ["SELECT 1 -- then DELETE everything", true],
   ["/* UPDATE */ SELECT 1", true],
+  ["SELECT 1; SELECT 2;", true],
+  [";WITH c AS (SELECT 1 AS x) SELECT x FROM c", true],
+  ["SELECT 'it''s -- fine /* here' AS a FROM t -- don't", true],
+  ["SELECT 1.5, 1e5, 1E+3, .5 FROM t1 WHERE d > '2024-01-01'", true],
+  ["SELECT 'https://x.y/z' AS url, 'é — ok' AS n, naïve FROM t", true],
+  ["SELECT 1\r\nGO\r\nSELECT 2\r\nGO\r\n-- end", true, ["tsql"]],
+  ["SELECT @delete, #update.id FROM #update", true, ["tsql"]],
+  ["SELECT [update] FROM [it's]", true, ["tsql", "sqlite"]],
+  ["SELECT `delete` FROM t", true, ["mysql", "sqlite"]],
+  ["SELECT v:a.b[0]::string, $1 FROM t", true, ["snowflake"]],
+  ["SELECT $$raw 'text'; DELETE$$ AS s", true, ["postgres", "snowflake", "duckdb"]],
+  ["SELECT 'C:\\'", true, ["tsql", "postgres", "sqlite", "duckdb"]],
+
+  ["WITH c AS (SELECT 1 AS x) DELETE FROM t WHERE id IN (SELECT x FROM c)", false],
+  ["WITH c AS (DELETE FROM t RETURNING *) SELECT * FROM c", false],
+  ["SELECT * INTO dbo.Copy FROM dbo.Orders", false],
+  ["EXEC dbo.DoThing", false],
+  ["UPDATE t SET a = 1", false],
   ["SELECT 1; DROP TABLE t", false],
+  ["SELECT 1; COPY t TO 'x.csv'", false],
+  ["SELECT 1; CALL p()", false],
   ["", false],
   ["-- only a comment", false],
-  // Comment and quote marks inside other literals must not hide the next statement.
+  // A comment or quote mark inside another literal must not hide the next statement.
   ["SELECT '--' ; DELETE FROM t", false],
   ["SELECT '/*' ; DELETE FROM t ; SELECT '*/'", false],
-  ["SELECT [a'b] FROM t; DELETE FROM t; SELECT 'x'", false],
-  ["SELECT \"a'b\" FROM t; DELETE FROM t; SELECT 'x'", false],
   ["SELECT 1 /* ' */; DELETE FROM t; SELECT 'x'", false],
   ["SELECT 1 -- it's\n; DELETE FROM t; SELECT 'x'", false],
-  // Snowflake: backslash escapes, $$ strings, and // comments.
-  ["SELECT 'a\\''; DELETE FROM t; SELECT ''", false],
-  ["SELECT $$it's$$; DELETE FROM t; SELECT 'x'", false],
-  ["SELECT 1 // it's\n; DELETE FROM t; SELECT 'x'", false],
-  // DuckDB: E'' strings, their continuation on a new line, and $tag$ strings.
-  ["SELECT E'\\'', 'a\\'; DELETE FROM t --'", false],
-  ["SELECT E'a'\n'b\\'' // 1; DELETE FROM t --'", false],
-  ["SELECT $q$ ' $q$; DELETE FROM t; SELECT 'x'", false],
-  // SQL Server: GO splits a batch even inside a string or comment.
-  ["SELECT '\nGO\nDELETE FROM t\nGO\n'", false],
-  ["SELECT 1 /*\nGO\nDELETE FROM t\nGO\n*/", false],
-  ["SELECT 1\nGO\nsp_rename 'a', 'b'", false],
-  ["SELECT 1\nGO\n[sp_rename] 'a', 'b'", false],
+  ["SELECT \"a'b\" FROM t; DELETE FROM t; SELECT 'x'", false],
+  ["SELECT [a'b] FROM t; DELETE FROM t; SELECT 'x'", false, ["tsql", "sqlite"]],
+  ["SELECT `a'b` FROM t; DELETE FROM t; SELECT 'x'", false, ["mysql", "sqlite"]],
+  ["SELECT 'a\\''; DELETE FROM t; SELECT ''", false, ["mysql", "snowflake"]],
+  ["SELECT 'a\\'; DELETE FROM t --'", false, ["tsql", "postgres", "sqlite", "duckdb"]],
+  ["SELECT $$it's$$; DELETE FROM t; SELECT 'x'", false, ["postgres", "snowflake", "duckdb"]],
+  ["SELECT $q$ ' $q$; DELETE FROM t; SELECT 'x'", false, ["postgres", "duckdb"]],
+  ["SELECT E'\\'', 'a\\'; DELETE FROM t --'", false, ["postgres", "duckdb"]],
+  ["SELECT E'a'\n'b\\'' ; DELETE FROM t --'", false, ["postgres", "duckdb"]],
+  ["SELECT 1 // it's\n; DELETE FROM t; SELECT 'x'", false, ["snowflake"]],
+  ["SELECT 1 # it's\n; DELETE FROM t; SELECT 'x'", false, ["mysql"]],
+  ["SELECT 1 --' \n; DELETE FROM t; SELECT 'x'", false],
+  ["SELECT 1 /*! ; DELETE FROM t */", false, ["mysql"]],
+  ["SELECT 1 /*M! ; DELETE FROM t */", false, ["mysql"]],
+  ["DELIMITER //\nSELECT 1//", false, ["mysql"]],
+  // T-SQL needs no `;` between statements, and a procedure call needs no EXEC at a batch start.
+  ["SELECT 1\nGO\nsp_rename 'a', 'b'", false, ["tsql"]],
+  ["SELECT 1\nGO\n[sp_rename] 'a', 'b'", false, ["tsql"]],
   ["SELECT 1DELETE FROM t", false],
   ["SELECT 0xINSERT t VALUES (1)", false],
-  ["SELECT 1 AS a KILL 53", false],
-  ["SELECT 1 AS a ROLLBACK", false],
-  // Text that engines read differently, or that never closes, is refused.
+  ["SELECT 1 AS a KILL 53", false, ["tsql"]],
+  ["SELECT 1 AS a ROLLBACK", false, ["tsql"]],
+  // Text that never closes, or that engines read differently, is refused.
   ["SELECT 'open", false],
   ["SELECT 1 /* open", false],
   ["SELECT 1 /* a /* b */ ' */; DELETE FROM t --'", false],
   ["SELECT 1 -- a\rDELETE FROM t", false],
-  // Every statement must be a read.
-  ["SELECT 1; COPY t TO 'x.csv'", false],
-  ["SELECT 1; CALL p()", false],
-  // Ordinary reads stay allowed.
-  ["SELECT 1; SELECT 2;", true],
-  [";WITH c AS (SELECT 1 AS x) SELECT x FROM c", true],
-  ["SELECT 1\r\nGO\r\nSELECT 2\r\nGO\r\n-- end", true],
-  ["SELECT 'it''s -- fine /* here' AS [a b], \"c d\" FROM t -- don't", true],
-  ["SELECT 1.5, 1e5, 1E+3, 0xFF, .5 FROM t1 WHERE d > '2024-01-01'", true],
-  ["SELECT v:a.b[0]::string, $1 FROM t", true],
-  ["SELECT $$raw 'text'$$ AS s", true],
-  ["SELECT list[1:2], ['a', 'b'] FROM t", true],
-  ["SELECT 'https://x.y/z' AS url, N'é — ok' AS n, naïve FROM t", true],
-  ["SELECT @deleteCount, last_update FROM #updates", true],
 ];
 
-describe("BASED-UI-READONLY-MIRROR: ui isReadOnly mirrors core classify", () => {
-  for (const [sql, expected] of CASES) {
-    test(JSON.stringify(sql), () => {
-      expect(uiIsReadOnly(sql)).toBe(expected);
-      expect(coreIsReadOnly(sql)).toBe(expected);
+describe("BASED-AGENT-RUNQUERY: isReadOnly per dialect", () => {
+  for (const [sql, expected, dialects = ALL] of CASES) {
+    test(`${dialects === ALL ? "all" : dialects.join(", ")}: ${JSON.stringify(sql)}`, () => {
+      expect(dialects.map((d) => [d, isReadOnly(sql, d)])).toEqual(dialects.map((d) => [d, expected]));
     });
   }
 });

@@ -57,7 +57,6 @@ import { mapDbMessagesToAgui } from "./agent/threadMessages";
 import { transcriptMarkdown } from "./agent/transcript";
 import { AgentInstructionsStore } from "./agent/instructionsStore";
 import { collectQuery } from "./agent/runSql";
-import { isReadOnly } from "./db/classify";
 import type {
   ColumnInfo,
   ConnectionInput,

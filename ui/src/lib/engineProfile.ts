@@ -2,6 +2,7 @@
 // Reading a connection through its engine's served profile. Every helper here replaces a place the
 // UI used to compare an engine id or index a hardcoded Record<AuthType, string> — both of which
 // silently produce wrong output (or `undefined`) for an engine added after they were written.
+import type { DialectId } from "@based/sql";
 import { engineOf, type ConnectionConfig, type EngineProfile } from "../api/types";
 
 export function profileFor(conn: { engine?: string }, profiles: EngineProfile[]): EngineProfile | undefined {
@@ -18,6 +19,12 @@ export function authLabel(conn: ConnectionConfig, profiles: EngineProfile[]): st
 export function connTarget(conn: ConnectionConfig, profiles: EngineProfile[]): string {
   const profile = profileFor(conn, profiles);
   return String(conn.settings?.[profile?.subtitleField ?? "server"] ?? "") || conn.database || "";
+}
+
+/** The lexing rules for SQL text on the active connection. */
+export function activeDialect(s: { connections: ConnectionConfig[]; activeConnectionId: string | null; engines: EngineProfile[] }): DialectId {
+  const conn = s.connections.find((c) => c.id === s.activeConnectionId);
+  return (conn && profileFor(conn, s.engines)?.dialect) ?? "tsql";
 }
 
 /** Identifier quoting for SQL the UI generates itself. Falls back to double quotes, which is the

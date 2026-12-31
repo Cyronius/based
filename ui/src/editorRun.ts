@@ -4,7 +4,8 @@
 // key handler and the toolbar can read the selection of an editor that does not have focus.
 import type * as monaco from "monaco-editor";
 import { useStore } from "./store";
-import { statementAt } from "./lib/sqlText";
+import { statementAt } from "@based/sql";
+import { activeDialect } from "./lib/engineProfile";
 
 const editors = new Map<string, monaco.editor.IStandaloneCodeEditor>();
 
@@ -43,7 +44,7 @@ export function runFromEditor(tabId: string, scope: "all" | "statement"): void {
   if (scope === "statement") {
     const text = model.getValue();
     const position = editor.getPosition();
-    const span = position ? statementAt(text, model.getOffsetAt(position)) : null;
+    const span = position ? statementAt(text, model.getOffsetAt(position), activeDialect(store)) : null;
     if (span && text.slice(span.start, span.end).trim() !== text.trim()) {
       const start = model.getPositionAt(span.start);
       const end = model.getPositionAt(span.end);

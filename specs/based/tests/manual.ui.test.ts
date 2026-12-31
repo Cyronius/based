@@ -111,7 +111,7 @@ describe.skip("BASED-LANCE-SQL-GATING: manual verification", () => {
 // Verification: manual — an Entra-auth MSSQL connection now gets schema-aware completions in the
 // editor (previously the degraded word-based path); a sql-login connection behaves identically
 // (one code path); the integration + unit coverage lives in integration.lsp.test.ts /
-// unit.mssqlLspContext.test.ts.
+// unit.sqlLspContext.test.ts.
 describe.skip("BASED-LSP-MSSQL-NATIVE: manual verification", () => {
   it.todo("see spec.md procedure");
 });

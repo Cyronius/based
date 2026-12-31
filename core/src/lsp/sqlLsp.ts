@@ -1,5 +1,5 @@
-// Traces: BASED-LSP-MSSQL-NATIVE
-// In-house language server for SQL Server, replacing the external sqls bridge. Everything is
+// Traces: BASED-LSP-MSSQL-NATIVE, BASED-SQL-LEX
+// In-house language server for the catalog-backed SQL engines. Everything is
 // sourced from the session's LIVE authenticated adapter (listObjects + a bulk column query), so
 // every auth type works — including Entra, which sqls' DSN model never could — with no external
 // binary, no download, no password-embedding DSN. Deliberately heuristic (sqls-grade, not a
@@ -16,8 +16,9 @@ import {
   type JsonRpcRequest,
   type Position,
 } from "./protocol";
+import { isTrivia, keywordOf, lex, nameOf, type DialectId, type Token } from "@based/sql";
 import { offsetAt } from "./duckdbLsp";
-import { TSQL_KEYWORDS } from "./keywords";
+import type { SqlDialect } from "../db/dialect";
 import type { DbObject } from "../db/types";
 
 const CATALOG_CACHE_MS = 5_000;
@@ -28,7 +29,7 @@ const CATALOG_CACHE_MS = 5_000;
 
 /** Catalog sources the server needs from the adapter — a structural seam (like the Lance
  *  requireSqlBridge cast) so DatabaseAdapter stays clean of LSP plumbing. */
-export interface MssqlCatalogSource {
+export interface SqlCatalogSource {
   listObjects(): Promise<DbObject[]>;
   listAllColumns(): Promise<Array<{ schema: string; table: string; column: string; type: string; isPrimaryKey: boolean }>>;
 }
@@ -44,71 +45,73 @@ export type CompletionContext =
   | { kind: "object"; partial?: string }
   | { kind: "procedure"; partial?: string }
   | { kind: "member"; owner: string; partial?: string }
-  | { kind: "general"; partial?: string };
+  | { kind: "general"; partial?: string }
+  /** Inside a string or a comment. */
+  | { kind: "none" };
 
-const OBJECT_LEADERS = /\b(from|join|apply|update|into|truncate\s+table)\s+$/i;
-const PROC_LEADERS = /\b(exec|execute)\s+$/i;
+const OBJECT_LEADERS = new Set(["FROM", "JOIN", "APPLY", "UPDATE", "INTO"]);
+const PROC_LEADERS = new Set(["EXEC", "EXECUTE", "CALL"]);
 
 /** Classify the completion position from the text before the cursor. Heuristic by design. */
-export function completionContext(prefix: string): CompletionContext {
-  // Peel a trailing partial word so "FROM cust" classifies like "FROM " with partial "cust".
-  const m = /^([\s\S]*?)([\w$]*)$/.exec(prefix)!;
-  const before = m[1]!;
-  const partial = m[2]!;
+export function completionContext(prefix: string, dialect: DialectId): CompletionContext {
+  const all = lex(prefix, dialect);
+  const last = all.at(-1);
+  if (last?.kind === "string" && last.unclosed) return { kind: "none" };
+  if (last?.kind === "comment" && (last.unclosed || !last.text.startsWith("/*"))) return { kind: "none" };
+  const partial = last?.kind === "word" || last?.kind === "number" ? last.text : "";
+  const before = all.filter((t) => !isTrivia(t));
+  // An unclosed quoted name is the word being typed.
+  if (partial || (last?.kind === "ident" && last.unclosed)) before.pop();
   const withPartial = <T extends CompletionContext>(ctx: T): T => (partial ? { ...ctx, partial } : ctx);
 
-  const dotted = /(\[([^\]]+)\]|[\w$]+)\.\s*$/.exec(before.slice(-140));
-  if (dotted) return withPartial({ kind: "member", owner: dotted[2] ?? dotted[1]! });
-
-  if (OBJECT_LEADERS.test(before)) return withPartial({ kind: "object" });
-  if (PROC_LEADERS.test(before)) return withPartial({ kind: "procedure" });
+  const [owner, lead] = [before.at(-2), before.at(-1)];
+  if (lead?.text === "." && (owner?.kind === "word" || owner?.kind === "ident")) return withPartial({ kind: "member", owner: nameOf(owner) });
+  const word = keywordOf(lead);
+  if (OBJECT_LEADERS.has(word) || (word === "TABLE" && keywordOf(owner) === "TRUNCATE")) return withPartial({ kind: "object" });
+  if (PROC_LEADERS.has(word)) return withPartial({ kind: "procedure" });
   return withPartial({ kind: "general" });
 }
 
 const KEYWORDS_NOT_ALIASES = new Set([
-  "where", "on", "join", "inner", "left", "right", "full", "cross", "outer", "group", "order",
-  "having", "union", "except", "intersect", "as", "set", "select", "with", "apply", "pivot",
-  "unpivot", "for", "option", "and", "or", "not", "values", "output", "when", "then", "else",
-  "end", "case", "asc", "desc", "top", "distinct", "into", "from", "update", "delete", "insert",
+  "WHERE", "ON", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "OUTER", "GROUP", "ORDER",
+  "HAVING", "UNION", "EXCEPT", "INTERSECT", "AS", "SET", "SELECT", "WITH", "APPLY", "PIVOT",
+  "UNPIVOT", "FOR", "OPTION", "AND", "OR", "NOT", "VALUES", "OUTPUT", "WHEN", "THEN", "ELSE",
+  "END", "CASE", "ASC", "DESC", "TOP", "DISTINCT", "INTO", "FROM", "UPDATE", "DELETE", "INSERT",
+  "LIMIT", "OFFSET", "FETCH", "USING", "NATURAL", "QUALIFY", "WINDOW", "RETURNING", "LATERAL", "GO",
 ]);
+const TABLE_LEADERS = new Set(["FROM", "JOIN", "APPLY", "UPDATE"]);
 
 /** Resolve table aliases (and bare table names) from the whole document: FROM/JOIN/APPLY/UPDATE
- *  targets, `AS` or bare alias form, bracket-quoted names included. */
-export function resolveAliases(doc: string): Map<string, { schema: string | null; name: string }> {
+ *  targets, `AS` or bare alias form, quoted names included. */
+export function resolveAliases(doc: string, dialect: DialectId): Map<string, { schema: string | null; name: string }> {
   const aliases = new Map<string, { schema: string | null; name: string }>();
-  const ident = String.raw`(?:\[[^\]]+\]|[\w$]+)`;
-  const re = new RegExp(
-    String.raw`\b(?:from|join|apply|update)\s+(${ident})(?:\s*\.\s*(${ident}))?(?:\s+(?:as\s+)?(${ident}))?`,
-    "gi",
-  );
-  const unbracket = (s: string) => (s.startsWith("[") ? s.slice(1, -1) : s);
-  for (const m of doc.matchAll(re)) {
-    const first = unbracket(m[1]!);
-    const second = m[2] ? unbracket(m[2]) : null;
-    const schema = second ? first : null;
-    const name = second ?? first;
-    const aliasRaw = m[3] ? unbracket(m[3]) : null;
-    const alias = aliasRaw && !KEYWORDS_NOT_ALIASES.has(aliasRaw.toLowerCase()) ? aliasRaw : null;
-    if (alias) aliases.set(alias, { schema, name });
+  const toks = lex(doc, dialect).filter((t) => !isTrivia(t));
+  const isName = (t: Token | undefined): t is Token => t?.kind === "word" || t?.kind === "ident";
+  for (let i = 0; i < toks.length; i++) {
+    if (!TABLE_LEADERS.has(keywordOf(toks[i])) || !isName(toks[i + 1])) continue;
+    const parts = [nameOf(toks[++i]!)];
+    while (toks[i + 1]?.text === "." && isName(toks[i + 2])) parts.push(nameOf(toks[(i += 2)]!));
+    const target = { schema: parts.at(-2) ?? null, name: parts.at(-1)! };
+    const at = keywordOf(toks[i + 1]) === "AS" ? i + 2 : i + 1;
+    const alias = toks[at];
+    if (isName(alias) && !KEYWORDS_NOT_ALIASES.has(keywordOf(alias))) aliases.set(nameOf(alias), target);
     // The bare table name also resolves to itself so `table.` completes without an alias.
-    if (!aliases.has(name)) aliases.set(name, { schema, name });
+    if (!aliases.has(target.name)) aliases.set(target.name, target);
   }
   return aliases;
 }
 
 // --- the server ---
 
-export class MssqlLspServer {
+export class SqlLspServer {
   private documents = new Map<string, string>();
   private catalog: { at: number; data: Catalog } | null = null;
   private disposed = false;
 
   constructor(
-    private readonly source: MssqlCatalogSource,
+    private readonly source: SqlCatalogSource,
     private readonly send: (message: JsonRpcMessage) => void,
-    /** The dialect's completion keywords. Defaults to T-SQL so existing callers are unchanged;
-     *  the engine registry passes Snowflake's or DuckDB's list for those connections. */
-    private readonly keywords: readonly string[] = TSQL_KEYWORDS,
+    private readonly engine: { dialect: SqlDialect; keywords: readonly string[] },
   ) {}
 
   onClientMessage(text: string): void {
@@ -143,7 +146,7 @@ export class MssqlLspServer {
               completionProvider: { triggerCharacters: [".", "[", " "] },
               hoverProvider: true,
             },
-            serverInfo: { name: "based-mssql-lsp" },
+            serverInfo: { name: "based-sql-lsp" },
           });
           return;
         case "shutdown":
@@ -196,7 +199,8 @@ export class MssqlLspServer {
     const doc = this.documents.get(params.textDocument.uri);
     if (doc == null) return { isIncomplete: false, items: [] };
     const prefix = doc.slice(0, offsetAt(doc, params.position));
-    const ctx = completionContext(prefix);
+    const ctx = completionContext(prefix, this.engine.dialect.id);
+    if (ctx.kind === "none") return { isIncomplete: false, items: [] };
 
     const items = new Map<string, CompletionItem>();
     const put = (item: CompletionItem) => {
@@ -206,12 +210,12 @@ export class MssqlLspServer {
     // A dead catalog (connection blip) degrades to keywords — never an error to the client.
     const catalog = await this.getCatalog().catch(() => null);
     if (!catalog) {
-      for (const k of this.keywords) put({ label: k, kind: CompletionItemKind.Keyword });
+      for (const k of this.engine.keywords) put({ label: k, kind: CompletionItemKind.Keyword });
       return { isIncomplete: false, items: [...items.values()] };
     }
 
     const putObject = (o: DbObject, sort: string) => {
-      const label = o.schema === "dbo" ? o.name : `${o.schema}.${o.name}`;
+      const label = o.schema === this.engine.dialect.defaultSchema ? o.name : `${o.schema}.${o.name}`;
       put({ label, kind: CompletionItemKind.Class, detail: `${o.type} — ${o.schema}.${o.name}`, sortText: `${sort}${label}` });
     };
 
@@ -230,7 +234,7 @@ export class MssqlLspServer {
         for (const o of catalog.objects.filter((o) => o.schema === owner)) {
           put({ label: o.name, kind: CompletionItemKind.Class, detail: `${o.type} — ${o.schema}.${o.name}` });
         }
-        const target = resolveAliases(doc).get(owner) ?? { schema: null, name: owner };
+        const target = resolveAliases(doc, this.engine.dialect.id).get(owner) ?? { schema: null, name: owner };
         for (const c of catalog.columns.filter(
           (c) => c.table === target.name && (target.schema == null || c.schema === target.schema),
         )) {
@@ -244,10 +248,10 @@ export class MssqlLspServer {
         break;
       }
       case "general": {
-        for (const k of this.keywords) put({ label: k, kind: CompletionItemKind.Keyword, sortText: `2${k}` });
+        for (const k of this.engine.keywords) put({ label: k, kind: CompletionItemKind.Keyword, sortText: `2${k}` });
         for (const o of catalog.objects.filter((o) => o.type === "table" || o.type === "view")) putObject(o, "1");
         // Columns of every object the document references — the useful narrow set, not the DB.
-        const referenced = resolveAliases(doc);
+        const referenced = resolveAliases(doc, this.engine.dialect.id);
         const wanted = new Set([...referenced.values()].map((t) => t.name));
         for (const c of catalog.columns.filter((c) => wanted.has(c.table))) {
           put({ label: c.column, kind: CompletionItemKind.Field, detail: `${c.type} — ${c.schema}.${c.table}`, sortText: `0${c.column}` });

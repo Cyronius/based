@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@based/core": "workspace:*",
+    "@based/sql": "workspace:*",
     "exceljs": "^4.4.0"
   },
   "devDependencies": {

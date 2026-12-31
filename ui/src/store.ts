@@ -37,7 +37,7 @@ import { deriveTabTitle } from "./lib/deriveTabTitle";
 import { popClosed, pushClosed } from "./lib/closedTabs";
 import { gridPendingCount } from "./lib/gridPending";
 import { resultSlots, type SlotError } from "./lib/resultSlots";
-import { profileFor, quoteIdent } from "./lib/engineProfile";
+import { activeDialect, profileFor, quoteIdent } from "./lib/engineProfile";
 import type {
   AiProfile,
   AiProfileInput,
@@ -1452,7 +1452,7 @@ export const useStore = create<AppState>((set, get) => {
                 // run, from the SQL that actually ran. Only default "Query N" titles qualify, so
                 // file-backed, manually renamed, and already-auto-named tabs are never touched.
                 if (chunk.status === "ok" && !t.filePath && /^Query \d+$/.test(t.title)) {
-                  const title = deriveTabTitle(sql);
+                  const title = deriveTabTitle(sql, activeDialect(get()));
                   if (title) patch({ title });
                 }
                 break;

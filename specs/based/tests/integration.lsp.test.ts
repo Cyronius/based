@@ -108,7 +108,9 @@ class TestLsp {
 // real dev-DB adapter over azure-cli auth: the exact configuration the old sqls bridge could
 // never serve (or test). Self-skips without the dev DB, like integration.mssql.
 import { MssqlAdapter } from "@based/core/mssql";
-import { MssqlLspServer } from "../../../core/src/lsp/mssqlLsp";
+import { SqlLspServer } from "../../../core/src/lsp/sqlLsp";
+import { TSQL_DIALECT } from "../../../core/src/db/dialect";
+import { TSQL_KEYWORDS } from "../../../core/src/lsp/keywords";
 import type { ConnectionConfig, JsonRpcMessage } from "@based/core";
 import { DEV_DB_AVAILABLE, devConnection, warnDevDbSkip } from "./_devDb";
 
@@ -120,9 +122,10 @@ dm("BASED-LSP-MSSQL-NATIVE: in-house server against the dev DB (Entra-token auth
   test("initialize, object/column completions, hover, JSON-RPC errors for unknown methods", async () => {
     const adapter = new MssqlAdapter(devCfg, () => null);
     const outbox: JsonRpcMessage[] = [];
-    const server = new MssqlLspServer(
+    const server = new SqlLspServer(
       { listObjects: () => adapter.listObjects(), listAllColumns: () => adapter.listAllColumns() },
       (m) => outbox.push(m),
+      { dialect: TSQL_DIALECT, keywords: TSQL_KEYWORDS },
     );
     const request = (id: number, method: string, params?: unknown) =>
       server.onClientMessage(JSON.stringify({ jsonrpc: "2.0", id, method, params }));

@@ -2,7 +2,9 @@
 // The approval card flags statements that change every row or remove data. A miss here is silent:
 // the card looks routine and the user approves a whole-table write.
 import { describe, expect, test } from "bun:test";
-import { describeStatements, isDestructive } from "../../../ui/src/lib/sqlText";
+import { describeStatements as describeIn, isDestructive } from "@based/sql";
+
+const describeStatements = (sql: string) => describeIn(sql, "tsql");
 
 describe("BASED-APPROVAL-RISK describeStatements", () => {
   test("UPDATE with and without WHERE", () => {
@@ -55,6 +57,19 @@ describe("BASED-APPROVAL-RISK describeStatements", () => {
     expect(describeStatements("DROP TABLE IF EXISTS dbo.Tmp")).toEqual([{ kind: "DROP", table: "dbo.Tmp", noWhere: false }]);
     expect(describeStatements("DELETE TOP (10) FROM q")).toEqual([{ kind: "DELETE", table: "q", noWhere: false }]);
     expect(describeStatements("UPDATE STATISTICS dbo.Orders")[0]!.kind).toBe("OTHER");
+  });
+
+  test("outside T-SQL a verb inside a statement is not a new statement", () => {
+    expect(describeIn("INSERT INTO t VALUES (1) ON CONFLICT (id) DO UPDATE SET a = 1", "postgres").map((x) => x.kind)).toEqual(["INSERT"]);
+    expect(describeIn("DELETE FROM t LIMIT 5", "mysql")).toEqual([{ kind: "DELETE", table: "t", noWhere: false }]);
+    expect(describeIn('UPDATE OR IGNORE "my t" SET a = 1', "sqlite")).toEqual([{ kind: "UPDATE", table: "my t", noWhere: true }]);
+  });
+
+  test("a CTE that writes is reported", () => {
+    expect(describeIn("WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d", "postgres")).toEqual([
+      { kind: "DELETE", table: "t", noWhere: true },
+      { kind: "SELECT", noWhere: false },
+    ]);
   });
 
   test("isDestructive", () => {

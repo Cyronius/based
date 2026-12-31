@@ -1,10 +1,11 @@
 # Development
 
-based is a Bun workspace with four packages:
+based is a Bun workspace with five packages:
 
 | Package | What it is |
 |---|---|
 | `core/` | Bun server. Every bit of logic and every secret lives here: engine adapters, the agent, the language servers, storage, import/export. REST + NDJSON query streaming + SSE + a WebSocket LSP endpoint on `127.0.0.1:<port>`, behind a per-launch bearer token. |
+| `sql/` | Pure TypeScript SQL text rules per dialect: lexer, statement split, read-only check. Core and ui both import it. |
 | `ui/` | React 19 + Vite + Tailwind webview. Talks only to core. |
 | `shell-tauri/` | Tauri 2 native window. Deliberately thin and disposable — it spawns core as a child process and points a window at it. The only shell: dev and release run the same one. |
 | `specs/` | Requirements (`specs/based/spec.md`) and the tests that verify them. |

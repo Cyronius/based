@@ -1,6 +1,8 @@
 // Traces: BASED-BATCH-GO
 import { describe, expect, test } from "bun:test";
-import { splitBatches, splitBatchesWithLines } from "@based/core";
+import { splitBatches as splitBatchesWithLines } from "@based/sql";
+
+const splitBatches = (sql: string) => splitBatchesWithLines(sql).map((b) => b.text);
 
 describe("BASED-BATCH-GO: GO batch splitting", () => {
   test("splits on GO lines", () => {
@@ -15,6 +17,11 @@ describe("BASED-BATCH-GO: GO batch splitting", () => {
   test("GO not alone on a line is not a separator", () => {
     expect(splitBatches("SELECT 'GO'")).toEqual(["SELECT 'GO'"]);
     expect(splitBatches("SELECT 1 GO")).toEqual(["SELECT 1 GO"]);
+  });
+
+  test("GO inside a string or a comment is not a separator", () => {
+    expect(splitBatches("SELECT '\nGO\n'")).toEqual(["SELECT '\nGO\n'"]);
+    expect(splitBatches("/*\nGO\n*/ SELECT 1\nGO\nSELECT 2")).toEqual(["/*\nGO\n*/ SELECT 1", "SELECT 2"]);
   });
 
   test("empty batches dropped", () => {

@@ -24,7 +24,7 @@ import type { AuditSink } from "../audit";
 import type { EmbeddingProfileStore } from "../../storage/embeddingProfiles";
 import type { RerankerProfileStore } from "../../storage/rerankerProfiles";
 import { catalog as skillCatalog, get as getSkill } from "../skills";
-import { isReadOnly } from "../../db/classify";
+import { isReadOnly } from "@based/sql";
 import { describeLanceSchema } from "../../db/lanceDescribe";
 import type { ScriptAction } from "../../db/scripter";
 import { scriptWithAdapter } from "../../db/scriptDispatch";
@@ -547,7 +547,7 @@ function runQueryTool(deps: ToolDeps, caps: EngineCapabilities, prose: EngineAge
     inputSchema: z.object({ sql: z.string().describe(sqlParam) }),
     execute: async ({ sql }) => {
       const adapter = deps.getAdapter();
-      if (!isReadOnly(sql)) {
+      if (!isReadOnly(sql, adapter.dialect.id)) {
         return {
           refused: true,
           reason: caps.write
@@ -628,7 +628,7 @@ function exportDataTool(deps: ToolDeps, caps: EngineCapabilities, prose: EngineA
       if ((sql == null) === (table == null)) {
         return { error: caps.sql ? "Provide exactly one of `sql` or `table`." : "Provide `table`." };
       }
-      if (sql != null && !isReadOnly(sql)) {
+      if (sql != null && !isReadOnly(sql, adapter.dialect.id)) {
         return { refused: true, reason: "export_data only exports read-only SELECT results; nothing was run." };
       }
       const ns = namespaceOf(caps, prose, args);

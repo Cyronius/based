@@ -108,7 +108,7 @@ No consumer shall select behaviour by comparing an engine id. In particular the 
 **Applies to:** based (core, ui)
 **Test category:** integration
 
-`GET /api/engines` shall return each engine's `EngineProfile`: id, label, `fields` (a `FieldSpec[]` describing the connection form), `authModes`, `namespace` (key, default, object nouns, tree grouping), `subtitleField`, identifier `quote` characters, and `defaultCapabilities`. The webview shall enumerate no engines of its own: the connection dialog renders from `fields` by `kind` alone, and `DbEngine`/`AuthType`/`ConnectionVariant` are opaque strings in `ui/src/api/types.ts`.
+`GET /api/engines` shall return each engine's `EngineProfile`: id, label, `fields` (a `FieldSpec[]` describing the connection form), `authModes`, `namespace` (key, default, object nouns, tree grouping), `subtitleField`, identifier `quote` characters, the lexing `dialect` (BASED-SQL-LEX), and `defaultCapabilities`. The webview shall enumerate no engines of its own: the connection dialog renders from `fields` by `kind` alone, and `DbEngine`/`AuthType`/`ConnectionVariant` are opaque strings in `ui/src/api/types.ts`.
 
 Field kinds are a closed set: `text`, `password`, `select`, `checkbox`, `directory`, `file`, `embedding-profile`, `reranker-profile`. Required-field validation, conditional visibility (`visibleWhen`), defaults, help text and per-auth-mode notes all come from the profile.
 
@@ -152,6 +152,25 @@ For a given table/view the adapter shall return columns with name, type name, ma
 - A known dev-DB table returns ≥1 column; its PK column reports `isPrimaryKey: true`
 - A varchar column reports its length; a nullable column reports `nullable: true`
 
+### BASED-SQL-LEX: One dialect-aware lexer for all SQL text
+**Applies to:** based (sql, core, ui)
+**Test category:** unit
+
+`@based/sql` (`sql/src`) is a pure TypeScript package that core and the webview both import. It holds
+one lexer and its rules as data (`LEX_RULES`) for T-SQL, Postgres, SQLite, MySQL, Snowflake, and
+DuckDB: quoted names, line and nested block comments, backslash escapes, `E'…'` strings, dollar
+quotes, `GO` lines, MySQL's `DELIMITER`, and `BEGIN … END` bodies. It is not a parser, so SQL that a
+grammar would reject still gives tokens. Statement splitting, the statement at the cursor, the
+read-only check, statement risk, tab titles, and completion context all read these tokens. No other
+code scans SQL text by hand. An engine picks its rules through `dialect` in its `EngineProfile`.
+
+**Acceptance criteria (`unit.sqlLex.test.ts`):**
+- The tokens of any text join back to exactly that text; the lexer never throws
+- `;` inside a string, quoted name, comment, or parentheses does not split a statement, in any dialect
+- Postgres `$tag$` and `BEGIN ATOMIC` bodies, SQLite trigger bodies, MySQL and Snowflake procedure bodies → one statement
+- `BEGIN;` and `END;` as SQLite transaction commands → separate statements
+- MySQL `DELIMITER $$` changes the terminator, and neither the command nor the delimiter is part of a statement
+
 ### BASED-BATCH-GO: Client-side GO batch splitting
 **Applies to:** based (core)
 **Test category:** unit
@@ -163,6 +182,7 @@ SQL text shall split into batches on lines containing only `GO` (case-insensitiv
 - `"SELECT 1\ngo  -- comment\nSELECT 2"` → 2 batches
 - `"SELECT 'GO'"` and `"SELECT 1 GO"` → 1 batch (GO not alone on a line)
 - `"SELECT 1\nGO\n\nGO"` → 1 batch
+- A `GO` line inside a string or a block comment → not a separator
 
 ### BASED-MULTI-RESULTSET: Multiple result sets per execution
 **Applies to:** based (core)
@@ -1025,8 +1045,8 @@ The agent `run_query` tool executes only read-only statements. A pure classifier
 **Acceptance criteria:**
 - `SELECT`/leading-CTE → read-only; `INSERT`/`UPDATE`/`DELETE`/`DROP`/`TRUNCATE`/`EXEC`/`MERGE`/`SELECT…INTO` → not (case/whitespace/comment/string-literal insensitive)
 - Every statement leads with `SELECT` or `WITH`, not only the first one: `SELECT 1; CALL p()` → not
-- A comment or quote mark inside a string, a quoted name, or a comment never hides the SQL after it: `SELECT '--' ; DELETE FROM t` → not. This holds under the quote and comment rules of SQL Server, Snowflake, and DuckDB
-- SQL Server text is judged per `GO` batch, split the same way as the adapter splits it
+- The check uses the connection's dialect (BASED-SQL-LEX). A comment or quote mark inside a string, a quoted name, or a comment never hides the SQL after it: `SELECT '--' ; DELETE FROM t` → not
+- On SQL Server each `GO` batch must lead with `SELECT` or `WITH`; MySQL's executable comments (`/*! … */`) → not
 - Text that never closes a quote or comment, nests a comment, or joins a word to a number (`1DELETE`) → not
 - `run_query` on a mutating statement returns `{ refused: true }` and never calls the adapter
 
@@ -1874,8 +1894,9 @@ return to their saved widths.
 
 A run sends the editor selection when one exists. With no selection, F5 and the toolbar Run send
 the whole tab, and Ctrl+Enter sends the statement at the cursor. `statementAt(sql, offset)`
-(`ui/src/lib/sqlText.ts`) splits at depth-0 `;` and at `GO` lines; strings, `[identifiers]`,
-comments, parentheses, and `BEGIN`/`CASE … END` blocks do not split (`BEGIN TRAN` opens no block).
+(`@based/sql`) splits by the rules of the connection's dialect (BASED-SQL-LEX): at depth-0 `;` and,
+on SQL Server, at `GO` lines. Strings, quoted names, comments, parentheses, and `BEGIN`/`CASE … END`
+blocks do not split (`BEGIN TRAN` opens no block).
 A cursor just past a `;`, or in spaces after it on the same line, belongs to that statement; a
 cursor on a blank stretch belongs to the next statement, or the previous one at the end of the
 text. When the statement is the whole text, the run is a whole-tab run. The text that ran flashes
@@ -1935,7 +1956,7 @@ repeat and confirm → they close and Ctrl+Shift+T restores them.
 **Applies to:** based (ui)
 **Test category:** unit
 
-A pure function `deriveTabTitle(sql)` (`ui/src/lib/deriveTabTitle.ts`) shall map SQL text to a deterministic tab title: `"{verb} {object}"` for the first statement (verb lowercased; object = last dotted segment of the target's name, brackets stripped), `"{verb}"` when no object is found, or `null` when the text has no leading keyword (empty / comments only). Derivation tokenizes rather than parses an AST — deliberately, so it never fails on valid T-SQL an AST parser can't handle — after stripping comments and string literals (mirroring `core/src/db/classify.ts`).
+A pure function `deriveTabTitle(sql)` (`ui/src/lib/deriveTabTitle.ts`) shall map SQL text to a deterministic tab title: `"{verb} {object}"` for the first statement (verb lowercased; object = last dotted segment of the target's name, brackets stripped), `"{verb}"` when no object is found, or `null` when the text has no leading keyword (empty / comments only). Derivation reads the tokens of BASED-SQL-LEX rather than parsing an AST — deliberately, so it never fails on valid SQL an AST parser can't handle.
 
 **Acceptance criteria:**
 - `SELECT c.Name FROM dbo.Customers c JOIN Orders o ON …` → `select Customers` (first depth-0 `FROM`; a `FROM` inside a subquery in the select list is ignored)
@@ -2630,29 +2651,12 @@ The MSSQL persona shall instruct the model to make the first line of every ```sq
 - All-comment fence → `firstLine` falls back to the raw first line
 - `MSSQL_PERSONA` contains the leading-comment instruction
 
-### BASED-UI-READONLY-MIRROR: Webview read-only classifier agrees with core
-**Applies to:** based (ui)
-**Test category:** unit
-
-`ui/src/lib/sqlText.ts` `isReadOnly` mirrors `core/src/db/classify.ts` `isReadOnly` (the webview
-never imports core): the same scanner and rules as BASED-AGENT-RUNQUERY. The chat Run gate
-(`BASED-CHAT-SQL-RUN-GATE`) depends on it, and a disagreement would be silent.
-
-**Acceptance criteria:** on one shared case table, both functions return the same value:
-- `SELECT …`, `(SELECT 1)`, a CTE followed by `SELECT` → true
-- CTE followed by `DELETE`, `SELECT … INTO`, `EXEC`, `UPDATE`, `SELECT 1; DROP TABLE t` → false
-- Mutating words only inside a string literal or a comment → true
-- `SELECT '--' ; DELETE FROM t`, and the same trick with each engine's quotes and comments → false
-- Empty text, comment-only text → false
-
-Unit coverage: `unit.sqlText.test.ts`.
-
 ### BASED-CHAT-SQL-RUN-GATE: Chat SQL that may write never runs on one click
 **Applies to:** based (ui)
 **Test category:** manual
 
-Each SQL block in a Capi answer offers **Insert** and one run action chosen by
-`BASED-UI-READONLY-MIRROR`. Read-only SQL gets **Run** (new tab, runs at once). Any other SQL gets
+Each SQL block in a Capi answer offers **Insert** and one run action chosen by the same
+`isReadOnly` check as the agent's `run_query` (`BASED-AGENT-RUNQUERY`). Read-only SQL gets **Run** (new tab, runs at once). Any other SQL gets
 **Open**: a new query tab with the SQL, not run, tooltip "Opens in a new tab without running —
 review, then F5". No confirmation dialog is shown.
 
@@ -2688,10 +2692,11 @@ The `run_mutation`, `import_csv`, and `create_table` cards share one frame:
 **Applies to:** based (ui)
 **Test category:** unit + manual
 
-`describeStatements(sql)` (`ui/src/lib/sqlText.ts`) returns one entry per statement: its kind
+`describeStatements(sql, dialect)` (`@based/sql`) returns one entry per statement: its kind
 (SELECT, INSERT, UPDATE, DELETE, MERGE, TRUNCATE, DROP, ALTER, CREATE, EXEC, or OTHER), the target
-object when it parses, and `noWhere` for an UPDATE or DELETE with no top-level WHERE and no TOP.
-Statements split at `;`, at GO lines, and at a new top-level verb with no separator; a WITH-led
+object when it parses, and `noWhere` for an UPDATE or DELETE with no top-level WHERE, TOP, or LIMIT.
+Statements split by the dialect's rules (BASED-SQL-LEX), and in T-SQL also at a new top-level verb
+with no separator. A CTE that writes gets its own entry; a WITH-led
 statement takes the first verb after its CTE list; MERGE, CREATE, and ALTER keep their inner verbs.
 Strings, comments, and parenthesized subqueries do not count.
 
@@ -2707,6 +2712,7 @@ when any statement is DROP, TRUNCATE, DELETE, or an UPDATE with no WHERE. There 
 - `INSERT …; GO UPDATE … WHERE … DELETE FROM c` → INSERT, UPDATE, DELETE (no WHERE)
 - `INSERT … SELECT`, a MERGE with UPDATE/DELETE branches, and `ALTER TABLE … DROP COLUMN` → one statement each
 - `TRUNCATE TABLE`, `DROP TABLE IF EXISTS`, `DELETE TOP (10)`, `UPDATE STATISTICS` → TRUNCATE, DROP, DELETE without the flag, OTHER
+- `INSERT … ON CONFLICT DO UPDATE` in Postgres → one INSERT; `WITH d AS (DELETE FROM t …) SELECT …` → DELETE and SELECT
 - `isDestructive` is true for DROP, TRUNCATE, any DELETE, and an UPDATE with no WHERE; false otherwise
 
 **Verification procedure (manual):** ask Capi to delete every row of a scratch table → the card
@@ -3663,7 +3669,7 @@ was rejected (its resolver/binder is a closed-source SMO binary, not in the repo
 **Test category:** integration (JSON-RPC against the dev DB via azure-cli auth — the thing sqls
 could never test) + unit (pure context/alias helpers) + manual (editor procedure)
 
-MSSQL sessions get LSP from an in-house server (`core/src/lsp/mssqlLsp.ts`) mirroring the DuckDB
+MSSQL sessions get LSP from an in-house server (`core/src/lsp/sqlLsp.ts`, shared with Snowflake) mirroring the DuckDB
 server's shape: full-document sync, UTF-16 positions, completion (trigger chars `.`, `[`, space)
 and hover, **no diagnostics v1** (duckdb precedent; the client degrades gracefully). Data comes
 from the session's **live authenticated adapter** — `listObjects()` plus a new bulk
@@ -3672,8 +3678,8 @@ type works, including Entra (the adapter already handles token refresh), and no 
 download, or DSN exists. Completion context is deliberately heuristic (sqls-grade, not a parser),
 implemented as exported pure functions: after `FROM`/`JOIN`/`APPLY`/`UPDATE`/`INTO`/`DELETE FROM`
 → objects (schema-qualified; `dbo` members also offered bare); after `schema.` → that schema's
-objects; after `alias.` or `table.` → that object's columns (alias resolution by regex over the
-whole document, bracket-quoted names included); after `EXEC`/`EXECUTE` → procedures; otherwise →
+objects; after `alias.` or `table.` → that object's columns (alias resolution over the tokens of the
+whole document, quoted names included); inside a string or a comment → nothing; after `EXEC`/`EXECUTE` → procedures; otherwise →
 T-SQL keywords + objects + columns of objects referenced in the document. Hover: table/view →
 markdown column list (PK-flagged); column → type + owning table. Crash/HTTP failures degrade to
 keyword-only completions, never an error to the client.

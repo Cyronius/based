@@ -17,7 +17,8 @@ import type { EngineCapabilities, MutationResult, TableColumn } from "../api/typ
 import { capiToolDefs, filterToolsByCapabilities } from "./capiToolDefs";
 import { useStore, type QueryTabState } from "../store";
 import { buildTabContext, serializeResultRows } from "./tabContext";
-import { describeStatements, isDestructive, type StatementInfo } from "../lib/sqlText";
+import { describeStatements, isDestructive, type StatementInfo } from "@based/sql";
+import { activeDialect } from "../lib/engineProfile";
 
 let pendingResolve: ((v: string) => void) | null = null;
 
@@ -155,7 +156,8 @@ function ApprovalCard({ args }: { args: { sql?: string; reason?: string } }) {
   const [outcome, setOutcome] = useState<string>("");
   const [failed, setFailed] = useState(false);
   const sql = args?.sql ?? "";
-  const statements = useMemo(() => describeStatements(sql), [sql]);
+  const dialect = useStore(activeDialect);
+  const statements = useMemo(() => describeStatements(sql, dialect), [sql, dialect]);
   const warnings = everyRowWarnings(statements);
 
   const approve = async () => {

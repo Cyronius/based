@@ -14,6 +14,7 @@
     "url": "https://github.com/Cyronius/based/issues"
   },
   "workspaces": [
+    "sql",
     "core",
     "ui",
     "shell-tauri",
@@ -27,7 +28,7 @@
     "package:linux": "bun run scripts/package-linux.ts",
     "shell": "bun run --cwd shell-tauri dev",
     "test": "bun run --cwd specs test",
-    "typecheck": "bun run --cwd core typecheck && bun run --cwd ui typecheck && bun run --cwd shell-tauri typecheck"
+    "typecheck": "bun run --cwd sql typecheck && bun run --cwd core typecheck && bun run --cwd ui typecheck && bun run --cwd shell-tauri typecheck"
   },
   "overrides": {
     "zod": "3.25.76"

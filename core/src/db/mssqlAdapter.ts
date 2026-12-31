@@ -1,6 +1,6 @@
 import sql from "mssql";
 import type { TokenCredential } from "@azure/identity";
-import { splitBatchesWithLines } from "./batch";
+import { splitBatches } from "@based/sql";
 import { settingBool, settingStr } from "./connectionSettings";
 import { TSQL_DIALECT, type SqlDialect } from "./dialect";
 import { createCredential, mintSqlToken, type SecretProvider } from "./entra";
@@ -803,7 +803,7 @@ export class MssqlAdapter implements DatabaseAdapter {
   }
 
   execute(sqlText: string, onChunk: (chunk: QueryChunk) => void, opts: ExecuteOptions = {}): QueryExecution {
-    const batches = splitBatchesWithLines(sqlText);
+    const batches = splitBatches(sqlText);
     let cancelled = false;
     let errored = false;
     let currentRequest: sql.Request | null = null;

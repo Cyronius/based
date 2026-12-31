@@ -86,6 +86,7 @@ export const LANCEDB_ENGINE: EngineDescriptor = {
     },
     subtitleField: "uri",
     quote: { open: '"', close: '"', escape: '""' },
+    dialect: "duckdb",
     defaultCapabilities: {
       sql: true,
       search: true,

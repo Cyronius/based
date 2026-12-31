@@ -1,6 +1,9 @@
 // Traces: BASED-LSP-MSSQL-NATIVE (pure context/alias helpers)
 import { describe, expect, test } from "bun:test";
-import { completionContext, resolveAliases } from "../../../core/src/lsp/mssqlLsp";
+import { completionContext as contextIn, resolveAliases as aliasesIn } from "../../../core/src/lsp/sqlLsp";
+
+const completionContext = (prefix: string) => contextIn(prefix, "tsql");
+const resolveAliases = (doc: string) => aliasesIn(doc, "tsql");
 
 describe("BASED-LSP-MSSQL-NATIVE: completionContext", () => {
   test("after FROM / JOIN / APPLY / UPDATE / INTO / DELETE FROM → objects", () => {
@@ -29,6 +32,18 @@ describe("BASED-LSP-MSSQL-NATIVE: completionContext", () => {
     expect(completionContext("SELECT t.na")).toEqual({ kind: "member", owner: "t", partial: "na" });
   });
 
+  test("no completion inside a string or a comment", () => {
+    expect(completionContext("SELECT 1 -- from ")).toEqual({ kind: "none" });
+    expect(completionContext("SELECT 1 /* from ")).toEqual({ kind: "none" });
+    expect(completionContext("SELECT 'from ")).toEqual({ kind: "none" });
+    expect(completionContext("SELECT 1 -- note\nFROM ")).toEqual({ kind: "object" });
+  });
+
+  test("each dialect's quoted names", () => {
+    expect(contextIn("SELECT `my t`.", "mysql")).toEqual({ kind: "member", owner: "my t" });
+    expect(contextIn('SELECT "my t".na', "postgres")).toEqual({ kind: "member", owner: "my t", partial: "na" });
+  });
+
   test("anything else → general", () => {
     expect(completionContext("SELECT ")).toEqual({ kind: "general" });
     expect(completionContext("")).toEqual({ kind: "general" });
@@ -55,6 +70,10 @@ describe("BASED-LSP-MSSQL-NATIVE: resolveAliases", () => {
     expect(aliases.has("where")).toBe(false);
     const up = resolveAliases("UPDATE t SET x = 1 FROM dbo.things t");
     expect(up.get("t")).toEqual({ schema: "dbo", name: "things" });
+  });
+
+  test("a FROM inside a comment or a string names no table", () => {
+    expect([...resolveAliases("SELECT '-- from a x' /* from b y */ FROM c z").keys()]).toEqual(["z", "c"]);
   });
 
   test("a bare table name maps to itself (table. completion without an alias)", () => {
