@@ -304,6 +304,35 @@ SQL errors (syntax, permissions, timeout, runtime) shall surface as error chunks
 - Cancelling a capture-enabled run does not leak `SET STATISTICS XML/IO/TIME ON` onto the pooled connection: a second query run afterward is completely clean (no plan chunks, no stray stats messages) — the very next query may carry one harmless echoed stats message (inherent SQL Server behavior: a statement executed while STATISTICS TIME is still on prints its own stats, even the OFF statement that turns it off)
 - A batch starting with `CREATE PROCEDURE` with `capturePlan`/`captureStats` requested still runs successfully and emits a "capture skipped" message rather than erroring
 
+### BASED-SQL-FORMAT: Format SQL
+**Applies to:** based (sql, ui)
+**Test category:** unit + manual
+
+**Format** in the query toolbar, Shift+Alt+F, and **Format SQL** in the editor's menu lay out the SQL of the tab. With
+a selection, only the queries that it touches change. The dialect is that of the connection.
+
+- Only the space between tokens can change (BASED-SQL-LEX). based takes the line breaks from `sql-formatter` and writes
+  the original tokens back, so keywords keep their case, and text in strings and comments stays as it is.
+- Only queries change: `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, and `CREATE TABLE`, also inside a procedure, a
+  trigger, or a view. Everything between them stays, with its indentation: `DECLARE`, `IF`, `BEGIN`, `EXEC`, `GO`.
+- On SQL Server a query also ends where a new statement starts on the next line, because `;` is optional.
+- A space can decide the meaning, so it stays where the user had it: MySQL's `count (*)`, a PostgreSQL operator such as
+  `+++`, and `- -1`.
+- A query that the library cannot read stays as written, and so does text past 500,000 characters. The Output panel names the lines.
+- One undo step takes the change back, and the cursor stays at the same token.
+
+**Acceptance criteria:**
+- For each dialect, the tokens before and after are equal, and a second run changes nothing
+- T-SQL: a procedure keeps `IF`, `BEGIN`, and `END`, and its queries are laid out at their own indentation
+- A line break inside a string does not change
+- A selection in the second query leaves the first one as it is
+- Text that is not valid SQL stays, and its line is in `skipped`
+
+**Verification procedure:**
+1. Type two queries and press Shift+Alt+F → both are laid out; Ctrl+Z takes it back in one step
+2. Put the cursor in a word and format → the cursor is still in that word
+3. Type `select from from where` and a valid query, then format → the Output panel names the first line
+
 ### BASED-CLIENT-STATS: Client statistics capture
 **Applies to:** based (core)
 **Test category:** integration
@@ -2829,6 +2858,7 @@ Pause/Break key so cancel is the macOS-conventional ⌘. instead.
 | F5 | F5 | Run the selection, or the whole query tab when nothing is selected (BASED-RUN-SCOPE) |
 | Ctrl+Enter | ⌘Enter | Run the selection, or the statement at the cursor (BASED-RUN-SCOPE) |
 | Ctrl+Break | ⌘. | Cancel the running query |
+| Shift+Alt+F | ⇧⌥F | In the editor: format the selection, or the whole query tab when nothing is selected (BASED-SQL-FORMAT) |
 | Ctrl+S | ⌘S | Save tab to `.sql` (overwrites in place when file-backed) |
 | Ctrl+Shift+S | ⇧⌘S | Save to a new `.sql` file |
 | Ctrl+O | ⌘O | Open a `.sql` file |

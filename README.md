@@ -605,6 +605,7 @@ set (SQL Server keeps counting the true total past that point; DuckDB/LanceDB si
 | Shortcut | Action |
 |---|---|
 | `F5` / `Ctrl+Enter` | Run the current query |
+| `Shift+Alt+F` | Format the selection, or the whole query tab |
 | `Ctrl+Break` | Cancel the running query |
 | `Ctrl+O` | Open a `.sql` file |
 | `Ctrl+S` | Save the current tab |

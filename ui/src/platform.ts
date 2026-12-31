@@ -25,6 +25,9 @@ export function accel(key: string): string {
  *  convention) stands in. */
 export const cancelLabel: string = isMac ? "⌘." : "Ctrl+Break";
 
+/** The formatter's key, the same as in VS Code. */
+export const formatLabel: string = isMac ? "⇧⌥F" : "Shift+Alt+F";
+
 export function isCancelChord(e: { key: string; ctrlKey: boolean; metaKey: boolean }): boolean {
   return isMac ? e.key === "." && e.metaKey : e.key === "Pause" && e.ctrlKey;
 }
