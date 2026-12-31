@@ -376,6 +376,9 @@ at once, joined by `GO`.
 the SQL for SQL Server, PostgreSQL, MySQL, MariaDB, or SQLite, and never runs it by itself. On SQLite, which cannot
 change a column in place, the script rebuilds the table and keeps its rules, triggers, and rows.
 
+**Copy to a connection…** copies tables to another saved connection, also to another engine: for example from SQL
+Server to SQLite, or from LanceDB to pgvector. You see the new types first. Each table is one transaction.
+
 **ER diagrams** are their own tab kind: a `dagre`-laid-out canvas with PK/FK glyphs on table nodes
 (capped around 25 columns with a "+N more"), FK edges that show a detail card on selection, and a
 schema-scope selector. Relations are fetched in one two-recordset batch — no N+1 query storm — and a

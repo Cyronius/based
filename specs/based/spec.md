@@ -1141,6 +1141,67 @@ says so and gives no SQL.
 6. Press "Discard changes" → the form shows the table as it is now
 7. On SQL Server or PostgreSQL, make a new table → the form offers the schemas
 
+## Copy tables between connections
+
+### BASED-TRANSFER: Copy tables to another connection
+**Applies to:** based (core)
+**Test category:** integration
+
+based copies one or more tables from the window's connection to any saved SQL Server, PostgreSQL, MySQL, MariaDB,
+or SQLite connection. The source can be any engine. The target opens only for the copy, so a window still has one
+connection.
+
+**Acceptance criteria:**
+- A new table gets the columns, NULL, the primary key, and the auto number. The next automatic number follows the
+  copied rows.
+- When the target has the table, the caller chooses: leave it, add the rows, or delete its rows first. Columns
+  match by name.
+- Each table is one transaction. A failed or cancelled copy leaves the target table as it was, and a new table
+  goes away again. A failed table does not stop the others.
+- The copy reads all rows before it changes the target. Above about 16 MB, the rows wait in a temporary file,
+  which based deletes afterwards.
+- Tables that others refer to come first.
+- A table cannot replace itself.
+
+### BASED-TRANSFER-TYPES: Types and values on another engine
+**Applies to:** based (core)
+**Test category:** integration
+
+Each column type maps to the nearest type of the target. The same engine keeps the declared type.
+
+**Acceptance criteria:**
+- Booleans, long integers, decimals, floats, text with quotes, line breaks, and emoji, dates, times, bytes, and
+  UUIDs arrive unchanged between every pair of engines.
+- SQL Server decimals and money keep every digit, and `datetimeoffset` keeps the moment. MySQL `float` keeps its
+  digits.
+- A vector becomes a `vector(n)` column where pgvector is installed, and JSON text elsewhere.
+- A type without a limit gets one in a key column on SQL Server and MySQL.
+- Where a value can lose something, the plan says so before the copy.
+
+### BASED-TRANSFER-PLAN: The plan before a copy
+**Applies to:** based (core)
+**Test category:** integration
+
+The plan names each target table, whether it exists, and the target column and type for each source column. It
+changes neither database.
+
+### BASED-TRANSFER-UI: The copy dialog
+**Applies to:** based (ui)
+**Test category:** manual
+
+"Copy to a connection…" in the explorer's menu opens a dialog for the selected tables and views. The user picks the
+connection, database, schema, names, and types. The copy then runs in the background, and the status bar shows the
+rows and a cancel button.
+
+**Verification procedure:**
+1. On SQLite, select two tables, then right-click → "Copy to a connection…" → pick a PostgreSQL connection
+2. Each table shows its columns with the new types; change one type, then press Copy
+3. The dialog closes, and the status bar counts the rows, then says "2 tables, … rows"
+4. Repeat → the dialog says that the tables exist, and Copy waits for another choice
+5. Choose "Delete their rows first…" → the button is red and says "Delete rows and copy"
+6. Copy a large table, then press ✕ in the status bar → the target has no new table
+7. Pick the window's own connection → the dialog asks for another name
+
 ## ER diagram (mssql only)
 
 ### BASED-RELATIONS: Bulk relations introspection

@@ -47,7 +47,7 @@ export function sanitizeExportFileName(name: string, format: ExportFormat): stri
   return trimmed.toLowerCase().endsWith(`.${format}`) ? trimmed : `${trimmed}.${format}`;
 }
 
-interface Sink {
+export interface Sink {
   start(columns: ColumnInfo[]): void;
   rows(rows: WireValue[][]): void;
 }
@@ -119,6 +119,14 @@ function wholeTableSql({ capabilities, dialect }: DatabaseAdapter, source: Table
   return `SELECT * FROM ${dialect.qualified(source.schema, source.table)}${order.length > 0 ? ` ORDER BY ${order.join(", ")}` : ""}`;
 }
 
+/** Returns true when the row cap cut the result. */
+export function readSource(adapter: DatabaseAdapter, source: ExportSource, sink: Sink, rowCap: number, opts: ExportOptions): Promise<boolean> {
+  const sql = source.kind === "sql" ? source.sql : wholeTableSql(adapter, source);
+  return sql !== null
+    ? readSql(adapter, sql, source.kind === "sql" ? (source.result ?? 0) : 0, sink, rowCap, opts)
+    : readPages(adapter, source as TableSource, sink, rowCap, opts);
+}
+
 export async function exportData(
   adapter: DatabaseAdapter,
   source: ExportSource,
@@ -156,11 +164,7 @@ export async function exportData(
     },
   };
   try {
-    const sql = source.kind === "sql" ? source.sql : wholeTableSql(adapter, source);
-    truncated =
-      sql !== null
-        ? await readSql(adapter, sql, source.kind === "sql" ? (source.result ?? 0) : 0, sink, rowCap, opts)
-        : await readPages(adapter, source as TableSource, sink, rowCap, opts);
+    truncated = await readSource(adapter, source, sink, rowCap, opts);
     note = await (writer as RowWriter | null)!.finish();
   } catch (err) {
     if (writer) {

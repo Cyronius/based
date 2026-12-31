@@ -64,6 +64,7 @@ export class InsertScript {
   constructor(
     private readonly target: InsertTarget,
     private readonly dialect: SqlDialect,
+    private readonly literal: (v: WireValue, type: string, dialect: SqlDialect) => string = sqlLiteral,
   ) {}
 
   private get identityInsert(): boolean {
@@ -80,7 +81,7 @@ export class InsertScript {
   }
 
   row(row: WireValue[]): string {
-    const values = `(${this.kept.map((i) => sqlLiteral(row[i]!, this.types[i]!, this.dialect)).join(", ")})`;
+    const values = `(${this.kept.map((i) => this.literal(row[i]!, this.types[i]!, this.dialect)).join(", ")})`;
     const full = this.pending.length === ROWS_PER_INSERT || (this.pending.length > 0 && this.chars + values.length > INSERT_CHARS);
     const out = full ? this.flush() : "";
     this.pending.push(values);

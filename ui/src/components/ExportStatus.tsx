@@ -3,7 +3,8 @@ import { useStore, type ExportJob } from "../store";
 import { plural } from "../lib/plural";
 import { IconButton } from "./IconButton";
 
-function text({ state, file, rows, message }: ExportJob): string {
+function text({ state, file, rows, message, copy }: ExportJob): string {
+  if (copy) return state === "running" ? `${copy.phase === "read" ? "Reading" : "Writing"} ${file} to ${copy.to} · ${plural(rows, "row")}` : `Copy to ${copy.to}: ${message}`;
   if (state === "choosing") return "Choose a file for the export…";
   if (state === "running") return `Exporting ${file} · ${plural(rows, "row")}`;
   if (state === "done") return `Saved ${file} · ${plural(rows, "row")}${message ? `. ${message}` : ""}`;
@@ -25,8 +26,8 @@ export function ExportStatus() {
           <IconButton
             size="sm"
             className="text-faint hover:text-paper"
-            title={running ? "Cancel export" : "Close"}
-            aria-label={running ? "Cancel export" : "Close"}
+            title={running ? (job.copy ? "Cancel copy" : "Cancel export") : "Close"}
+            aria-label={running ? (job.copy ? "Cancel copy" : "Cancel export") : "Close"}
             onClick={running ? job.cancel : () => dismiss(job.id)}
           >
             ✕

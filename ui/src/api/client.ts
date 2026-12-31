@@ -239,7 +239,11 @@ export async function streamFullExport(
   onChunk: (chunk: FullExportChunk) => void,
   signal: AbortSignal,
 ): Promise<void> {
-  const res = await fetch(apiUrl("/api/export/full"), {
+  await postNdjson("/api/export/full", body, onChunk, signal);
+}
+
+async function postNdjson<T>(path: string, body: unknown, onChunk: (chunk: T) => void, signal: AbortSignal): Promise<void> {
+  const res = await fetch(apiUrl(path), {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -250,6 +254,51 @@ export async function streamFullExport(
     throw new Error(error ?? `${res.status} ${res.statusText}`);
   }
   await readNdjson(res, onChunk);
+}
+
+// Traces: BASED-TRANSFER — mirrors core/src/transfer/transfer.ts
+export interface TransferRequest {
+  connectionId: string;
+  database?: string;
+  schema?: string;
+  tables: Array<{ schema: string; name: string; target: string; types?: Record<string, string> }>;
+  whenExists?: "skip" | "append" | "replace";
+}
+export interface TransferPlanTable {
+  schema: string;
+  name: string;
+  target: string;
+  exists: boolean;
+  columns: Array<{ name: string; sourceType: string; target: string | null; type: string; nullable: boolean; key: boolean; identity: boolean; note: string | null }>;
+  error: string | null;
+}
+export interface TransferPlan {
+  databases: string[];
+  database: string;
+  schemas: string[];
+  schema: string;
+  tables: TransferPlanTable[];
+}
+export interface TransferResult {
+  name: string;
+  target: string;
+  rows: number;
+  outcome: "copied" | "skipped" | "failed" | "cancelled";
+  error: string | null;
+}
+export type TransferChunk =
+  | { type: "progress"; name: string; phase: "read" | "write"; rows: number }
+  | { type: "table"; result: TransferResult }
+  | { type: "done" }
+  | { type: "error"; message: string };
+
+export function fetchTransferPlan(body: TransferRequest): Promise<TransferPlan> {
+  return api("/api/session/transfer/plan", { method: "POST", body: JSON.stringify(body) });
+}
+
+/** Aborting `signal` stops the copy; the table in progress goes back to its earlier state. */
+export function streamTransfer(body: TransferRequest, onChunk: (chunk: TransferChunk) => void, signal: AbortSignal): Promise<void> {
+  return postNdjson("/api/session/transfer/run", body, onChunk, signal);
 }
 
 /** Core's liveness probe, carrying the running build's version for the status bar. */

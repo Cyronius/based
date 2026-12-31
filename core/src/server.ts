@@ -46,6 +46,7 @@ import { runCsvImport, type CsvImportRequest } from "./import/csvImport";
 import { toCsv } from "./export/csv";
 import { writeXlsx } from "./export/xlsx";
 import { ExportCancelled, exportData, type ExportSource } from "./export/exportData";
+import { planTransfer, transferTables, type TransferTable, type WhenExists } from "./transfer/transfer";
 import { EXPORT_FORMATS, type ExportFormat } from "./export/rowWriter";
 import { isReadOnly } from "@based/sql";
 import { AiConfigStore, resolveModel, resolveExecutionDefaults, resolveAiTimeouts, type ProviderKind } from "./agent/provider";
@@ -1158,6 +1159,21 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       return fullExport(sid, body);
     }
 
+    // Traces: BASED-TRANSFER
+    if (path === "/api/session/transfer/plan" && method === "POST") {
+      const body = (await req.json()) as TransferBody;
+      return json(
+        await withTarget(sid, body, async (source, target, sameDatabase) => {
+          const databases = await target.listDatabases().catch(() => []);
+          const usual = target.dialect.defaultSchema;
+          const schemas = usual ? await target.listSchemas() : [];
+          const schema = !usual ? "" : body.schema && schemas.includes(body.schema) ? body.schema : schemas.includes(usual) ? usual : (schemas[0] ?? usual);
+          return { databases, database: target.database, schemas, schema, tables: await planTransfer(source, target, schema, body.tables, sameDatabase) };
+        }),
+      );
+    }
+    if (path === "/api/session/transfer/run" && method === "POST") return runTransfer(sid, (await req.json()) as TransferBody);
+
     // --- shell dialog relay ---
     // The Tauri shell subscribes here for the app's lifetime and answers each request with a real
     // native dialog (shell-tauri/src/main.rs). Token-authed like everything else; no sid — dialogs
@@ -1324,6 +1340,64 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
             const end = err instanceof ExportCancelled ? { type: "cancelled" } : { type: "error", message: err instanceof Error ? err.message : String(err) };
             send({ ...end, transaction: session?.transaction });
           })
+          .finally(() => {
+            if (!abort.signal.aborted) controller.close();
+          });
+      },
+      cancel: () => abort.abort(),
+    });
+    return new Response(stream, { headers: { "content-type": "application/x-ndjson" } });
+  }
+
+  // Traces: BASED-TRANSFER
+  interface TransferBody {
+    connectionId: string;
+    database?: string;
+    schema?: string;
+    tables: TransferTable[];
+    whenExists?: WhenExists;
+  }
+
+  /** Opens the target only for `work`; the window stays on its own connection. */
+  async function withTarget<T>(sid: string, body: TransferBody, work: (source: DatabaseAdapter, target: DatabaseAdapter, sameDatabase: boolean) => Promise<T>): Promise<T> {
+    const source = requireAdapter(sid);
+    const cfg = connections.get(body.connectionId);
+    if (!cfg) throw new Error("This connection no longer exists.");
+    const target = await createAdapter(cfg, getSecret, { database: body.database || cfg.database, hostKeys });
+    try {
+      await target.connect();
+      return await work(source, target, getSession(sid).connectionId === cfg.id && source.database === target.database);
+    } finally {
+      await target.disconnect().catch(() => {});
+    }
+  }
+
+  function runTransfer(sid: string, body: TransferBody): Response {
+    requireAdapter(sid);
+    const abort = new AbortController();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const send = (obj: unknown) => {
+          if (!abort.signal.aborted) controller.enqueue(encoder.encode(JSON.stringify(obj) + "\n"));
+        };
+        let sent = 0;
+        void withTarget(sid, body, (source, target, sameDatabase) =>
+          transferTables(source, target, body.schema ?? "", body.tables, {
+            whenExists: body.whenExists ?? "skip",
+            sameDatabase,
+            signal: abort.signal,
+            onProgress(p) {
+              if (performance.now() - sent < 250) return;
+              sent = performance.now();
+              send({ type: "progress", ...p });
+            },
+            onTable: (result) => send({ type: "table", result }),
+          }),
+        )
+          .then(
+            () => send({ type: "done" }),
+            (err) => send({ type: "error", message: err instanceof Error ? err.message : String(err) }),
+          )
           .finally(() => {
             if (!abort.signal.aborted) controller.close();
           });

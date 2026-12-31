@@ -146,6 +146,8 @@ export {
 } from "./agent/contextRecovery";
 export { describeLanceSchema } from "./db/lanceDescribe";
 export { buildLanceSchema, MAX_VECTOR_DIM, type LanceColumnSpec, type LanceSchemaLike } from "./db/lanceSchema";
+export { parentsFirst, planTransfer, transferTables, type TransferPlanTable, type TransferTable, type WhenExists } from "./transfer/transfer";
+export { meaningOf, transferLiteral, typeFor } from "./transfer/columnTypes";
 export { exportData, sanitizeExportFileName, EXPORT_ROW_CAP, ExportCancelled, type ExportSource, type ExportResult } from "./export/exportData";
 export { jsonKeys, type ExportFormat } from "./export/rowWriter";
 export { InsertScript, sqlLiteral } from "./export/insert";

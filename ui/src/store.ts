@@ -2,6 +2,9 @@ import { create } from "zustand";
 import {
   api,
   streamFullExport,
+  streamTransfer,
+  type TransferRequest,
+  type TransferResult,
   streamQuery,
   type FullExportFormat,
   type FullExportRequest,
@@ -84,6 +87,7 @@ import type {
 } from "./api/types";
 import { engineOf } from "./api/types";
 import { blankDesign, designChanged } from "./lib/tableDesign";
+import { transferOutcome } from "./lib/transfer";
 
 export interface ResultSetData {
   columns: ColumnInfo[];
@@ -100,6 +104,8 @@ export interface ExportJob {
   rows: number;
   state: "choosing" | "running" | "done" | "error";
   message?: string;
+  /** Set for a copy of tables to another connection. */
+  copy?: { to: string; phase: "read" | "write" };
   cancel: () => void;
 }
 
@@ -311,6 +317,10 @@ export interface AppState {
   dialog: DialogState;
   /** New Table dialog visibility (BASED-LANCE-CREATE-TABLE-UI). */
   newTableOpen: boolean;
+  /** The tables that the copy dialog is open for (BASED-TRANSFER). */
+  transferSource: Array<{ schema: string; name: string }> | null;
+  setTransferSource(tables: Array<{ schema: string; name: string }> | null): void;
+  startTransfer(request: TransferRequest, to: string): Promise<void>;
   rightRailOpen: boolean;
   banner: string | null;
   /** BASED-CONN-SWITCH-FAILURE: the last connect that failed, shown with Retry / Edit actions. */
@@ -925,6 +935,7 @@ export const useStore = create<AppState>((set, get) => {
     capiThreads: {},
     dialog: { mode: "closed" },
     newTableOpen: false,
+    transferSource: null,
     rightRailOpen: false,
     docsSection: null,
     banner: null,
@@ -1675,6 +1686,42 @@ export const useStore = create<AppState>((set, get) => {
         if (abort.signal.aborted) drop();
         else job({ state: "error", message: err instanceof Error ? err.message : String(err) });
       }
+    },
+
+    // Traces: BASED-TRANSFER
+    async startTransfer(request, to) {
+      const id = crypto.randomUUID();
+      const abort = new AbortController();
+      const connectionId = get().activeConnectionId;
+      const job = (p: Partial<ExportJob>) => set({ exports: get().exports.map((e) => (e.id === id ? { ...e, ...p } : e)) });
+      const drop = () => set({ exports: get().exports.filter((e) => e.id !== id) });
+      set({ exports: [...get().exports, { id, file: request.tables[0]!.name, rows: 0, state: "running", copy: { to, phase: "read" }, cancel: () => abort.abort() }] });
+      const tables: TransferResult[] = [];
+      let ended = false;
+      try {
+        await streamTransfer(
+          request,
+          (chunk) => {
+            if (chunk.type === "progress") return job({ file: chunk.name, rows: chunk.rows, copy: { to, phase: chunk.phase } });
+            if (chunk.type === "table") return void tables.push(chunk.result);
+            ended = true;
+            if (chunk.type === "error") return job({ state: "error", message: chunk.message });
+            job(transferOutcome(tables));
+            if (tables.every((t) => t.outcome === "copied")) setTimeout(drop, EXPORT_DONE_MS);
+          },
+          abort.signal,
+        );
+        if (!ended) job({ state: "error", message: "The connection to based's core was lost." });
+      } catch (err) {
+        if (!abort.signal.aborted) job({ state: "error", message: err instanceof Error ? err.message : String(err) });
+        else if (tables.length === 0) drop();
+        else job({ state: "done", message: `cancelled. These copies are complete: ${tables.map((t) => t.target).join(", ")}` });
+      }
+      if (get().activeConnectionId === connectionId && request.connectionId === connectionId) void get().refreshObjects().catch(() => {});
+    },
+
+    setTransferSource(transferSource) {
+      set({ transferSource });
     },
 
     dismissExport(id) {

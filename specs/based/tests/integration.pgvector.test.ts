@@ -2,8 +2,11 @@
 // Runs on PGlite, so it needs no server. Set BASED_TEST_PGVECTOR_URL to run it on another PostgreSQL.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import net from "node:net";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentSurfaceFor, type ConnectionConfig, type QueryChunk, type SearchParams } from "@based/core";
+import * as lancedb from "@lancedb/lancedb";
+import { agentSurfaceFor, createAdapter, transferTables, type ConnectionConfig, type QueryChunk, type SearchParams } from "@based/core";
 import { PgAdapter } from "@based/core/postgres";
 import { descriptorFor } from "../../../core/src/engines/registry";
 
@@ -257,3 +260,23 @@ describe("BASED-PGVECTOR-COLUMNS", () => {
     expect((await same().readVectorSample(S, "mixed", { column: "v", limit: 10 })).count).toBeGreaterThan(0);
   });
 });
+
+// Traces: BASED-TRANSFER-TYPES
+test("BASED-TRANSFER-TYPES: a LanceDB table becomes a pgvector table with every number", async () => {
+  const uri = mkdtempSync(join(tmpdir(), "based-lance-pg-"));
+  const db = await lancedb.connect(uri);
+  const vectors = [1, 2, 3].map((id) => Array.from({ length: 24 }, (_, i) => Math.fround(id / (i + 3))));
+  await db.createTable("notes", vectors.map((vector, i) => ({ id: i + 1, body: `note ${i + 1}`, vector })));
+  const source = await createAdapter({ id: "l", name: "l", engine: "lancedb", authType: "lancedb-local", database: "", uri } as unknown as ConnectionConfig, () => null);
+  await source.connect();
+  try {
+    const target = same();
+    const result = await transferTables(source, target, S, [{ schema: "main", name: "notes", target: "notes" }], { whenExists: "skip" });
+    expect(result).toEqual([{ name: "notes", target: "notes", rows: 3, outcome: "copied", error: null }]);
+    expect((await target.getTableColumns(S, "notes")).map((c) => [c.name, c.isVector ?? false, c.vectorDimension ?? null])).toEqual([["id", false, null], ["body", false, null], ["vector", true, 24]]);
+    const rows = (await run(`SELECT id, body, vector::text FROM "${S}".notes ORDER BY id`)).flatMap((c) => (c.type === "rows" ? c.rows : []));
+    expect(rows.map((r) => [Number(r[0]), r[1], JSON.parse(String(r[2])).map(Math.fround)])).toEqual(vectors.map((v, i) => [i + 1, `note ${i + 1}`, v]));
+  } finally {
+    await source.disconnect();
+  }
+}, 30_000);

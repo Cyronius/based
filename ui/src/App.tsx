@@ -18,6 +18,7 @@ import { toggleCapi } from "./railLayout";
 import { StatusBar } from "./components/StatusBar";
 import { ConnectionDialog } from "./components/ConnectionDialog";
 import { NewTableDialog } from "./components/NewTableDialog";
+import { TransferDialog } from "./components/TransferDialog";
 import { CloseConfirmDialog } from "./components/CloseConfirmDialog";
 import { TransactionConfirmDialog } from "./components/TransactionConfirmDialog";
 import { HostKeyDialog } from "./components/HostKeyDialog";
@@ -318,6 +319,7 @@ export function App() {
       <StatusBar />
       {dialog.mode !== "closed" && <ConnectionDialog />}
       <NewTableDialog />
+      <TransferDialog />
       <CloseConfirmDialog />
       <TransactionConfirmDialog />
       <HostKeyDialog />

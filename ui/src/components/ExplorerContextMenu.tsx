@@ -25,6 +25,7 @@ export function ExplorerContextMenu({
   const openRoutineTab = useStore((s) => s.openRoutineTab);
   const scriptObjects = useStore((s) => s.scriptObjects);
   const openDiagramTab = useStore((s) => s.openDiagramTab);
+  const setTransferSource = useStore((s) => s.setTransferSource);
   const openDesignTab = useStore((s) => s.openDesignTab);
   const capabilities = useStore((s) => s.capabilities);
   const ref = useRef<HTMLDivElement>(null);
@@ -103,6 +104,8 @@ export function ExplorerContextMenu({
       {single && type === "table" && capabilities?.tableDesign && item("Edit table…", () => openDesignTab(single.schema, single.name))}
       {single && !isTableLike && item("Open details", () => void openRoutineTab(single.schema, single.name, single.type as "procedure" | "function"))}
       {single && type === "table" && capabilities?.relations && item("View diagram", () => openDiagramTab(single.schema))}
+
+      {isTableLike && item("Copy to a connection…", () => setTransferSource(objects.map((o) => ({ schema: o.schema, name: o.name }))))}
 
       {capabilities?.script && (
         <>
