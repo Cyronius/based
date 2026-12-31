@@ -89,6 +89,44 @@ function parseServer(server: string): { host: string; port: number } {
   return { host: host ?? server, port: port ? Number(port) : 1433 };
 }
 
+
+const FK_EDGES = `
+  SELECT fk.name, ps.name AS parent_schema, pt.name AS parent_table, pc.name AS parent_col,
+         rs.name AS ref_schema, rt.name AS ref_table, rc.name AS ref_col, fkc.constraint_column_id
+  FROM sys.foreign_keys fk
+  JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id
+  JOIN sys.tables pt ON pt.object_id = fk.parent_object_id
+  JOIN sys.schemas ps ON ps.schema_id = pt.schema_id
+  JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id
+  JOIN sys.tables rt ON rt.object_id = fk.referenced_object_id
+  JOIN sys.schemas rs ON rs.schema_id = rt.schema_id
+  JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id`;
+
+function groupEdges(rows: Array<Record<string, unknown>>): RelationsForeignKey[] {
+  const foreignKeys: RelationsForeignKey[] = [];
+  const fkByKey = new Map<string, RelationsForeignKey>();
+  for (const row of rows) {
+    const key = `${String(row.parent_schema)}.${String(row.parent_table)}.${String(row.name)}`;
+    let fk = fkByKey.get(key);
+    if (!fk) {
+      fk = {
+        name: String(row.name),
+        schema: String(row.parent_schema),
+        table: String(row.parent_table),
+        columns: [],
+        refSchema: String(row.ref_schema),
+        refTable: String(row.ref_table),
+        refColumns: [],
+      };
+      fkByKey.set(key, fk);
+      foreignKeys.push(fk);
+    }
+    fk.columns.push(String(row.parent_col));
+    fk.refColumns.push(String(row.ref_col));
+  }
+  return foreignKeys;
+}
+
 export class MssqlAdapter implements DatabaseAdapter {
   readonly capabilities: EngineCapabilities = {
     sql: true,
@@ -688,6 +726,16 @@ export class MssqlAdapter implements DatabaseAdapter {
   // Traces: BASED-RELATIONS — all user tables + columns + FK edges in one two-recordset batch
   // (no N+1). A schema scope filters the table list but keeps edges touching the scope, so
   // cross-schema references still render.
+  async getTableRelations(schema: string, table: string): Promise<RelationsForeignKey[]> {
+    return this.withPool(async (pool) => {
+      const request = pool.request().input("schema", sql.NVarChar, schema).input("table", sql.NVarChar, table);
+      const r = await request.query<Record<string, unknown>>(
+        `${FK_EDGES} WHERE (ps.name = @schema AND pt.name = @table) OR (rs.name = @schema AND rt.name = @table) ORDER BY fk.name, fkc.constraint_column_id`,
+      );
+      return groupEdges(r.recordset);
+    });
+  }
+
   async getRelations(schemaFilter?: string): Promise<RelationsGraph> {
     return this.withPool(async (pool) => {
       const request = pool.request();
@@ -715,16 +763,7 @@ export class MssqlAdapter implements DatabaseAdapter {
         ORDER BY s.name, o.name, c.column_id;
 
         -- rs1: FK edges; scope keeps any edge touching the scope
-        SELECT fk.name, ps.name AS parent_schema, pt.name AS parent_table, pc.name AS parent_col,
-               rs.name AS ref_schema, rt.name AS ref_table, rc.name AS ref_col, fkc.constraint_column_id
-        FROM sys.foreign_keys fk
-        JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id
-        JOIN sys.tables pt ON pt.object_id = fk.parent_object_id
-        JOIN sys.schemas ps ON ps.schema_id = pt.schema_id
-        JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id
-        JOIN sys.tables rt ON rt.object_id = fk.referenced_object_id
-        JOIN sys.schemas rs ON rs.schema_id = rt.schema_id
-        JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
+        ${FK_EDGES}
         WHERE pt.is_ms_shipped = 0 AND (@schema IS NULL OR ps.name = @schema OR rs.name = @schema)
         ORDER BY fk.name, fkc.constraint_column_id;
       `);
@@ -750,29 +789,7 @@ export class MssqlAdapter implements DatabaseAdapter {
         });
       }
 
-      const foreignKeys: RelationsForeignKey[] = [];
-      const fkByKey = new Map<string, RelationsForeignKey>();
-      for (const row of rsFks) {
-        const key = `${String(row.parent_schema)}.${String(row.parent_table)}.${String(row.name)}`;
-        let fk = fkByKey.get(key);
-        if (!fk) {
-          fk = {
-            name: String(row.name),
-            schema: String(row.parent_schema),
-            table: String(row.parent_table),
-            columns: [],
-            refSchema: String(row.ref_schema),
-            refTable: String(row.ref_table),
-            refColumns: [],
-          };
-          fkByKey.set(key, fk);
-          foreignKeys.push(fk);
-        }
-        fk.columns.push(String(row.parent_col));
-        fk.refColumns.push(String(row.ref_col));
-      }
-
-      return { tables, foreignKeys };
+      return { tables, foreignKeys: groupEdges(rsFks) };
     });
   }
 

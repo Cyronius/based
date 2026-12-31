@@ -584,6 +584,8 @@ export interface DatabaseAdapter {
   /** Bulk tables + FK edges for the ER diagram (BASED-RELATIONS). Present when
    *  capabilities.relations is true. */
   getRelations?(schemaFilter?: string): Promise<RelationsGraph>;
+  /** The foreign keys from and to one table. Without it, callers filter getRelations(). */
+  getTableRelations?(schema: string, table: string): Promise<RelationsForeignKey[]>;
   /** Stored procedure / function parameter list. Present when capabilities.sql is true. */
   getRoutineParameters?(schema: string, name: string): Promise<RoutineParameter[]>;
   /** Run parameterized commands in a single all-or-nothing transaction. On an engine without `write`

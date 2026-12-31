@@ -361,6 +361,8 @@ default):
   unsaved edits to a re-sort was judged unacceptable.
 - **SQL** — a real query tab, prepopulated with `SELECT * FROM [schema].[table]`, that autoruns once
   and caches its result across sub-view switches.
+- **Foreign keys** — right-click a cell in the Data view to open the row it points at, or the rows in other
+  tables that point at this row.
 - **Embeddings** — only on LanceDB, pgvector, and FAISS tables with a vector column; see the Atlas section below.
 
 A **Script ▾** dropdown gives SSMS-style templates — create / drop / drop-create / alter (modules

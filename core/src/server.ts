@@ -597,6 +597,17 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
       const schema = url.searchParams.get("schema") ?? undefined;
       return json(await adapter.getRelations(schema || undefined));
     }
+    // Traces: BASED-FK-NAVIGATION
+    if (path === "/api/session/table-relations") {
+      const adapter = requireAdapter(sid);
+      const schema = url.searchParams.get("schema") ?? "";
+      const table = url.searchParams.get("table") ?? "";
+      if (!adapter.capabilities.relations || !adapter.getRelations) return json({ foreignKeys: [] });
+      if (adapter.getTableRelations) return json({ foreignKeys: await adapter.getTableRelations(schema, table) });
+      const { foreignKeys } = await adapter.getRelations(schema || undefined);
+      const touches = (s: string, t: string) => s === schema && t === table;
+      return json({ foreignKeys: foreignKeys.filter((k) => touches(k.schema, k.table) || touches(k.refSchema, k.refTable)) });
+    }
     // Traces: BASED-SCRIPT-API — multi-object scripting; per-object failures collect into `errors`
     // while the rest still script, joined with GO in request order.
     if (path === "/api/session/script" && method === "POST") {

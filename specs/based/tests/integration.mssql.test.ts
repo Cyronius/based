@@ -447,6 +447,10 @@ dw("table browse + transactional edit against a scratch table", () => {
       expect(edge.refTable).toBe(parent);
       expect(edge.refColumns).toEqual(["id"]);
 
+      // Traces: BASED-FK-NAVIGATION
+      for (const table of [parent, child]) expect(await adapter.getTableRelations("dbo", table)).toEqual([edge]);
+      expect(await adapter.getTableRelations("dbo", "based_spec_no_such_table")).toEqual([]);
+
       // unscoped call also contains both
       const all = await adapter.getRelations();
       expect(all.tables.some((t) => t.name === parent)).toBe(true);

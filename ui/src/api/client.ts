@@ -17,6 +17,7 @@ import type {
   SearchRequest,
   MutationResult,
   QueryChunk,
+  RelationsForeignKey,
   RelationsGraph,
   RerankerProfile,
   RerankerProfileInput,
@@ -403,6 +404,10 @@ export function postScript(
   action: ScriptAction,
 ): Promise<{ sql: string; errors: Array<{ schema: string; name: string; message: string }> }> {
   return api("/api/session/script", { method: "POST", body: JSON.stringify({ objects, action }) });
+}
+
+export function fetchTableRelations(schema: string, table: string): Promise<{ foreignKeys: RelationsForeignKey[] }> {
+  return api(`/api/session/table-relations?schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(table)}`);
 }
 
 /** Bulk tables + FK edges for the ER diagram (BASED-RELATIONS). Empty schema = whole database. */

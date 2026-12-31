@@ -41,6 +41,7 @@ import { newChatThreadId } from "./agent/threadIds";
 import { deriveTabTitle } from "./lib/deriveTabTitle";
 import { popClosed, pushClosed } from "./lib/closedTabs";
 import { gridPendingCount } from "./lib/gridPending";
+import type { RowLink } from "./lib/rowLinks";
 import { heldTransactions } from "./lib/tabTransactions";
 import { resultSlots, type SlotError } from "./lib/resultSlots";
 import { activeDialect, profileFor, quoteIdent } from "./lib/engineProfile";
@@ -70,6 +71,7 @@ import type {
   TableDetails,
   TableIndex,
   TablePage,
+  TableFilter,
   TableSort,
   SearchMode,
   SearchRows,
@@ -178,6 +180,8 @@ export interface TableGridSession {
 export interface TableTabState {
   kind: "table";
   id: string;
+  /** BASED-FK-NAVIGATION: this tab shows only the rows that a foreign key link found. */
+  link?: TableFilter[];
   title: string;
   schema: string;
   table: string;
@@ -354,6 +358,9 @@ export interface AppState {
    *  afterwards (openTableTabWithQuery) can only get it from here. */
   openTableTab(schema: string, table: string, objectType: "table" | "view", view?: TableViewId, grid?: Partial<TableGridSession>): Promise<string>;
   setTableView(id: string, view: TableViewId): void;
+  /** BASED-FK-NAVIGATION: show the linked rows in a tab beside the source tab. */
+  openLinkedRows(fromTabId: string, link: RowLink): void;
+  clearTableLink(id: string): void;
   openRoutineTab(schema: string, name: string, routineType: "procedure" | "function"): Promise<string>;
   closeTab(id: string): void;
   /** `force` skips the opt-in unsaved-changes confirmation (BASED-TAB-CLOSE-CONFIRM). */
@@ -431,6 +438,7 @@ interface TableTabMeta {
   objectType: "table" | "view";
   view: TableViewId;
   openedBy?: "capi";
+  link?: TableFilter[];
 }
 
 /** Query tabs persist meta only for the Capi mark (BASED-AGENT-TAB-MARK). */
@@ -463,6 +471,7 @@ function tabMeta(t: TabState): TableTabMeta | RoutineTabMeta | DiagramTabMeta | 
     const view = failedTableViews.has(`${t.id}:${t.view}`) ? "data" : t.view;
     const meta: TableTabMeta = { schema: t.schema, table: t.table, objectType: t.objectType, view };
     if (t.openedBy) meta.openedBy = t.openedBy;
+    if (t.link) meta.link = t.link;
     return meta;
   }
   if (t.kind === "query") return t.openedBy ? { openedBy: t.openedBy } : null;
@@ -734,6 +743,7 @@ export const useStore = create<AppState>((set, get) => {
           kind: "table",
           id: r.id,
           title: objectTabTitle(meta.schema, meta.table),
+          ...(meta.link ? { link: meta.link } : {}),
           schema: meta.schema,
           table: meta.table,
           objectType: meta.objectType,
@@ -1230,7 +1240,7 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     async openTableTab(schema, table, objectType, view, grid) {
-      const existing = get().tabs.find((t) => t.kind === "table" && t.schema === schema && t.table === table);
+      const existing = get().tabs.find((t) => t.kind === "table" && !t.link && t.schema === schema && t.table === table);
       if (existing) {
         set({ activeTabId: existing.id });
         return existing.id;
@@ -1259,6 +1269,36 @@ export const useStore = create<AppState>((set, get) => {
       if (tab.view === "sql") get().setTableView(id, "sql");
       await fetchTableTabDetails(id, schema, table, objectType);
       return id;
+    },
+
+    openLinkedRows(fromTabId, link) {
+      // A tab that a link opened is used again, but never the source or one with unsaved edits.
+      const existing = get().tabs.find(
+        (t) => t.kind === "table" && t.link && t.id !== fromTabId && t.schema === link.schema && t.table === link.table && gridPendingCount(t.grid) === 0,
+      );
+      const id = existing?.id ?? crypto.randomUUID();
+      if (existing) {
+        set({
+          tabs: get().tabs.map((t) => (t.id === id && t.kind === "table" ? { ...t, link: link.filters, view: "data" as TableViewId, grid: undefined } : t)),
+          activeTabId: id,
+        });
+        persistTabsSoon();
+        return;
+      }
+      const tab: TableTabState = {
+        kind: "table", id, title: objectTabTitle(link.schema, link.table), schema: link.schema, table: link.table, objectType: "table", link: link.filters,
+        columns: null, definition: null, details: null, createScript: null, indexes: null, rowCount: null, prefillWhere: null, error: null, view: "data",
+      };
+      const tabs = [...get().tabs];
+      tabs.splice(tabs.findIndex((t) => t.id === fromTabId) + 1, 0, tab);
+      set({ tabs, activeTabId: id });
+      persistTabsSoon();
+      void fetchTableTabDetails(id, link.schema, link.table, "table");
+    },
+
+    clearTableLink(id) {
+      set({ tabs: get().tabs.map((t) => (t.id === id && t.kind === "table" ? { ...t, link: undefined, grid: undefined } : t)) });
+      persistTabsSoon();
     },
 
     setTableView(id, view) {

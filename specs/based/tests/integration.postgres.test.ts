@@ -124,6 +124,10 @@ suite("BASED-PG-ENGINE: connect and browse", () => {
     expect((await adapter.getRelations()).foreignKeys.filter((f) => f.schema === S)).toMatchObject([
       { table: "Order Items", columns: ["customer"], refTable: "customers", refColumns: ["id"] },
     ]);
+    // Traces: BASED-FK-NAVIGATION
+    for (const table of ["Order Items", "customers"]) {
+      expect(await adapter.getTableRelations(S, table)).toMatchObject([{ schema: S, table: "Order Items", refSchema: S, refTable: "customers" }]);
+    }
   });
 });
 

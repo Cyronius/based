@@ -121,6 +121,9 @@ for (const [label, port] of servers) {
         const graph = await adapter.getRelations();
         expect(graph.tables.map((t) => t.name).sort()).toEqual(["customers", "notes", "order items"]);
         expect(graph.foreignKeys).toMatchObject([{ schema: "", table: "order items", columns: ["customer"], refTable: "customers", refColumns: ["id"] }]);
+        // Traces: BASED-FK-NAVIGATION
+        for (const table of ["order items", "customers"]) expect(await adapter.getTableRelations("", table)).toEqual(graph.foreignKeys);
+        expect(await adapter.getTableRelations("", "notes")).toEqual([]);
       });
     });
 

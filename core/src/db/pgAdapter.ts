@@ -23,6 +23,7 @@ import type {
   QueryChunk,
   QueryExecution,
   QuerySession,
+  RelationsForeignKey,
   RelationsGraph,
   RoutineParameter,
   ScriptTableColumn,
@@ -113,6 +114,8 @@ const SAMPLE_BYTES = 128 * 1024 * 1024;
 const FK_ACTIONS: Record<string, string> = { a: "NO_ACTION", r: "RESTRICT", c: "CASCADE", n: "SET_NULL", d: "SET_DEFAULT" };
 const FILTER_OPS: Record<string, string> = { eq: "=", ne: "<>", gt: ">", ge: ">=", lt: "<", le: "<=" };
 const PARAM_MODES: Record<string, RoutineParameter["mode"]> = { i: "in", o: "out", b: "inout", v: "in", t: "out" };
+
+const edgeOf = ({ name, schema, table, columns, refSchema, refTable, refColumns }: RelationsForeignKey): RelationsForeignKey => ({ name, schema, table, columns, refSchema, refTable, refColumns });
 
 export class PgAdapter implements DatabaseAdapter {
   capabilities: EngineCapabilities = {
@@ -682,6 +685,10 @@ export class PgAdapter implements DatabaseAdapter {
     }
   }
 
+  async getTableRelations(schema: string, table: string): Promise<RelationsForeignKey[]> {
+    return (await this.foreignKeys(`NOT c.relispartition AND NOT fc.relispartition AND ${RELATION} IN (k.conrelid, k.confrelid)`, [schema, table])).map(edgeOf);
+  }
+
   async getRelations(): Promise<RelationsGraph> {
     const [columns, foreignKeys] = await Promise.all([
       this.query<ColumnRow>(columnsSql(`c.relkind IN ('r', 'p') AND NOT c.relispartition AND ${USER_SCHEMA}`)),
@@ -695,7 +702,7 @@ export class PgAdapter implements DatabaseAdapter {
     }
     return {
       tables: [...tables.values()],
-      foreignKeys: foreignKeys.map(({ name, schema, table, columns: cols, refSchema, refTable, refColumns }) => ({ name, schema, table, columns: cols, refSchema, refTable, refColumns })),
+      foreignKeys: foreignKeys.map(edgeOf),
     };
   }
 
