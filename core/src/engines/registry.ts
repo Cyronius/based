@@ -13,6 +13,7 @@ import type { SecretProvider } from "../db/entra";
 import type { EngineDescriptor, EngineProfile } from "./descriptor";
 import { MSSQL_ENGINE } from "./mssql";
 import { LANCEDB_ENGINE } from "./lancedb";
+import { POSTGRES_ENGINE } from "./postgres";
 import { SNOWFLAKE_ENGINE } from "./snowflake";
 import { SQLITE_ENGINE } from "./sqlite";
 
@@ -21,6 +22,7 @@ export const ENGINES: Record<DbEngine, EngineDescriptor> = {
   lancedb: LANCEDB_ENGINE,
   snowflake: SNOWFLAKE_ENGINE,
   sqlite: SQLITE_ENGINE,
+  postgres: POSTGRES_ENGINE,
 };
 
 /** Every engine id, in registration order. */

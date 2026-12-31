@@ -51,7 +51,7 @@ export interface FieldSpec {
   default?: string | boolean;
   options?: Array<{ value: string; label: string }>;
   /** Which file types the Browse button of a "file" field offers. */
-  fileKind?: "sqlite";
+  fileKind?: "sqlite" | "cert";
   /** Show this field only when another field holds one of these values (e.g. region only on
    *  lancedb-cloud). Absent = always visible. */
   visibleWhen?: { field: string; equals: string[] };

@@ -18,10 +18,12 @@ export interface FileFilter {
   extensions: string[];
 }
 
-export function filterFor(kind: "sql" | "csv" | "xlsx" | "md" | "sqlite"): FileFilter[] {
+export function filterFor(kind: "sql" | "csv" | "xlsx" | "md" | "sqlite" | "cert"): FileFilter[] {
   const typed: FileFilter =
     kind === "sql"
       ? { name: "SQL files", extensions: ["sql"] }
+      : kind === "cert"
+        ? { name: "Certificates", extensions: ["pem", "crt", "cer"] }
       : kind === "sqlite"
         ? { name: "SQLite databases", extensions: ["db", "sqlite", "sqlite3", "db3", "s3db"] }
       : kind === "csv"

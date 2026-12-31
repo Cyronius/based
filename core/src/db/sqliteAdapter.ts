@@ -6,6 +6,7 @@ import { settingBool, settingStr } from "./connectionSettings";
 import { SQLITE_DIALECT, type SqlDialect } from "./dialect";
 import { DEFAULT_ROW_CAP } from "./rowcap";
 import type { ScriptAction, ScriptInput } from "./scripter";
+import { executeOnce } from "./serverSession";
 import type { QueryResult } from "./sqliteChild";
 import { SqliteProcess, SqliteSession, type SqliteTarget } from "./sqliteSession";
 import type {
@@ -427,20 +428,8 @@ export class SqliteAdapter implements DatabaseAdapter {
     return new SqliteSession({ ...this.target, create: false }, this.rowCap, readOnly, () => this.values("SELECT count(*) FROM sqlite_master"));
   }
 
-  /** A run with no tab gets its own process, so it can leave nothing behind for the next one. */
   execute(sql: string, onChunk: (chunk: QueryChunk) => void, opts: ExecuteOptions = {}): QueryExecution {
-    const session = this.session(!!opts.readOnly);
-    let done: Extract<QueryChunk, { type: "done" }> | undefined;
-    const exec = session.execute(sql, (chunk) => (chunk.type === "done" ? (done = chunk) : onChunk(chunk)), opts);
-    const completion = exec.completion.then(async (result) => {
-      const open = session.transaction.open;
-      await session.close();
-      if (open) onChunk({ type: "error", message: "This run left a transaction open, so based rolled it back. Add a COMMIT to keep the changes." });
-      const status = open && result.status === "ok" ? "error" : result.status;
-      onChunk({ ...done!, status, transaction: undefined });
-      return { ...result, status };
-    });
-    return { cancel: exec.cancel, completion };
+    return executeOnce(this.session(!!opts.readOnly), sql, onChunk, opts);
   }
 
   openSession(): QuerySession {

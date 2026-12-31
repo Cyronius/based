@@ -97,6 +97,11 @@ $env:BASED_TEST_PASSWORD = "your_password"
 Most suites only need connect + read. The table-edit suites additionally probe for `CREATE TABLE`
 permission and skip themselves if it isn't there.
 
+The Postgres suite (`integration.postgres.test.ts`) runs when `BASED_TEST_PG_HOST` is set. It also reads
+`BASED_TEST_PG_PORT`, `BASED_TEST_PG_DB`, `BASED_TEST_PG_USER`, `BASED_TEST_PG_PASSWORD`, and
+`BASED_TEST_PG_TLS` (default `require`). It works in a schema of its own and drops it at the end. One test
+expects a server certificate that no public authority signed.
+
 The Snowflake suites need **no live account** — they assert connect-option construction, the
 bounded connect, and the driver-environment workaround, and run anywhere.
 

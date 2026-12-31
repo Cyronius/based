@@ -80,6 +80,9 @@ engine ids, and `createAdapterFor` resolves a connection to its adapter through 
   DuckDB with the `lance` extension (`ATTACH ... TYPE lance`), so predicates push down instead of
   materializing in JS. Cloud connections don't, because the extension reads storage rather than the
   cloud API.
+- **PostgreSQL** — `pg`, with `pg-cursor` so results stream. A small pool serves the explorer and the
+  grid; each query tab has its own connection (`core/src/db/serverSession.ts`). Values stay in the
+  server's text form, so no digit or time zone is lost. Agent queries run in a read-only transaction.
 - **SQLite** — `bun:sqlite`, in child processes (`core/src/db/sqliteChild.ts`). `bun:sqlite` blocks
   its thread and has no interrupt, so a query in core itself would freeze every window. One process
   serves the explorer and the grid, and each query tab has its own. Cancel asks the process to stop,

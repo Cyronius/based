@@ -53,14 +53,16 @@ import { defaultSearchMode } from "../lib/searchDefault";
 import { formatScore, matchRanges, queryTerms, SCORE_COLUMN } from "../lib/searchDisplay";
 import { plural } from "../lib/plural";
 
-const NUMERIC_TYPES = /^(int|bigint|smallint|tinyint|decimal|numeric|float|real|money|smallmoney)$/;
+const NUMERIC_TYPES = /^(int|integer|bigint|smallint|tinyint|decimal|numeric|float|real|money|smallmoney)$/;
 
 type DisplayRef = { kind: "existing"; orig: number } | { kind: "new"; idx: number };
 
 /** Coerce an overlay-edited string to the wire value: numbers for numeric columns, string otherwise. */
 function coerceCell(colType: string, raw: string): WireValue {
-  if (NUMERIC_TYPES.test(colType) && raw.trim() !== "" && Number.isFinite(Number(raw))) return Number(raw);
-  return raw;
+  if (!NUMERIC_TYPES.test(colType) || raw.trim() === "" || !Number.isFinite(Number(raw))) return raw;
+  const n = Number(raw);
+  // A JS number would change the last digits of a long value, so that one goes as text.
+  return Number.isInteger(n) && !Number.isSafeInteger(n) ? raw.trim() : n;
 }
 
 /** Normalize a search result into the same shape the browse path already renders — every column comes

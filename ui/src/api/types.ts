@@ -44,7 +44,7 @@ export interface FieldSpec {
   help?: string;
   default?: string | boolean;
   options?: Array<{ value: string; label: string }>;
-  fileKind?: "sqlite";
+  fileKind?: "sqlite" | "cert";
   visibleWhen?: { field: string; equals: string[] };
 }
 

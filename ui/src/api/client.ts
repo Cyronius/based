@@ -141,7 +141,7 @@ export async function streamQuery(
 
 // --- CSV import (BASED-IMPORT-CSV-UI) ---
 
-export function openFileDialogApi(kind: "csv" | "sql" | "xlsx" | "sqlite"): Promise<{ path: string | null }> {
+export function openFileDialogApi(kind: "csv" | "sql" | "xlsx" | "sqlite" | "cert"): Promise<{ path: string | null }> {
   return api<{ path: string | null }>("/api/dialog/open-file", { method: "POST", body: JSON.stringify({ kind }) });
 }
 

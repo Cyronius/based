@@ -3634,14 +3634,14 @@ Snowflake's implementation shall use `GET_DDL` for `create` (and, with `CREATE` 
 **Applies to:** based (core)
 **Test category:** unit
 
-`buildEditCommands(change, dialect)` shall emit the connection dialect's identifier quoting and bind placeholders; the server passes the live adapter's dialect. The identifier guard (a strict safe-charset regex that throws before emitting anything) shall remain in force on T-SQL, Snowflake, and DuckDB. SQLite instead accepts every name except one with a NUL character and doubles each quote in it, because SQLite files often hold names such as `order-items`. A target without a schema has no prefix.
+`buildEditCommands(change, dialect)` shall emit the connection dialect's identifier quoting and bind placeholders; the server passes the live adapter's dialect. The identifier guard (a strict safe-charset regex that throws before emitting anything) shall remain in force on T-SQL, Snowflake, and DuckDB. SQLite instead accepts every name except one with a NUL character and doubles each quote in it, because SQLite files often hold names such as `order-items`. PostgreSQL does the same. A target without a schema has no prefix.
 
 On a dialect with positional binds, the order of `params` **is** the bind order, so within one command params shall be pushed in the order their placeholders appear — UPDATE therefore emits SET params before WHERE params. On a dialect without `INSERT … DEFAULT VALUES`, an all-defaults insert shall be refused with a clear error rather than emitted as invalid SQL.
 
 **Acceptance criteria:**
 - T-SQL output is byte-for-byte unchanged: `UPDATE [S].[T] SET [C]=@p0 WHERE [K]=@k0`
 - Snowflake output is `UPDATE "S"."T" SET "C"=? WHERE "K"=?` with params ordered `[setValue, keyValue]`
-- A table or column name carrying `;`, a bracket, or a quote throws `Invalid identifier` on every dialect except SQLite
+- A table or column name carrying `;`, a bracket, or a quote throws `Invalid identifier` on every dialect except SQLite and PostgreSQL
 - An empty insert throws on Snowflake and emits `DEFAULT VALUES` on T-SQL
 - Update/delete without a primary key throw before emitting any command
 
@@ -3718,6 +3718,59 @@ it. ALTER of a table is refused.
 
 **Acceptance criteria:**
 - The CREATE script of a table runs in an empty database and creates the table, its index, and its trigger
+
+## PostgreSQL
+
+### BASED-PG-ENGINE: PostgreSQL connections
+**Applies to:** based (core, ui)
+**Test category:** unit + integration
+
+A connection of engine `postgres` has a host, port, database, username, and password. Encryption is on
+and checks the certificate, unless the user chooses "accept any certificate" or "Off". The explorer
+lists tables, views, materialized views, procedures, and functions of user schemas. It omits partitions
+(their parent shows the rows) and routines that an extension brought. Completion quotes a name only when
+the bare form would not find the object.
+
+A tab has its own connection (`BASED-TAB-SESSION`). In manual mode, a run that only read opens nothing
+that the user must end; the server decides this, so a function that writes keeps the transaction open.
+Commit after a failed statement shall report that nothing was saved. Agent queries and exports run in a
+read-only transaction, so the server itself refuses a write inside a function.
+
+**Acceptance criteria:**
+- A wrong password and an unknown certificate each give the server's or driver's own reason
+- Manual mode: `SELECT * FROM t` leaves no transaction; `SELECT f()` leaves one when `f` inserts
+- Cancel stops `pg_sleep(20)`, and the tab then runs `SELECT 1`
+- A connection that dies with an open transaction gives an error, and the next run is not sent
+- `readOnly` refuses `SELECT f()` when `f` inserts
+- Completion for `Order Items` inserts `"Order Items"`, and for `orders` inserts `orders`
+
+### BASED-PG-VALUES: Results keep every digit
+**Applies to:** based (core)
+**Test category:** unit + integration
+
+Values shall keep the server's text form, except that a boolean, a float, or a number that a JS number
+holds exactly becomes that type. Repeated column names keep their values. Errors show the server's
+detail and hint, and point at line and column; statements after an error do not run. Notices go to the
+output. Plan capture gives a measured plan for a statement that cannot write, in a read-only
+transaction, and an estimate for every other statement, so that no write runs twice.
+
+**Acceptance criteria:**
+- `9007199254740993::bigint` arrives as text; `1.10::numeric` arrives as `"1.10"`; `1.5` as `1.5`
+- An error after an emoji reports the right column
+- With plan capture on, a function that inserts runs once
+- `COPY … TO STDOUT` is refused with a hint, and the session still works
+
+### BASED-PG-SCRIPT: Scripts from the server's own text
+**Applies to:** based (core)
+**Test category:** integration
+
+Script as CREATE shall give a table's columns, constraints, indexes, triggers, and comments, with foreign
+keys as separate statements. It names in a comment what it does not script: partitions, row security
+policies, and foreign server options. Views and routines script as CREATE OR REPLACE. DROP of a routine
+names its argument types.
+
+**Acceptance criteria:**
+- After DROP, the CREATE scripts of three related tables run without an error
 
 ## Lance SQL + LSP (Phase 4)
 

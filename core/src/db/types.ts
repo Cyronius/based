@@ -18,11 +18,12 @@ export type AuthType =
   | "snowflake-password"
   | "snowflake-keypair"
   | "snowflake-oauth"
-  | "sqlite-file";
+  | "sqlite-file"
+  | "postgres-password";
 
 /** Which database engine a connection targets. Absent on legacy configs → treated as "mssql"
  *  (see engineOf in adapterFactory). Never read cfg.engine directly; always go through engineOf. */
-export type DbEngine = "mssql" | "lancedb" | "snowflake" | "sqlite";
+export type DbEngine = "mssql" | "lancedb" | "snowflake" | "sqlite" | "postgres";
 
 // Traces: BASED-AGENT-SURFACE-VARIANT — the engine alone doesn't determine what a connection can
 // do: the three LanceDB shapes differ on SQL, on folder qualification, and on what a table name
@@ -34,7 +35,8 @@ export type ConnectionVariant =
   | "lancedb-basefolder"
   | "lancedb-cloud"
   | "snowflake"
-  | "sqlite";
+  | "sqlite"
+  | "postgres";
 
 export interface ConnectionConfig {
   id: string;
