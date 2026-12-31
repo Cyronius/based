@@ -56,9 +56,10 @@ with the AI occupying the right-hand margin — the column that would otherwise 
   carry Details / Data / SQL / Embeddings sub-views.
 - **Right rail** — the agent thread, plus optional tool-driven panels.
 
-On SQL Server each query tab has its own database session (`core/src/db/mssqlSession.ts`), so an open
-transaction or a `#temp` table never reaches another tab, the explorer, or the agent. Those share a
-pool, and nothing may stay behind on it.
+On SQL Server, PostgreSQL, MySQL, and SQLite each query tab has its own database session (`mssqlSession.ts`,
+`serverSession.ts`, and `sqliteChild.ts` in `core/src/db/`), so an open transaction or a temporary table
+never reaches another tab, the explorer, or the agent. On the servers those share a pool, and nothing may
+stay behind on it.
 
 Tabs persist across restarts per connection (a replace, not an append, so restore never accumulates
 stale tabs). Switching back to an already-visited connection restores its tabs from an in-memory
@@ -66,7 +67,7 @@ cache with no server round-trip.
 
 ## Engines
 
-All three engines sit behind one `DatabaseAdapter` interface (`core/src/db/types.ts`). Each is
+All engines sit behind one `DatabaseAdapter` interface (`core/src/db/types.ts`). Each is
 described by a declarative `EngineDescriptor` — connection-form fields, auth modes, SQL dialect,
 default capabilities, LSP wiring, agent prose — registered in the one map that knows every engine
 exists (`core/src/engines/registry.ts`); everything else asks the registry instead of branching on
@@ -102,6 +103,10 @@ engine ids, and `createAdapterFor` resolves a connection to its adapter through 
   index introspection (no user-defined indexes exist). The SDK's cloud-platform detection hangs
   forever under Bun, so the adapter disables it before the driver loads
   (`core/src/db/snowflakeEnv.ts`).
+
+All SQL text goes through one lexer that knows each dialect (`@based/sql`, in `sql/`). It splits statements,
+finds placeholders, formats, and decides what is read-only, for core and for the UI. `SqlDialect`
+(`core/src/db/dialect.ts`) does the opposite: it writes names, placeholders, and paging for an engine.
 
 Engine differences are expressed as **capabilities**, not as per-screen conditionals.
 `EngineCapabilities` carries flags (`sql`, `search`, `write`, `orderedBrowse`, `script`,
@@ -152,8 +157,8 @@ Both are in-house, for concrete reasons.
   from `sql_auto_complete()` and `duckdb_tables/columns/functions` against the live attached Lance
   catalog, and calls out vector columns with their dimension on hover.
 
-Snowflake reuses the T-SQL server's catalog-backed completion — object and column completion is
-dialect-neutral — with Snowflake's keyword list swapped in.
+PostgreSQL, MySQL, SQLite, and Snowflake reuse the T-SQL server's catalog-backed completion — object and
+column completion is dialect-neutral — each with its own keyword list. FAISS uses the DuckDB server.
 
 Graceful degradation is a hard requirement: server down, upgrade refused, or timeout, and the
 providers return empty so the editor behaves exactly as it did before LSP existed.
@@ -162,7 +167,8 @@ providers return empty so the editor behaves exactly as it did before LSP existe
 
 Query execution streams as NDJSON — a discriminated `QueryChunk` union of `resultset`, `rows`,
 `resultsetEnd`, `message`, `plan`, and `done`. The `plan` chunk is itself keyed by format
-(`showplan-xml` vs `duckdb-json`) and both render through one common operator tree.
+(`showplan-xml` vs `duckdb-json`) and both render through one common operator tree. The engines other than SQL
+Server translate their plans to the second format.
 
 Connection status rides a separate SSE channel, which is also one of the two triggers for session
 recovery: a **push** signal (a status snapshot for another session) and a **pull** signal (any

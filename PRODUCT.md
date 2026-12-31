@@ -10,7 +10,7 @@ This record describes the GitHub Pages marketing surface for the Based desktop a
 
 ## Users
 
-Developers and people working with databases who need to query, inspect, and explore SQL Server, Snowflake, and LanceDB. The user confirmed that the site should lead with the full database workbench, giving all three engines a place in the story.
+Developers and people working with databases who need to query, inspect, and explore SQL Server, PostgreSQL, MySQL / MariaDB, SQLite, Snowflake, LanceDB, and FAISS. The user confirmed that the site should lead with the full database workbench. Its demo shows SQL Server, Snowflake, and LanceDB.
 
 ## Product Purpose
 
@@ -22,9 +22,9 @@ The agent can read open tabs, open query tabs, and put results in sortable, expo
 
 ## Capabilities and Constraints
 
-- SQL Server, Snowflake, and LanceDB, as documented in README.md.
+- SQL Server, PostgreSQL, MySQL / MariaDB, SQLite, Snowflake, LanceDB, and FAISS (read-only), as documented in README.md.
 - SQL editing, data grids, schema inspection, query execution, and connection-aware agent tools.
-- LanceDB vector, keyword, and hybrid search, plus an Embeddings Atlas.
+- Vector, keyword, and hybrid search on LanceDB and pgvector, vector search on FAISS, plus an Embeddings Atlas.
 - Local or hosted models through user-configured profiles; the desktop application does not bundle a model.
 - Windows downloads; experimental Apple Silicon macOS support; Linux is in progress, per the repository documentation.
 - The user explicitly authorized implementing the selected design and publishing it as the repository's GitHub Pages site at https://cyronius.github.io/based/. The marketing site is a buildless static page under site/. It contains an illustrative browser-local workbench demo; the desktop application remains separate.
