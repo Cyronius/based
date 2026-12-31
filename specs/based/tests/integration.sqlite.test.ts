@@ -177,6 +177,8 @@ describe("BASED-SQLITE-VALUES: results keep what the file holds", () => {
 describe("BASED-SQLITE-PROCESS: isolation and cancel", () => {
   test("Cancel stops an endless query, and the tab works again", async () => {
     const tab = open().openSession();
+    // A cancel before the process has started stops nothing, so start it first.
+    await run(tab, "SELECT 1");
     const t0 = performance.now();
     expect((await run(tab, ENDLESS, {}, 100)).status).toBe("cancelled");
     expect(performance.now() - t0).toBeLessThan(3_000);
