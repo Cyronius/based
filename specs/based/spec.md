@@ -3667,6 +3667,24 @@ agent tools work as they do on SQL Server.
 **Verification (manual):** new connection → SQLite → Browse opens a file dialog → Test connection → Save
 → the explorer shows Tables and Views only, with bare names.
 
+### BASED-SQLITE-FILE-OPEN: Open a database file from the system
+**Applies to:** based (shell-tauri, installer, ui)
+**Test category:** unit (the match) + manual
+
+The installers offer based for `.db`, `.db3`, `.s3db`, `.sqlite`, and `.sqlite3` files, and never change the default
+program (as BASED-SQL-ASSOC-WIN does for `.sql`). Each file opens in a new window, because a window has one connection,
+also when the user's setting puts `.sql` files in the last-used window. The window uses the saved connection
+for that file. Without one, based tests the file and then saves a connection with the file's name.
+
+**Acceptance criteria:**
+- The extension match ignores case; on a Windows path, `C:/Data/A.db` and `c:\data\a.db` are the same file
+- A file that is not a database shows an error, and no connection is saved
+
+**Verification procedure:**
+1. Right-click a `.db` file → Open with → based → a new window shows its tables; the default program is as before
+2. Open it again → the same connection, and the connection list has it once
+3. Rename a text file to `x.db` and open it → an error, and no new connection
+
 ### BASED-SQLITE-PROCESS: Queries run outside core
 **Applies to:** based (core, shell-tauri)
 **Test category:** integration

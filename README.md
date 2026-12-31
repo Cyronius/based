@@ -570,8 +570,8 @@ with no server round-trip, and flushes any unsaved editor edits first rather tha
 - Table edits are built as **parameterized commands with identifier validation** — a stray `;`,
   bracket, or quote in a column name is rejected before any SQL is even assembled, and every
   referenced column is checked against the table's real column list first.
-- `.sql` file association is registered as an *available* handler only — it never overwrites
-  whatever your system already opens `.sql` files with.
+- `.sql` and SQLite files (`.db`, `.sqlite`, `.sqlite3`, `.db3`, `.s3db`) get based as an *available* handler
+  only — it never overwrites whatever your system already opens them with. A SQLite file opens in its own window.
 
 Row caps exist at three independent layers so nothing — a runaway `SELECT *`, an agent tool call, an
 export — can accidentally pull an unbounded result set into memory: 50,000 rows displayed per result

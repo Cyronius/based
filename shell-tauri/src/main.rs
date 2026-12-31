@@ -225,10 +225,22 @@ fn fetch_open_target(base_url: &str, token: &str) -> String {
         .unwrap_or_else(fallback)
 }
 
+/// BASED-SQLITE-FILE-OPEN. The UI has the same list in databaseFile.ts.
+fn is_database(path: &str) -> bool {
+    let ext = Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    ["db", "db3", "s3db", "sqlite", "sqlite3"].contains(&ext.as_str())
+}
+
 /// Send one deduped file-open batch where the setting says (BASED-SQL-OPEN-TARGET): as tabs in the
 /// last-focused window (relayed through core, since the page has no Tauri IPC), or into ONE new
 /// window carrying the whole batch. Runs on the batcher thread.
 fn dispatch_open_batch(app: &AppHandle, paths: Vec<String>) {
+    // A window has one connection, so each database file gets its own window.
+    let (databases, paths): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| is_database(p));
+    for db in databases {
+        let app2 = app.clone();
+        let _ = app.run_on_main_thread(move || create_window(&app2, None, &[db]));
+    }
     if paths.is_empty() {
         return;
     }

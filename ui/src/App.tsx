@@ -21,6 +21,7 @@ import { CloseConfirmDialog } from "./components/CloseConfirmDialog";
 import { TransactionConfirmDialog } from "./components/TransactionConfirmDialog";
 import { ConnectFailureBanner } from "./components/ConnectFailureBanner";
 import { runFromEditor } from "./editorRun";
+import { isDatabaseFile } from "./lib/databaseFile";
 import { IconButton } from "./components/IconButton";
 
 // BASED-OPEN-SQL-ARGV: a window created for an OS file-open carries one `open=<path>` hash param
@@ -63,8 +64,18 @@ async function drainFileOpens(): Promise<void> {
   }
 }
 
+let bootDatabaseOpened = false;
+
+// BASED-SQLITE-FILE-OPEN: the shell gives each database file its own window.
+async function openBootDatabase(): Promise<void> {
+  const path = bootOpenPaths.find(isDatabaseFile);
+  if (!path || bootDatabaseOpened) return;
+  bootDatabaseOpened = true;
+  await useStore.getState().openDatabaseFile(path).catch((err: unknown) => useStore.getState().setBanner(err instanceof Error ? err.message : String(err)));
+}
+
 function queueFileOpens(paths: string[]): void {
-  for (const p of paths) if (p && !pendingFileOpens.includes(p)) pendingFileOpens.push(p);
+  for (const p of paths) if (p && !isDatabaseFile(p) && !pendingFileOpens.includes(p)) pendingFileOpens.push(p);
   void drainFileOpens();
 }
 
@@ -132,7 +143,7 @@ export function App() {
     void loadRerankerProfiles();
     void loadAiProfiles();
     // BASED-WINDOW-RESTORE: reconnect to whatever this window last showed, once connections are loaded.
-    void loadConnections().then(() => void restoreWindow());
+    void loadConnections().then(restoreWindow).then(openBootDatabase);
     const es = openEvents((event) => {
       if (event.type === "open-files") {
         // BASED-SQL-OPEN-TARGET: the shell routed a file-open batch to this window via core.
