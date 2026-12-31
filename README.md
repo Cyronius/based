@@ -398,7 +398,10 @@ subtree cost, and predicate. Multi-statement batches get a "Statement 1/2/…" p
 The same viewer renders **both** SQL Server's ShowPlan XML and DuckDB's JSON query profiles through
 one shared operator-tree model — a join plan against Azure SQL and a scan plan against local LanceDB
 look and behave the same way. Snowflake has no equivalent plan artifact, so the capture toggle
-there tells you to use `EXPLAIN` or `QUERY_HISTORY` instead of pretending.
+there tells you to use the estimated plan or `QUERY_HISTORY` instead of pretending.
+
+**Show estimated plan** (Ctrl+L) asks the engine for its plan and runs nothing, so you can look at a slow
+query or a `DELETE` first. It works on every engine.
 
 **Client statistics** (`SET STATISTICS IO, TIME ON`) are available as a separate capture toggle, for
 when you want the numbers without the visual plan.

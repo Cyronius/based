@@ -23,12 +23,12 @@ function flash(editor: monaco.editor.IStandaloneCodeEditor, range: monaco.IRange
   setTimeout(() => deco.clear(), FLASH_MS);
 }
 
-export function runFromEditor(tabId: string, scope: "all" | "statement"): void {
+export function runFromEditor(tabId: string, scope: "all" | "statement", opts: { estimate?: boolean } = {}): void {
   const store = useStore.getState();
   const editor = editors.get(tabId);
   const model = editor?.getModel();
   if (!editor || !model) {
-    void store.runQuery(tabId);
+    void store.runQuery(tabId, opts);
     return;
   }
   // A run is the end of typing; an open completion list would sit over the SQL that ran.
@@ -38,7 +38,7 @@ export function runFromEditor(tabId: string, scope: "all" | "statement"): void {
     const sql = model.getValueInRange(selection);
     if (!sql.trim()) return;
     flash(editor, selection);
-    void store.runQuery(tabId, { sql, startLine: selection.startLineNumber });
+    void store.runQuery(tabId, { sql, startLine: selection.startLineNumber, ...opts });
     return;
   }
   if (scope === "statement") {
@@ -49,9 +49,9 @@ export function runFromEditor(tabId: string, scope: "all" | "statement"): void {
       const start = model.getPositionAt(span.start);
       const end = model.getPositionAt(span.end);
       flash(editor, { startLineNumber: start.lineNumber, startColumn: start.column, endLineNumber: end.lineNumber, endColumn: end.column });
-      void store.runQuery(tabId, { sql: text.slice(span.start, span.end), startLine: start.lineNumber });
+      void store.runQuery(tabId, { sql: text.slice(span.start, span.end), startLine: start.lineNumber, ...opts });
       return;
     }
   }
-  void store.runQuery(tabId);
+  void store.runQuery(tabId, opts);
 }

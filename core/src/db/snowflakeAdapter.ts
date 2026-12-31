@@ -138,6 +138,32 @@ function byConstraintThenSeq(a: Record<string, unknown>, b: Record<string, unkno
   return ka !== kb ? (ka < kb ? -1 : 1) : showNum(a, "key_sequence") - showNum(b, "key_sequence");
 }
 
+interface SnowflakeOperation {
+  id: number;
+  operation: string;
+  parent?: number;
+  parentOperators?: number[];
+  objects?: string[];
+  expressions?: string[];
+}
+
+/** The operator list of EXPLAIN USING JSON as the tree that the plan view draws. Every step has its own list. */
+export function snowflakePlanTree(plan: unknown): Array<Record<string, unknown>> {
+  const steps = (plan as { Operations?: SnowflakeOperation[][] } | null)?.Operations ?? [];
+  return steps.flatMap((operations) => {
+    const parentOf = (o: SnowflakeOperation) => o.parentOperators?.[0] ?? o.parent;
+    const build = (o: SnowflakeOperation): Record<string, unknown> => ({
+      operator_type: o.operation,
+      extra_info: {
+        ...(o.objects?.length ? { Table: o.objects.join(", "), Type: o.objects.join(", ") } : {}),
+        ...(o.expressions?.length ? { Condition: o.expressions } : {}),
+      },
+      children: operations.filter((c) => parentOf(c) === o.id).map(build),
+    });
+    return operations.filter((o) => parentOf(o) === undefined).map(build);
+  });
+}
+
 export class SnowflakeAdapter implements DatabaseAdapter {
   // Traces: BASED-AGENT-SURFACE-VARIANT — Snowflake is SQL + write + ordered browse + scripting +
   // relations. indexIntrospect is false on purpose: Snowflake has no user-defined indexes (clustering
@@ -912,16 +938,22 @@ export class SnowflakeAdapter implements DatabaseAdapter {
     let statement: Statement | null = null;
     const start = performance.now();
 
-    if (opts.capturePlan || opts.captureStats) {
+    if (!opts.estimate && (opts.capturePlan || opts.captureStats)) {
       onChunk({
         type: "message",
-        text: "Plan/stats capture is not available on Snowflake — run EXPLAIN or query QUERY_HISTORY instead.",
+        text: "Plan/stats capture is not available on Snowflake. Use the estimated plan, or query QUERY_HISTORY.",
       });
     }
 
     const completion = (async () => {
       try {
-        await this.withConnection(
+        // Traces: BASED-ESTIMATED-PLAN
+        if (opts.estimate) {
+          const [row] = await this.query<Record<string, unknown>>(`EXPLAIN USING JSON ${sqlText}`);
+          const plan = Object.values(row ?? {})[0];
+          const tree = snowflakePlanTree(typeof plan === "string" ? JSON.parse(plan) : plan);
+          if (tree.length > 0) onChunk({ type: "plan", format: "duckdb-json", json: JSON.stringify(tree), estimated: true });
+        } else await this.withConnection(
           (conn) =>
             new Promise<void>((resolve, reject) => {
               const stmt = conn.execute({

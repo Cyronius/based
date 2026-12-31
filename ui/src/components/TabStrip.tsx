@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { designChanged } from "../lib/tableDesign";
-import { useStore } from "../store";
+import { activeQueryTab, useStore } from "../store";
+import { runFromEditor } from "../editorRun";
 import { TabContextMenu } from "./TabContextMenu";
 import { IconButton } from "./IconButton";
 import { CapiMark, ChevronDownIcon } from "./icons";
@@ -20,6 +21,7 @@ export function TabStrip() {
   const capabilities = useStore((s) => s.capabilities);
   const capturePlan = useStore((s) => s.capturePlan);
   const captureStats = useStore((s) => s.captureStats);
+  const queryTab = useStore(activeQueryTab);
   const toggleCapturePlan = useStore((s) => s.toggleCapturePlan);
   const toggleCaptureStats = useStore((s) => s.toggleCaptureStats);
   const activeConnectionId = useStore((s) => s.activeConnectionId);
@@ -235,6 +237,23 @@ export function TabStrip() {
 
       {connected && (
         <>
+          {/* Traces: BASED-ESTIMATED-PLAN */}
+          {sqlEditor && (
+            <button
+              className={`${toggleBtn(false)} disabled:opacity-35 disabled:hover:bg-transparent`}
+              title={`Show the estimated plan, without a run (${accel("L")})`}
+              aria-label="Show estimated plan"
+              disabled={!queryTab || queryTab.running}
+              onClick={() => queryTab && runFromEditor(queryTab.id, "all", { estimate: true })}
+            >
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" strokeDasharray="1.8 1.4">
+                <circle cx="8" cy="3" r="1.6" />
+                <circle cx="4" cy="12" r="1.6" />
+                <circle cx="12" cy="12" r="1.6" />
+                <path d="M8 4.6V8M8 8L4 10.6M8 8l4 2.6" strokeLinecap="round" />
+              </svg>
+            </button>
+          )}
           <button
             className={toggleBtn(capturePlan)}
             title="Capture actual execution plan on next run"

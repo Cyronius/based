@@ -94,6 +94,7 @@ export function runBatches(
     let pinned: PinnedConnection | null = null;
     try {
       pinned = await open();
+      if (opts.estimate) await new sql.Request(pinned.parent).batch("SET SHOWPLAN_XML ON");
       for (const [i, batch] of batches.entries()) {
         if (cancelled || isDead(pinned.conn)) break;
         const batchNo = batches.length > 1 ? i + 1 : undefined;
@@ -104,6 +105,10 @@ export function runBatches(
     } catch (err) {
       errored = true;
       onChunk({ type: "error", message: errMessage(err) });
+    }
+    // A connection that kept this option would show plans and run nothing, so it must not live on.
+    if (opts.estimate && pinned && !isDead(pinned.conn)) {
+      await new sql.Request(pinned.parent).batch("SET SHOWPLAN_XML OFF").catch(() => pinned!.conn.close());
     }
     const { transaction, error } = await settle(pinned, errored).catch((err) => ({ transaction: undefined, error: errMessage(err) }));
     if (error) {
@@ -151,7 +156,7 @@ function runBatch(
 
     const endResultSet = () => {
       if (planRows) {
-        onChunk({ type: "plan", format: "showplan-xml", xml: planRows.join("") });
+        onChunk({ type: "plan", format: "showplan-xml", xml: planRows.join(""), estimated: opts.estimate });
         planRows = null;
         return;
       }
@@ -182,6 +187,7 @@ function runBatch(
       collector?.push(values.map((v, i) => mssqlValue(v, types[i] ?? "", opts.fullValues)));
     });
     request.on("rowsaffected", (n: number) => {
+      if (opts.estimate) return;
       onChunk({ type: "message", text: `(${n} row${n === 1 ? "" : "s"} affected)` });
     });
     request.on("info", (msg: { message: string }) => {
@@ -202,10 +208,10 @@ function runBatch(
       resolve({ errored, cancelled: wasCancelled });
     });
 
-    if ((opts.capturePlan || opts.captureStats) && skipsWrap(batch.text)) {
+    if (!opts.estimate && (opts.capturePlan || opts.captureStats) && skipsWrap(batch.text)) {
       onChunk({ type: "message", text: "Plan/stats capture skipped for this batch (CREATE must be the first statement)." });
     }
-    const maybePromise = request.batch(wrapBatch(batch.text, opts)) as unknown as Promise<unknown> | undefined;
+    const maybePromise = request.batch(opts.estimate ? batch.text : wrapBatch(batch.text, opts)) as unknown as Promise<unknown> | undefined;
     if (maybePromise && typeof maybePromise.catch === "function") maybePromise.catch(() => {});
   });
 }

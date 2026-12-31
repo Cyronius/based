@@ -113,6 +113,14 @@ export interface ExportJob {
 
 const EXPORT_DONE_MS = 10_000;
 
+export interface RunOptions {
+  sql?: string;
+  /** Editor line where `sql` starts. */
+  startLine?: number;
+  /** BASED-ESTIMATED-PLAN: get the plan and run nothing. */
+  estimate?: boolean;
+}
+
 export interface OutputLine {
   kind: "message" | "error" | "system";
   text: string;
@@ -123,6 +131,8 @@ export interface OutputLine {
 export interface PlanDoc {
   format: "showplan-xml" | "duckdb-json";
   data: string;
+  /** The engine planned the statement and did not run it for this plan. */
+  estimated?: boolean;
 }
 
 export interface QueryTabState {
@@ -427,10 +437,10 @@ export interface AppState {
   setActiveResult(id: string, index: number): void;
   /** BASED-RUN-SCOPE: `sql` runs that text instead of the whole buffer; `startLine` is the
    *  editor line it starts on, so error lines can be mapped back. */
-  runQuery(id: string, opts?: { sql?: string; startLine?: number }): Promise<void>;
   exports: ExportJob[];
   startFullExport(request: FullExportRequest, format: FullExportFormat): Promise<void>;
   dismissExport(id: string): void;
+  runQuery(id: string, opts?: RunOptions): Promise<void>;
   cancelQuery(id: string): Promise<void>;
   /** `as: true` always pops the save dialog (Save As), even on a file-backed tab. */
   saveTab(id: string, opts?: { as?: boolean }): Promise<void>;
@@ -1611,8 +1621,8 @@ export const useStore = create<AppState>((set, get) => {
               case "plan": {
                 const doc: PlanDoc =
                   chunk.format === "duckdb-json"
-                    ? { format: "duckdb-json", data: chunk.json }
-                    : { format: "showplan-xml", data: chunk.xml };
+                    ? { format: "duckdb-json", data: chunk.json, estimated: chunk.estimated }
+                    : { format: "showplan-xml", data: chunk.xml, estimated: chunk.estimated };
                 patch({ plan: [...(t.plan ?? []), doc] });
                 break;
               }
@@ -1676,7 +1686,7 @@ export const useStore = create<AppState>((set, get) => {
                 // Traces: BASED-TAB-AUTONAME-APPLY — name the tab once, on its first successful
                 // run, from the SQL that actually ran. Only default "Query N" titles qualify, so
                 // file-backed, manually renamed, and already-auto-named tabs are never touched.
-                if (chunk.status === "ok" && !t.filePath && /^Query \d+$/.test(t.title)) {
+                if (chunk.status === "ok" && !opts?.estimate && !t.filePath && /^Query \d+$/.test(t.title)) {
                   const title = deriveTabTitle(sql, activeDialect(get()));
                   if (title) patch({ title });
                 }
@@ -1684,7 +1694,7 @@ export const useStore = create<AppState>((set, get) => {
               }
             }
           },
-          { tabId: id, transaction: tab.transaction, capturePlan, captureStats, rowCap: rowPageSize },
+          { tabId: id, transaction: tab.transaction, capturePlan, captureStats, estimate: opts?.estimate, rowCap: rowPageSize },
         );
       } catch (err) {
         const t = current();

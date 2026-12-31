@@ -48,6 +48,7 @@ export function EditorPane({ tabId, initialContent }: { tabId: string; initialCo
 
     editor.addCommand(monaco.KeyCode.F5, () => runFromEditor(tabId, "all"));
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => runFromEditor(tabId, "statement"));
+    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyL, () => runFromEditor(tabId, "all", { estimate: true }));
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyT, () => void useStore.getState().reopenClosedTabs());
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void useStore.getState().saveTab(tabId));
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyS, () => void useStore.getState().saveTab(tabId, { as: true }));

@@ -3,7 +3,7 @@ import mysql from "mysql2";
 import { firstKeyword, isReadOnly, keywordOf, lex, splitStatements, type Statement } from "@based/sql";
 import { RowCollector } from "./rowcap";
 import { serializeValue } from "./serialize";
-import type { RunOptions, ServerConnection } from "./serverSession";
+import { noPlan, type RunOptions, type ServerConnection } from "./serverSession";
 import type { QueryChunk, WireValue } from "./types";
 
 /** Every value arrives as the server's own bytes, so no digit or date is lost in a JS type. */
@@ -254,6 +254,11 @@ export class MysqlConnection implements ServerConnection {
           const reads = isReadOnly(stmt.text, "mysql") && !locksRows(stmt.text);
           // DDL ends a read-only transaction and then runs, so the text has to stop it.
           if (refusesWrites && !reads) throw new Error("This run is read-only, so only a SELECT is allowed.");
+          if (opts.estimate) {
+            if (EXPLAINABLE.has(keyword)) await this.estimate(stmt.text, reads, onChunk);
+            else onChunk(noPlan(i, statements.length, keyword));
+            continue;
+          }
           const wasOpen = this.inTransaction;
           const wrap = !wasOpen && (refusesWrites || (opts.mode === "manual" && !NO_BEGIN.has(keyword)));
           if (wrap) await this.send(reads ? "START TRANSACTION READ ONLY" : "START TRANSACTION");
@@ -357,19 +362,32 @@ export class MysqlConnection implements ServerConnection {
   }
 
   /** The measured plan runs the statement again, so only a statement that cannot write gets one. */
+  /** MySQL answers with a text tree or JSON, MariaDB only with JSON. */
+  private async explain(prefix: string, sql: string): Promise<PlanNode | null> {
+    const rows = await this.send<string[][]>(`${prefix} ${sql}`);
+    const text = rows.map((r) => String(r[0])).join("\n");
+    if (!text.trimStart().startsWith("{")) return mysqlPlanTree(text);
+    const { query_block: block } = JSON.parse(text) as { query_block: Json };
+    return jsonPlanTree("query_block", block);
+  }
+
+  // Traces: BASED-ESTIMATED-PLAN
+  private async estimate(sql: string, reads: boolean, onChunk: (chunk: QueryChunk) => void): Promise<void> {
+    // The optimizer can run a function to plan a query, so the server must refuse its writes.
+    const own = reads && !this.inTransaction;
+    if (own) await this.send("START TRANSACTION READ ONLY");
+    try {
+      const plan = await this.explain("EXPLAIN FORMAT=TREE", sql).catch(() => this.explain("EXPLAIN FORMAT=JSON", sql));
+      if (plan) onChunk({ type: "plan", format: "duckdb-json", json: JSON.stringify([plan]), estimated: true });
+    } finally {
+      if (own && !this.dead) await this.send("ROLLBACK").catch(() => {});
+    }
+  }
+
   private async plan(sql: string, reads: boolean, readTransaction: boolean, onChunk: (chunk: QueryChunk) => void): Promise<void> {
-    const attempt = async (prefix: string): Promise<PlanNode | null> => {
-      try {
-        const rows = await this.send<string[][]>(`${prefix} ${sql}`);
-        const text = rows.map((r) => String(r[0])).join("\n");
-        if (!text.trimStart().startsWith("{")) return mysqlPlanTree(text);
-        const { query_block: block } = JSON.parse(text) as { query_block: Json };
-        return jsonPlanTree("query_block", block);
-      } catch {
-        return null;
-      }
-    };
+    const attempt = (prefix: string) => this.explain(prefix, sql).catch(() => null);
     let plan: PlanNode | null = null;
+    let estimated = false;
     if (reads) {
       const own = !readTransaction && !this.inTransaction;
       if (own) await this.send("START TRANSACTION READ ONLY");
@@ -379,9 +397,10 @@ export class MysqlConnection implements ServerConnection {
       else if (!readTransaction) await this.send("ROLLBACK TO SAVEPOINT based_plan");
     }
     if (!plan) {
+      estimated = true;
       plan = (await attempt("EXPLAIN FORMAT=TREE")) ?? (await attempt("EXPLAIN FORMAT=JSON"));
       if (plan) onChunk({ type: "message", text: "This plan is an estimate, because a measured plan would run the statement again." });
     }
-    if (plan) onChunk({ type: "plan", format: "duckdb-json", json: JSON.stringify([plan]) });
+    if (plan) onChunk({ type: "plan", format: "duckdb-json", json: JSON.stringify([plan]), estimated });
   }
 }

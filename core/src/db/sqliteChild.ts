@@ -3,6 +3,7 @@
 import { Database } from "bun:sqlite";
 import { RowCollector } from "./rowcap";
 import { serializeRow } from "./serialize";
+import { noPlan } from "./serverSession";
 import type { ColumnInfo, DbCommand, QueryChunk, WireValue } from "./types";
 
 export interface ChildStatement {
@@ -21,7 +22,7 @@ export type ChildRequest =
   | { op: "open"; path: string; readOnly: boolean; create: boolean; foreignKeys: boolean }
   | { op: "query"; sql: string; params: Array<string | number | null>; full?: boolean }
   | { op: "commands"; commands: DbCommand[] }
-  | { op: "run"; statements: ChildStatement[]; rowCap: number; plan: boolean; stats: boolean; full: boolean }
+  | { op: "run"; statements: ChildStatement[]; rowCap: number; plan: boolean; stats: boolean; full: boolean; estimate: boolean }
   | { op: "exec"; sql: string };
 
 export type ParentMessage = { id: number; request: ChildRequest } | { cancel: true } | { close: true };
@@ -177,15 +178,24 @@ function explain(sql: string): PlanNode[] {
 }
 
 async function run(request: Extract<ChildRequest, { op: "run" }>, id: number): Promise<{ failed: boolean }> {
-  const { statements, rowCap, plan, stats, full } = request;
+  const { statements, rowCap, plan, stats, full, estimate } = request;
   const emit = (chunk: QueryChunk) => send({ id, chunk });
   for (const [i, stmt] of statements.entries()) {
     if (cancelled) break;
     const started = performance.now();
     try {
+      const explainable = DML.has(stmt.keyword) || stmt.keyword === "SELECT" || stmt.keyword === "VALUES";
+      if (estimate) {
+        if (!explainable) emit(noPlan(i, statements.length, stmt.keyword));
+        else {
+          const tree = explain(stmt.text);
+          emit(tree.length > 0 ? { type: "plan", format: "duckdb-json", json: JSON.stringify(tree), estimated: true } : noPlan(i, statements.length, stmt.keyword));
+        }
+        continue;
+      }
       if (stmt.begin && !db!.inTransaction) db!.exec("BEGIN");
       send({ id, inTransaction: db!.inTransaction });
-      if (plan && (DML.has(stmt.keyword) || stmt.keyword === "SELECT")) {
+      if (plan && explainable) {
         const tree = explain(stmt.text);
         if (tree.length > 0) emit({ type: "plan", format: "duckdb-json", json: JSON.stringify(tree) });
       }

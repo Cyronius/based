@@ -145,7 +145,7 @@ async function readNdjson<T>(res: Response, onChunk: (chunk: T) => void): Promis
 export async function streamQuery(
   sql: string,
   onChunk: (chunk: QueryChunk) => void,
-  opts?: { tabId?: string; transaction?: TransactionState; capturePlan?: boolean; captureStats?: boolean; rowCap?: number },
+  opts?: { tabId?: string; transaction?: TransactionState; capturePlan?: boolean; captureStats?: boolean; estimate?: boolean; rowCap?: number },
   retry = true,
 ): Promise<void> {
   const res = await fetch(apiUrl("/api/session/query"), {

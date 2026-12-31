@@ -102,15 +102,13 @@ function DetailPanel({ op, onClose }: { op: LayoutNode; onClose: () => void }) {
   );
 }
 
-function SinglePlanCanvas({ doc }: { doc: PlanDoc }) {
+function SinglePlanCanvas({ root }: { root: PlanOperator | undefined }) {
   const [selected, setSelected] = useState<LayoutNode | null>(null);
 
   const { nodes, edges } = useMemo(() => {
-    const roots = parsePlanDoc(doc);
-    const root = roots[0];
     if (!root) return { nodes: [] as LayoutNode[], edges: [] as ReturnType<typeof layoutPlan>["edges"] };
     return layoutPlan(root);
-  }, [doc]);
+  }, [root]);
 
   if (nodes.length === 0) {
     return <div className="h-full grid place-items-center text-faint text-[length:var(--fs-base)] italic">No plan operators found.</div>;
@@ -147,22 +145,28 @@ function SinglePlanCanvas({ doc }: { doc: PlanDoc }) {
  *  get a small nested tab strip above the canvas; single-statement runs skip it. */
 export function PlanView({ plans }: { plans: PlanDoc[] }) {
   const [active, setActive] = useState(0);
+  const roots = useMemo(() => plans.flatMap((doc) => parsePlanDoc(doc).map((root) => ({ root, estimated: !!doc.estimated }))), [plans]);
+  const shown = roots[Math.min(active, roots.length - 1)];
 
   if (plans.length === 0) return null;
 
   return (
     <div className="h-full flex flex-col">
-      {plans.length > 1 && (
+      {/* Traces: BASED-ESTIMATED-PLAN */}
+      {shown?.estimated && (
+        <div className="px-3 py-1 text-[length:var(--fs-sm)] text-muted border-b border-line-soft shrink-0">Estimated plan. The row counts are guesses, and this did not run the statement.</div>
+      )}
+      {roots.length > 1 && (
         <Tabs
           label="Plan statement"
           className="px-2 border-b border-line-soft shrink-0 overflow-x-auto"
-          tabs={plans.map((_, i) => ({ id: String(i), label: `Statement ${i + 1}` }))}
+          tabs={roots.map((_, i) => ({ id: String(i), label: `Statement ${i + 1}` }))}
           value={String(active)}
           onChange={(id) => setActive(Number(id))}
         />
       )}
       <div className="flex-1 min-h-0">
-        <SinglePlanCanvas key={active} doc={plans[active]!} />
+        <SinglePlanCanvas key={active} root={shown?.root} />
       </div>
     </div>
   );
