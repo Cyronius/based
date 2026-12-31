@@ -62,6 +62,7 @@ import type {
   ColumnInfo,
   ConnectResponse,
   ConnectionConfig,
+  SavedQuery,
   ConnectionInput,
   ConnectionStatus,
   TransactionState,
@@ -450,6 +451,13 @@ export interface AppState {
   runQuery(id: string, opts?: RunRequest): Promise<void>;
   /** The run that waits for its values (BASED-QUERY-PARAMS). */
   paramPrompt: { tabId: string; names: string[]; run: RunRequest } | null;
+  /** BASED-SAVED-QUERIES: those of the active connection and those for all, by name. */
+  savedQueries: SavedQuery[];
+  /** The query in the save dialog; a new one has no `id`. */
+  savedQueryDialog: Partial<SavedQuery> | null;
+  loadSavedQueries(): Promise<void>;
+  saveSavedQuery(input: Omit<SavedQuery, "id" | "updatedAt"> & { id?: string }): Promise<void>;
+  deleteSavedQuery(id: string): Promise<void>;
   cancelQuery(id: string): Promise<void>;
   /** `as: true` always pops the save dialog (Save As), even on a file-backed tab. */
   saveTab(id: string, opts?: { as?: boolean }): Promise<void>;
@@ -985,6 +993,8 @@ export const useStore = create<AppState>((set, get) => {
     focusEditorFor: null,
     closeConfirm: null,
     paramPrompt: null,
+    savedQueries: [],
+    savedQueryDialog: null,
     settingsRequest: null,
     openSettings(section) {
       set({ settingsRequest: section });
@@ -1081,6 +1091,22 @@ export const useStore = create<AppState>((set, get) => {
       forgetParams(id);
       if (get().activeConnectionId === id) await get().disconnect();
       await get().loadConnections();
+    },
+
+    async loadSavedQueries() {
+      const id = get().activeConnectionId;
+      const list = id ? await api<SavedQuery[]>(`/api/saved-queries?connectionId=${encodeURIComponent(id)}`).catch(() => null) : [];
+      if (list && get().activeConnectionId === id) set({ savedQueries: list });
+    },
+
+    async saveSavedQuery(input) {
+      await api("/api/saved-queries", { method: "POST", body: JSON.stringify(input) });
+      await get().loadSavedQueries();
+    },
+
+    async deleteSavedQuery(id) {
+      await api(`/api/saved-queries/${id}`, { method: "DELETE" });
+      await get().loadSavedQueries();
     },
 
     async testConnection(input) {

@@ -22,6 +22,7 @@ import { NewTableDialog } from "./components/NewTableDialog";
 import { TransferDialog } from "./components/TransferDialog";
 import { CloseConfirmDialog } from "./components/CloseConfirmDialog";
 import { ParamsDialog } from "./components/ParamsDialog";
+import { SavedQueryDialog } from "./components/SavedQueryDialog";
 import { TransactionConfirmDialog } from "./components/TransactionConfirmDialog";
 import { HostKeyDialog } from "./components/HostKeyDialog";
 import { ConnectFailureBanner } from "./components/ConnectFailureBanner";
@@ -127,6 +128,9 @@ export function App() {
   const dialog = useStore((s) => s.dialog);
   const banner = useStore((s) => s.banner);
   const setBanner = useStore((s) => s.setBanner);
+
+  // Traces: BASED-SAVED-QUERIES
+  useEffect(() => void useStore.getState().loadSavedQueries(), [activeConnectionId]);
 
   useEffect(() => {
     void loadSettings();
@@ -338,6 +342,7 @@ export function App() {
       <CloseConfirmDialog />
       <TransactionConfirmDialog />
       <ParamsDialog />
+      <SavedQueryDialog />
       <HostKeyDialog />
     </div>
   );

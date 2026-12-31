@@ -327,6 +327,9 @@ successful run, derived from the SQL by a simple tokenizer (deliberately not a f
 
 Placeholders: a query with `:name` (or the engine's own form, such as `@name`, `$1`, or `?`) asks for its values
 before it runs. based sends them as values, never as SQL code, and remembers the last ones for each connection.
+
+Saved queries: right-click in the editor and choose **Save Query…** to keep a query under a name, for one connection
+or for all. Find it in the **Saved** tab of the left rail, or type its name in the editor.
 </details>
 
 <details>

@@ -667,3 +667,13 @@ export function cellText(v: WireValue): string {
   }
   return String(v);
 }
+
+// Traces: BASED-SAVED-QUERIES
+export interface SavedQuery {
+  id: string;
+  name: string;
+  sql: string;
+  /** Null: every connection sees it. */
+  connectionId: string | null;
+  updatedAt: string;
+}

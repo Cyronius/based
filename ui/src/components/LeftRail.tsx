@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useStore } from "../store";
 import { ObjectExplorer } from "./ObjectExplorer";
 import { HistoryPanel } from "./HistoryPanel";
+import { SavedQueriesPanel } from "./SavedQueriesPanel";
 import { ThemePicker } from "./ThemePicker";
 import { IconButton } from "./IconButton";
 import { Tabs } from "./Tabs";
@@ -217,6 +218,8 @@ function ConnectionSelector() {
   );
 }
 
+type RailView = "objects" | "saved" | "history";
+
 export function LeftRail() {
   const databases = useStore((s) => s.databases);
   const database = useStore((s) => s.database);
@@ -246,9 +249,10 @@ export function LeftRail() {
   const fit = useRailFit();
   const setLeft = useRailLayout((l) => l.setLeft);
   const [dragging, setDragging] = useState(false);
-  const [railView, setRailView] = useState<"objects" | "history">(() =>
-    localStorage.getItem(RAIL_VIEW_KEY) === "history" ? "history" : "objects",
-  );
+  const [railView, setRailView] = useState<RailView>(() => {
+    const saved = localStorage.getItem(RAIL_VIEW_KEY);
+    return saved === "history" || saved === "saved" ? saved : "objects";
+  });
 
   useEffect(() => {
     if (!dragging) return;
@@ -382,6 +386,7 @@ export function LeftRail() {
         className="mt-3 px-3"
         tabs={[
           { id: "objects", label: "Objects" },
+          { id: "saved", label: "Saved" },
           { id: "history", label: "History" },
         ]}
         value={railView}
@@ -391,7 +396,7 @@ export function LeftRail() {
         }}
       />
       <div className="flex-1 min-h-0 border-t border-line-soft">
-        {railView === "objects" ? <ObjectExplorer /> : <HistoryPanel />}
+        {railView === "objects" ? <ObjectExplorer /> : railView === "saved" ? <SavedQueriesPanel /> : <HistoryPanel />}
       </div>
     </aside>
   );

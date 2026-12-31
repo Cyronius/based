@@ -11,6 +11,7 @@ import { ConnectionStore } from "./storage/connections";
 import { TabStore, type TabKind } from "./storage/tabs";
 import { WindowStateStore } from "./storage/windowState";
 import { HistoryStore } from "./storage/history";
+import { SavedQueryStore, type SavedQueryInput } from "./storage/savedQueries";
 import { SettingsStore, type AppSettings } from "./storage/settings";
 import { EmbeddingProfileStore, type EmbeddingProfileInput } from "./storage/embeddingProfiles";
 import { RerankerProfileStore, type RerankerProfileInput } from "./storage/rerankerProfiles";
@@ -140,6 +141,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
   const tabs = new TabStore(db);
   const windowState = new WindowStateStore(db);
   const history = new HistoryStore(db);
+  const savedQueries = new SavedQueryStore(db);
   const aiConfig = new AiConfigStore(db);
   const settings = new SettingsStore(db);
   const embeddingProfiles = new EmbeddingProfileStore(db);
@@ -402,6 +404,7 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
     if (connMatch && method === "DELETE") {
       const id = connMatch[1]!;
       connections.delete(id);
+      savedQueries.release(id);
       for (const account of [id, ...allTunnelAccounts(id)]) deleteSecret(account);
       windowState.deleteByConnection(id);
       // Traces: BASED-CHAT-HISTORY-PICKER — chat history is per-connection, so the connection's
@@ -834,6 +837,23 @@ export function startServer(opts: ServerOptions = {}): RunningServer {
     // --- history ---
     if (path === "/api/history" && method === "GET") {
       return json(history.list(url.searchParams.get("connectionId") ?? ""));
+    }
+
+    // --- saved queries (BASED-SAVED-QUERIES) ---
+    if (path === "/api/saved-queries" && method === "GET") {
+      return json(savedQueries.list(url.searchParams.get("connectionId") ?? ""));
+    }
+    if (path === "/api/saved-queries" && method === "POST") {
+      try {
+        return json(savedQueries.save((await req.json()) as SavedQueryInput));
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    }
+    const savedMatch = path.match(/^\/api\/saved-queries\/([^/]+)$/);
+    if (savedMatch && method === "DELETE") {
+      savedQueries.delete(savedMatch[1]!);
+      return json({ ok: true });
     }
 
     // --- app settings (theme, etc.) ---

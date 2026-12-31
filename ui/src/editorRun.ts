@@ -23,6 +23,16 @@ function flash(editor: monaco.editor.IStandaloneCodeEditor, range: monaco.IRange
   setTimeout(() => deco.clear(), FLASH_MS);
 }
 
+/** What "Save query" starts with: the selection of the active query tab, else its whole text. */
+export function textForSaving(): string {
+  const { tabs, activeTabId } = useStore.getState();
+  const tab = tabs.find((t) => t.id === activeTabId);
+  if (tab?.kind !== "query") return "";
+  const editor = editors.get(tab.id);
+  const selection = editor?.getSelection();
+  return (selection && !selection.isEmpty() && editor?.getModel()?.getValueInRange(selection)) || tab.content;
+}
+
 /** Lays out the queries that the selection touches, or all of them. One undo step takes it back. */
 export async function formatFromEditor(tabId: string): Promise<void> {
   const editor = editors.get(tabId);

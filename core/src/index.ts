@@ -17,6 +17,7 @@ export { ConnectionStore } from "./storage/connections";
 export { TabStore, type TabRecord, type TabKind } from "./storage/tabs";
 export { WindowStateStore, type WindowStateRecord } from "./storage/windowState";
 export { designSql } from "./db/tableDesign";
+export { SavedQueryStore, type SavedQuery, type SavedQueryInput } from "./storage/savedQueries";
 export { HistoryStore, type HistoryEntry } from "./storage/history";
 export { SettingsStore, DEFAULT_SETTINGS, type AppSettings } from "./storage/settings";
 export {
