@@ -21,7 +21,7 @@ import {
 import type { TableGridSession, TableTabState } from "../store";
 import { useStore } from "../store";
 import { gridPendingCount } from "../lib/gridPending";
-import { commitTableEdit, fetchTablePage, previewTableEdit, searchTable } from "../api/client";
+import { commitTableEdit, fetchTablePage, fetchTableRelations, previewTableEdit, searchTable } from "../api/client";
 import {
   cellText,
   vecHeaderSuffix,
@@ -34,6 +34,7 @@ import {
   type TablePage,
   type TableSort,
   type WireValue,
+  type RelationsForeignKey,
 } from "../api/types";
 import { gridCellOverrides } from "../theme";
 import { computeSelectionSlice, selectionContains } from "../gridSelectionText";
@@ -41,6 +42,7 @@ import { NUMERIC_TYPES, parseFilterToTableFilter } from "../gridView";
 import { cellDisplayText, DataGrid, type DataGridColumnDef } from "./DataGrid";
 import { GridColumnMenu } from "./GridColumnMenu";
 import { GridContextMenu } from "./GridContextMenu";
+import { describeLink, rowLinks, type RowLink } from "../lib/rowLinks";
 import { GridToolbarActions, useGridExportActions, type FullExport } from "./GridToolbarActions";
 import { ImportCsvDialog } from "./ImportCsvDialog";
 import { IconButton } from "./IconButton";
@@ -212,7 +214,7 @@ export function TableDataGrid({
   const [browseWhere, setBrowseWhere] = useGridField(tab.id, "browseWhere", tab.prefillWhere ?? "");
   const [filterExprs, setFilterExprs] = useGridField(tab.id, "filterExprs", {});
   const [headerMenu, setHeaderMenu] = useState<{ col: number; x: number; y: number } | null>(null);
-  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; cell: Item } | null>(null);
   const [gateNotice, setGateNotice] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const capabilities = useStore((s) => s.capabilities);
@@ -308,11 +310,11 @@ export function TableDataGrid({
 
   const pendingCount = useMemo(() => gridPendingCount({ edits, newRows, deleted }), [edits, newRows, deleted]);
 
-  /** Structured server-side filters from the per-column expressions (empty → undefined). */
+  /** Structured server-side filters: the followed key and the per-column expressions (empty → undefined). */
   const buildFilters = useCallback(
     (exprs: Record<string, string>, cols: TablePage["columns"] | undefined): TableFilter[] | undefined => {
-      if (!cols) return undefined;
-      const out: TableFilter[] = [];
+      if (!cols) return tab.link;
+      const out: TableFilter[] = [...(tab.link ?? [])];
       for (const [name, expr] of Object.entries(exprs)) {
         const col = cols.find((c) => c.name === name);
         if (!col) continue;
@@ -321,7 +323,7 @@ export function TableDataGrid({
       }
       return out.length > 0 ? out : undefined;
     },
-    [],
+    [tab.link],
   );
 
   const loadSeq = useRef(0);
@@ -616,10 +618,31 @@ export function TableDataGrid({
           rows: CompactSelection.empty(),
         });
       }
-      setCtxMenu(pos);
+      setCtxMenu({ ...pos, cell });
     },
     [selection, handleSelectionChange],
   );
+
+  // Traces: BASED-FK-NAVIGATION
+  const [foreignKeys, setForeignKeys] = useState<RelationsForeignKey[]>([]);
+  const hasRelations = capabilities?.relations === true && tab.objectType === "table";
+  useEffect(() => {
+    setForeignKeys([]);
+    if (!hasRelations) return;
+    let live = true;
+    fetchTableRelations(tab.schema, tab.table).then((r) => live && setForeignKeys(r.foreignKeys), () => {});
+    return () => {
+      live = false;
+    };
+  }, [hasRelations, activeConnectionId, tab.schema, tab.table]);
+  const linksAt = ([col, row]: Item) => {
+    const cols = effectivePage?.columns ?? [];
+    const ref = display[row];
+    if (!ref || !cols[col]) return undefined;
+    const values = Object.fromEntries(cols.map((c, i) => [c.name, valueAt(ref, i)]));
+    const links = rowLinks(foreignKeys, { schema: tab.schema, table: tab.table, column: cols[col].name }, values);
+    return { ...links, open: (link: RowLink) => useStore.getState().openLinkedRows(tab.id, link) };
+  };
 
   const addRow = () => setNewRows((prev) => [...prev, {}]);
 
@@ -1147,10 +1170,19 @@ export function TableDataGrid({
             </button>
             <span className="text-faint font-mono">
               {rangeLabel}
-              {tab.rowCount != null && page && page.rows.length > 0 && ` of ${tab.rowCount.toLocaleString()}`}
+              {!tab.link && tab.rowCount != null && page && page.rows.length > 0 && ` of ${tab.rowCount.toLocaleString()}`}
             </span>
             {/* Traces: BASED-LANCE-SCAN, BASED-AGENT-SHOW-RESULTS — the browse predicate is visible
                 and clearable, so a filtered grid never silently looks like the whole table. */}
+            {tab.link && (
+              <button
+                className="rounded-full border border-brass px-2 py-px text-[length:var(--fs-xs)] text-brass hover:bg-brass/10 font-mono max-w-[24rem] truncate"
+                title={`Only the linked rows: ${describeLink(tab.link)} — click to show all rows`}
+                onClick={() => (pendingCount > 0 ? showGateNotice() : useStore.getState().clearTableLink(tab.id))}
+              >
+                {describeLink(tab.link)} · clear
+              </button>
+            )}
             {browseWhere && (
               <button
                 className="rounded-full border border-brass px-2 py-px text-[length:var(--fs-xs)] text-brass hover:bg-brass/10 font-mono max-w-[24rem] truncate"
@@ -1322,7 +1354,7 @@ export function TableDataGrid({
           />
         )}
       </div>
-      {ctxMenu && <GridContextMenu x={ctxMenu.x} y={ctxMenu.y} actions={exportActions} onClose={() => setCtxMenu(null)} />}
+      {ctxMenu && <GridContextMenu x={ctxMenu.x} y={ctxMenu.y} actions={exportActions} links={linksAt(ctxMenu.cell)} onClose={() => setCtxMenu(null)} />}
       {importOpen && page && (
         <ImportCsvDialog
           schema={tab.schema}

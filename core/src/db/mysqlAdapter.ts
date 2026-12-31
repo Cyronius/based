@@ -23,6 +23,7 @@ import type {
   QueryChunk,
   QueryExecution,
   QuerySession,
+  RelationsForeignKey,
   RelationsGraph,
   RoutineParameter,
   ScriptTableColumn,
@@ -87,6 +88,8 @@ function toColumn(r: ColumnRow, fk: ForeignKeyRow | undefined): TableColumn {
     fkTarget: fk ? refName(fk) : null,
   };
 }
+
+const edgeOf = ({ name, table, columns, refSchema, refTable, refColumns }: TableForeignKey & { table: string }): RelationsForeignKey => ({ name, schema: "", table, columns, refSchema, refTable, refColumns });
 
 export class MysqlAdapter implements DatabaseAdapter {
   readonly capabilities: EngineCapabilities = {
@@ -482,6 +485,11 @@ export class MysqlAdapter implements DatabaseAdapter {
     }
   }
 
+  async getTableRelations(_schema: string, table: string): Promise<RelationsForeignKey[]> {
+    const keys = await this.foreignKeyRows();
+    return this.groupKeys(keys.filter((k) => k.tab === table || (k.ref_schema === "" && k.ref_table === table))).map(edgeOf);
+  }
+
   async getRelations(): Promise<RelationsGraph> {
     const [columns, keys, objects] = await Promise.all([this.columnRows(), this.foreignKeyRows(), this.listObjects()]);
     const isTable = new Set(objects.filter((o) => o.type === "table").map((o) => o.name));
@@ -494,7 +502,7 @@ export class MysqlAdapter implements DatabaseAdapter {
     }
     return {
       tables: [...tables.values()],
-      foreignKeys: this.groupKeys(keys).map(({ name, table, columns: cols, refSchema, refTable, refColumns }) => ({ name, schema: "", table, columns: cols, refSchema, refTable, refColumns })),
+      foreignKeys: this.groupKeys(keys).map(edgeOf),
     };
   }
 

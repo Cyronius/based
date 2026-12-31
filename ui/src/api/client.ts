@@ -17,6 +17,7 @@ import type {
   SearchRequest,
   MutationResult,
   QueryChunk,
+  RelationsForeignKey,
   RelationsGraph,
   RerankerProfile,
   RerankerProfileInput,
@@ -491,6 +492,10 @@ export function fetchTableDesign(schema: string, table: string): Promise<TableDe
 /** The script for the change; nothing runs. `problem` says why there is none. */
 export function fetchDesignSql(before: TableDesign | null, after: TableDesign): Promise<{ sql: string; problem: string | null }> {
   return api("/api/session/table-design", { method: "POST", body: JSON.stringify({ before, after }) });
+}
+
+export function fetchTableRelations(schema: string, table: string): Promise<{ foreignKeys: RelationsForeignKey[] }> {
+  return api(`/api/session/table-relations?schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(table)}`);
 }
 
 /** Bulk tables + FK edges for the ER diagram (BASED-RELATIONS). Empty schema = whole database. */

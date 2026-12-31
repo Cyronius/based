@@ -2362,6 +2362,31 @@ or Escape, and clamps to the viewport.
    mode; gated with pending edits in the Data tab)
 5. Repeat 1-3 in the Data tab grid and the embeddings Selection grid
 
+### BASED-FK-NAVIGATION: Follow foreign keys between rows
+**Applies to:** based (core, ui)
+**Test category:** unit (the link rules) + integration (the keys of one table) + manual
+
+On an engine with `relations`, the cell menu of a table's Data view has links after the shared actions:
+
+- **Go to T row**, when the clicked column belongs to a foreign key.
+- **Rows that point here**: each table whose foreign key references this table, with its columns.
+
+A link uses all columns of the key. There is no link when one of its values is NULL, or when the table is in
+another MySQL database. The rows open in a new tab beside the source, filtered by the key. A chip shows the
+condition, and a click on it shows all rows. A later link to the same table uses that tab again, but never the
+source tab or a tab with unsaved edits. The explorer never opens such a tab for a table. The filter survives a restart.
+
+`GET /api/session/table-relations?schema=&table=` returns the foreign keys from and to one table. It returns an
+empty list on an engine without `relations`.
+
+**Acceptance criteria:**
+- The route returns the same key for the parent table and for the child table
+- A key of two columns gives two conditions; a NULL in one of them gives no link
+
+**Verification procedure:** right-click a foreign key cell → "Go to …" opens the one parent row → right-click it
+→ choose the child table → its rows show, with the chip → click the chip → all rows show. Double-click the
+table in the explorer → a separate tab with all rows opens.
+
 ### BASED-UI-EXEC-PLAN: Execution plan & client statistics controls
 **Applies to:** based (ui)
 **Test category:** manual
