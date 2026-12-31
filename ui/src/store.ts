@@ -43,7 +43,7 @@ import {
   HostKeyError,
   trustHostKeyApi,
 } from "./api/client";
-import { paramNames, type ParamValues } from "@based/sql";
+import { changesObjects, paramNames, type ParamValues } from "@based/sql";
 import { forgetParams } from "./paramMemory";
 import { applyTheme, themeHint, applyFontScale, fontScaleHint, clampFontScale } from "./theme";
 import { disposeModel, getModel, setRunMarkers } from "./editorModels";
@@ -725,6 +725,13 @@ export const useStore = create<AppState>((set, get) => {
 
   function patchTransaction(id: string, transaction: TransactionState): void {
     set({ tabs: updateTab(get().tabs, id, { transaction }) });
+    if (!transaction.open) refreshChangedObjects(id);
+  }
+
+  // Traces: BASED-EXPLORER-REFRESH — tabs whose statements changed objects since the last refresh.
+  const changedObjects = new Set<string>();
+  function refreshChangedObjects(id: string): void {
+    if (changedObjects.delete(id)) void get().refreshObjects().catch(() => {});
   }
 
   /** A new server session holds no transaction, whatever the tabs still show. */
@@ -1337,8 +1344,9 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     async refreshObjects() {
+      const { activeConnectionId, database } = get();
       const res = await api<{ schemas: string[]; objects: DbObject[] }>("/api/session/objects");
-      set({ schemas: res.schemas, objects: res.objects });
+      if (get().activeConnectionId === activeConnectionId && get().database === database) set({ schemas: res.schemas, objects: res.objects });
     },
 
     setStatus(status, detail) {
@@ -1755,6 +1763,9 @@ export const useStore = create<AppState>((set, get) => {
                   queryId: null,
                   ...(chunk.transaction ? { transaction: chunk.transaction } : {}),
                 });
+                if (!opts?.estimate && changesObjects(sql, activeDialect(get()))) changedObjects.add(id);
+                // Before the commit no other session sees the change, and on SQL Server the list would wait for it.
+                if (!chunk.transaction?.open) refreshChangedObjects(id);
                 // Traces: BASED-QUERY-BATCH-FAILURE — a failed run opens on its first failure, not on an earlier grid.
                 if (t.queryErrors?.length) {
                   const first = resultSlots(t.resultSets, t.queryErrors).findIndex((sl) => sl.kind === "error");
@@ -2132,7 +2143,7 @@ export const useStore = create<AppState>((set, get) => {
         const ran = get().tabs.find((t) => t.id === queryId);
         if (get().activeConnectionId !== connectionId || ran?.kind !== "query" || ran.stats?.status !== "ok" || ran.queryErrors?.length) return;
         patchDesignTab(id, { schema: after.schema, table: after.name, title: `Edit: ${objectTabTitle(after.schema, after.name)}` });
-        await Promise.all([get().refreshObjects(), get().reloadDesign(id)]);
+        await get().reloadDesign(id);
         for (const t of get().tabs) if (t.kind === "table" && t.schema === after.schema && t.table === after.name) void fetchTableTabDetails(t.id, t.schema, t.table, t.objectType);
       } catch (err) {
         patchDesignTab(id, { error: err instanceof Error ? err.message : String(err) });

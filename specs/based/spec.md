@@ -2149,6 +2149,23 @@ The explorer is a `tree` with one tab stop (roving tabindex): ↑/↓/Home/End m
 
 **Verification procedure:** connect to dev DB → four groups with counts; collapse/expand works; double-click a table → details tab shows its columns with PK marked; double-click a stored procedure or function → routine tab shows its parameters and definition text (previously not double-clickable at all). Keyboard only: Tab into the tree → arrows move, typing "ord" jumps to the first object starting with it, Enter opens it, Shift+F10 opens the menu.
 
+### BASED-EXPLORER-REFRESH: The explorer follows changes to objects
+**Applies to:** based (ui)
+**Test category:** unit + e2e (`explorer.e2e.ts`)
+
+After a run that can add, change, or remove an object, based reads the object list again. This is for a query tab,
+the table designer, and a statement of the agent that the user approved. The run counts even when a later statement
+in it fails. The groups that are open below the tables (BASED-EXPLORER-CATALOG) load again too.
+
+- Statements that count: `CREATE`, `ALTER`, `DROP`, `SELECT ... INTO`, `RENAME`, `UNDROP`, and `sp_rename`.
+- While the tab has an open transaction, based waits until the transaction ends.
+- An estimated plan never causes a refresh, because it runs nothing.
+- Not covered: a change that a procedure or dynamic SQL makes, and a change from another program. A new connect shows these.
+
+**Acceptance criteria (`unit.changesObjects.test.ts`):**
+- `select * into copy from t` on SQL Server → a change; `insert into t select * from u` → no change
+- `select 'create table t(id int)' -- drop table t` → no change
+
 ### BASED-EXPLORER-FILTER: Filter the object explorer by name
 **Applies to:** based (ui)
 **Test category:** unit (the match) + manual + e2e (`explorer.e2e.ts`)

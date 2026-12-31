@@ -325,3 +325,18 @@ export function describeStatements(sql: string, dialect: DialectId): StatementIn
 export function isDestructive(s: StatementInfo): boolean {
   return s.kind === "DROP" || s.kind === "TRUNCATE" || s.kind === "DELETE" || (s.kind === "UPDATE" && s.noWhere);
 }
+
+// Traces: BASED-EXPLORER-REFRESH
+/** True when the text can add, change, or remove an object that the explorer lists. */
+export function changesObjects(sql: string, dialect: DialectId): boolean {
+  if (describeStatements(sql, dialect).some((s) => s.kind === "CREATE" || s.kind === "ALTER" || s.kind === "DROP")) return true;
+  const words = lex(sql, dialect).filter((t) => !isTrivia(t));
+  return words.some((t, i) => {
+    const word = nameOf(t).toUpperCase();
+    if (word === "SP_RENAME") return dialect === "tsql";
+    const first = i === 0 || words[i - 1]!.kind === "end" || words[i - 1]!.kind === "go";
+    if (word === "RENAME" || word === "UNDROP") return first;
+    // SELECT ... INTO makes a table.
+    return word === "INTO" && (dialect === "tsql" || dialect === "postgres") && !["INSERT", "MERGE"].includes(keywordOf(words[i - 1]));
+  });
+}

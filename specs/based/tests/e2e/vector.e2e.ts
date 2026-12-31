@@ -49,8 +49,8 @@ test("pgvector finds rows by meaning and by word", async ({ app, core }) => {
     await app.connect("pg");
     const rows = ["The red fox runs", "An invoice for paper", "A boat on the river"].map((t, i) => `(${i + 1}, '${t}', '[${embed(t)}]')`);
     await app.run(`create extension if not exists vector; create table docs(id int primary key, body text, embedding vector(3)); insert into docs values ${rows};`);
-    await expect(app.button("▶ Run")).toBeVisible();
-    // The search and the table list are read at connect.
+    await expect(app.object("public.docs")).toBeVisible();
+    // based looks for the pgvector extension at connect.
     await app.connect("pg");
     await app.openData("public.docs");
     await search(app, "invoice");
