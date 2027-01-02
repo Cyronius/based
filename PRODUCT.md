@@ -26,7 +26,7 @@ The agent can read open tabs, open query tabs, and put results in sortable, expo
 - SQL editing, data grids, schema inspection, query execution, and connection-aware agent tools.
 - Vector, keyword, and hybrid search on LanceDB and pgvector, vector search on FAISS, plus an Embeddings Atlas.
 - Local or hosted models through user-configured profiles; the desktop application does not bundle a model.
-- Windows downloads, Fedora and Arch packages, and a macOS preview for Apple Silicon.
+- Windows downloads, Fedora and Arch packages, and a macOS build for Apple Silicon. The user wants Windows, Linux, and macOS shown as equal platforms.
 - The user explicitly authorized implementing the selected design and publishing it as the repository's GitHub Pages site at https://cyronius.github.io/based/. The marketing site is a buildless static page under site/. It contains an illustrative browser-local workbench demo; the desktop application remains separate.
 
 ## Brand Commitments

@@ -177,7 +177,7 @@ A new theme opens as a circle from the button (700ms). New tabs wipe in, and new
 - **Do** take each color, font, and radius from the app.
 - **Do** capture new screenshots when the app changes, with demo data only.
 - **Do** check all six themes after a color change.
-- **Do** keep the demo honest: the caption says that it uses sample data.
+- **Do** keep the demo honest: its connection has the name "Demo Retail", and it uses sample data only.
 
 ### Don't:
 

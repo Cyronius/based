@@ -372,6 +372,33 @@ try {
   if (saved && $(`[data-set="${CSS.escape(saved)}"]`)) setTheme(saved);
 } catch { /* storage can be off */ }
 
+// scenes
+
+const scenes = $('#scenes');
+const sceneToggle = scenes.querySelector('.scene-toggle');
+let scene = 0, scenePaused = reduced.matches, sceneTimer, sceneSeen = false;
+function showScene(next) {
+  scene = next;
+  for (const [selector, root] of [['.scene', scenes], ['.line', $('.proof')]]) root.querySelectorAll(selector).forEach((e, i) => e.classList.toggle('on', i === scene));
+  scenes.querySelectorAll('[aria-pressed]').forEach((b, i) => b.setAttribute('aria-pressed', i === scene));
+  playScenes();
+}
+function playScenes() {
+  clearTimeout(sceneTimer);
+  if (!scenePaused && sceneSeen) sceneTimer = setTimeout(() => showScene((scene + 1) % 3), 5200);
+  sceneToggle.innerHTML = icon(scenePaused ? 'play' : 'pause');
+  sceneToggle.title = scenePaused ? 'Play' : 'Pause';
+  sceneToggle.setAttribute('aria-label', `${sceneToggle.title} the examples`);
+}
+scenes.addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  if (button === sceneToggle) { scenePaused = !scenePaused; playScenes(); return; }
+  scenePaused = true;
+  showScene([...scenes.querySelectorAll('[aria-pressed]')].indexOf(button));
+});
+new IntersectionObserver(([entry]) => { sceneSeen = entry.isIntersecting; playScenes(); }, { threshold: .4 }).observe(scenes);
+
 // atlas
 
 const video = $('#atlas-video');
@@ -387,6 +414,10 @@ video.addEventListener('play', videoButton);
 video.addEventListener('pause', videoButton);
 toggle.addEventListener('click', () => { stopped = !video.paused; if (stopped) video.pause(); else video.play(); });
 new IntersectionObserver(([entry]) => { if (!entry.isIntersecting) video.pause(); else if (!stopped) video.play().catch(() => {}); }, { threshold: .3 }).observe(video);
+
+// The button for the visitor's system gets the accent color.
+const system = /mac/i.test(navigator.platform) ? 1 : /linux/i.test(navigator.platform) && !/android/i.test(navigator.userAgent) ? 2 : 0;
+document.querySelectorAll('.hero-actions .button').forEach((b, i) => b.classList.toggle('button-primary', i === system));
 
 // start
 
