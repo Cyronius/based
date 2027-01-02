@@ -372,6 +372,8 @@ kbd { font: 600 .78em/1 var(--mono); padding: .2em .45em; border: 1px solid var(
 /* install */
 .install { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: 40px clamp(32px, 6vw, 96px); align-items: end; padding-block: clamp(96px, 12vw, 176px) clamp(72px, 8vw, 120px); }
 .install-copy p { margin-top: 20px; max-width: 56ch; color: var(--dim); }
+.install-copy h3 { margin-top: 26px; }
+.install-copy h3 + p { margin-top: 4px; }
 .install-copy .note { font-size: .95rem; color: var(--muted); }
 .install-copy a { color: var(--text); }
 .platforms { list-style: none; border-top: 1px solid var(--line); }
