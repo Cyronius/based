@@ -329,6 +329,18 @@ kbd { font: 600 .78em/1 var(--mono); padding: .2em .45em; border: 1px solid var(
 .details dt span { white-space: nowrap; }
 .details dd { margin-top: 4px; color: var(--dim); font-size: .98rem; line-height: 1.55; }
 
+.go-to { margin-top: 32px; padding: 16px 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg1); box-shadow: 0 24px 50px -24px rgb(0 0 0 / .5); font-size: 15px; }
+.go-to label { display: flex; justify-content: space-between; align-items: center; padding: 0 18px 12px; font-weight: 600; }
+.go-to input { display: block; width: calc(100% - 36px); height: 44px; margin: 0 18px 8px; padding: 0 12px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg0); font-size: 16px; }
+.go-to input::placeholder { color: var(--muted); opacity: 1; }
+.go-to input:focus-visible { outline: 0; border-color: var(--accent); }
+.go-to ul { min-height: 228px; list-style: none; }
+.go-to li { display: flex; align-items: center; gap: 12px; min-height: 38px; padding: 0 18px; color: var(--dim); cursor: pointer; }
+.go-to li:hover, .go-to li[aria-selected="true"] { background: var(--bg3); color: var(--text); }
+.go-to li .icon { width: 14px; height: 14px; color: var(--muted); }
+.go-to li code { font: 400 14px var(--mono); } .go-to li small { margin-left: auto; color: var(--muted); font-size: 13.5px; }
+.go-to li.none { color: var(--muted); cursor: default; background: none; }
+
 /* engines */
 .engines { padding-top: clamp(96px, 12vw, 176px); scroll-margin-top: 0; }
 .grid-scroll { margin-top: clamp(28px, 3vw, 44px); overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--bg1); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }

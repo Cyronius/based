@@ -167,7 +167,14 @@ WHERE order_id = 236;</pre><span class="yes">Approve &amp; run</span><span class
     </section>
 
     <section class="details" aria-labelledby="details-heading">
-      <h2 id="details-heading">Based is your daily driver</h2>
+      <div class="details-side">
+        <h2 id="details-heading">Based is your daily driver</h2>
+        <div class="go-to">
+          <label for="go-to-input">Go to object <span><kbd>Ctrl</kbd>+<kbd>P</kbd></span></label>
+          <input id="go-to-input" type="search" role="combobox" aria-expanded="true" aria-controls="go-to-list" placeholder="Name, schema.name, or first letters" autocomplete="off" spellcheck="false">
+          <ul id="go-to-list" role="listbox" aria-label="Sample objects"></ul>
+        </div>
+      </div>
       <dl>
         <div><dt>Manual commit</dt><dd>Each query tab has its own session, so you can commit or roll back when you’re ready.</dd></div>
         <div><dt>Copy to another connection</dt><dd>Move tables between engines, for example from SQL Server to SQLite. A preview shows the column types before anything is copied.</dd></div>
@@ -201,7 +208,7 @@ WHERE order_id = 236;</pre><span class="yes">Approve &amp; run</span><span class
     </section>
 
     <section class="themes" id="themes" aria-labelledby="themes-heading">
-      <div class="themes-copy"><h2 id="themes-heading">57 themes</h2><p>Dark, light, and midtone, each with its own typefaces. Try six of them on this page.</p></div>
+      <div class="themes-copy"><h2 id="themes-heading">Themes for days</h2><p>There are 57 dark, light, and midtone themes, each with its own typefaces. Try six of them on this page.</p></div>
       <div class="theme-list" role="group" aria-label="Theme of this page">
         <button type="button" data-theme="ledger" data-set="ledger" aria-pressed="true"><span class="wordmark">based</span><code><b>SELECT</b> * <b>FROM</b> ledger;</code><span class="name">Ledger</span></button>
         <button type="button" data-theme="chillwave" data-set="chillwave" aria-pressed="false"><span class="wordmark">based</span><code><b>SELECT</b> * <b>FROM</b> chillwave;</code><span class="name">Chillwave</span></button>

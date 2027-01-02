@@ -372,6 +372,33 @@ try {
   if (saved && $(`[data-set="${CSS.escape(saved)}"]`)) setTheme(saved);
 } catch { /* storage can be off */ }
 
+// go to object
+
+const goTo = $('#go-to-input');
+let goHits = [], goAt = 0;
+function drawGoTo() {
+  const find = goTo.value.trim().toLowerCase();
+  const initials = name => name.split('_').map(w => w[0]).join('');
+  goHits = Object.keys(TABLES).filter(n => `public.${n}`.includes(find) || initials(n).startsWith(find));
+  goAt = Math.max(0, Math.min(goAt, goHits.length - 1));
+  $('#go-to-list').innerHTML = goHits.map((n, i) => `<li id="go-to-${i}" role="option" aria-selected="${i === goAt}" data-go="${n}">${icon(n === 'order_totals' ? 'view' : 'table')}<code>${n}</code><small>public · ${n === 'order_totals' ? 'view' : 'table'}</small></li>`).join('') || '<li class="none">No object has this name.</li>';
+  if (goHits.length) goTo.setAttribute('aria-activedescendant', `go-to-${goAt}`); else goTo.removeAttribute('aria-activedescendant');
+}
+function goToObject(name) {
+  if (!name) return;
+  if (state.engine !== 'postgres') selectEngine('postgres');
+  openTab(tableTab(name));
+  $('#workspace').scrollIntoView({ block: 'center' });
+}
+goTo.addEventListener('input', () => { goAt = 0; drawGoTo(); });
+goTo.addEventListener('keydown', event => {
+  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+  if (step) { event.preventDefault(); goAt += step; drawGoTo(); }
+  else if (event.key === 'Enter') goToObject(goHits[goAt]);
+});
+$('#go-to-list').addEventListener('click', event => goToObject(event.target.closest('[data-go]')?.dataset.go));
+drawGoTo();
+
 // scenes
 
 const scenes = $('#scenes');
