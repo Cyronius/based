@@ -31,7 +31,7 @@ The agent can read open tabs, open query tabs, and put results in sortable, expo
 
 ## Brand Commitments
 
-Preserve the name `based`. The user wants the site to look like the current app. The page uses the theme tokens in ui/src/theme.ts, with Ledger as the default, and replaces the earlier Mint Tabscape look. Capi is the tan capybara in ui/src/components/CapiAvatar.tsx. Do not redraw Capi.
+Preserve the name `based`. It has four meanings, and the copy can use them: slang for bold, distilled to the base, foundational, and part of "database". An uncomplicated UX is the main selling point. The user wants the site to look like the current app. The page uses the theme tokens in ui/src/theme.ts, with Ledger as the default, and replaces the earlier Mint Tabscape look. Capi is the tan capybara in ui/src/components/CapiAvatar.tsx. Do not redraw Capi.
 
 ## Evidence on Hand
 
