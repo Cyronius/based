@@ -367,6 +367,8 @@ kbd { font: 600 .78em/1 var(--mono); padding: .2em .45em; border: 1px solid var(
 }
 @media (max-width: 760px) {
   .site-header { gap: 16px; height: 64px; }
+  .site-header nav { display: none; }
+  .theme-dots { margin-left: auto; }
   .app { grid-template: auto auto auto / minmax(0, 1fr); height: auto; }
   .main-pane { height: 480px; }
   .capi-rail { height: 430px; border-left: 0; border-top: 1px solid var(--line); }
@@ -381,8 +383,8 @@ kbd { font: 600 .78em/1 var(--mono); padding: .2em .45em; border: 1px solid var(
   .hero-capi { width: 104px; right: 4px; bottom: calc(100% - 4px); }
   .hero-actions { padding-right: 112px; }
   .hero-actions .button { width: 100%; justify-content: center; padding-inline: 14px; }
-  .site-header nav, .site-header .button { display: none; }
-  .theme-dots { margin-left: auto; }
+  .site-header .button { display: none; }
+  .theme-dots button { width: 28px; }
   .theme-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .platforms a { padding-inline: 4px; gap: 10px; }
   .site-footer div { margin-left: 0; }
