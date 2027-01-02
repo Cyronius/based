@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#101216">
   <meta name="description" content="An open-source local database workbench for SQL Server, PostgreSQL, MySQL, SQLite, Snowflake, LanceDB and FAISS, with an AI agent that works in your tabs and asks before it changes your data.">
   <meta property="og:title" content="based — Put the based in database.">
-  <meta property="og:description" content="SQL Server, PostgreSQL, MySQL, SQLite, Snowflake, LanceDB and FAISS. One local workbench. Meet Capi, the agent that works in your tabs.">
+  <meta property="og:description" content="A free, open-source database client for SQL Server, PostgreSQL, MySQL, SQLite, Snowflake, LanceDB and FAISS, with a built-in AI assistant.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://cyronius.github.io/based/">
   <meta property="og:image" content="https://cyronius.github.io/based/assets/og.png">
@@ -68,7 +68,7 @@
     <section class="hero" aria-labelledby="headline">
       <div class="hero-copy">
         <h1 id="headline">Put the based<br> in database.</h1>
-        <p>Most database clients bury your query under toolbars. based boils the whole thing down to the base: your tables, your SQL, your results. Capi, the built-in agent, works in the same tabs and asks before it changes your data. It’s free, it’s open source, and it speaks seven engines.</p>
+        <p>Most database clients bury your query under toolbars. based strips all of that away and gets down to the base: tables, SQL, and results. Capi, the built-in AI assistant, works in your tabs and asks before changing your data. based is free, open source, and supports seven database engines.</p>
         <div class="hero-actions">
           <a class="button button-primary download-windows" href="https://github.com/Cyronius/based/releases/latest" aria-label="Download for Windows"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Windows</a>
           <a class="button download-macos" href="https://github.com/Cyronius/based/releases/latest" aria-label="Download for macOS"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>macOS</a>
@@ -120,7 +120,7 @@
     </section>
 
     <section class="proof" aria-labelledby="proof-heading">
-      <h2 id="proof-heading">Ask Capi. Get a&nbsp;tab, not an&nbsp;essay.</h2>
+      <h2 id="proof-heading">Capi works right in your tabs</h2>
       <div class="scenes" id="scenes">
         <div class="stage" aria-hidden="true">
           <div class="scene chat on"><div class="me">Which categories bring in the most revenue?</div><div class="step"><svg class="icon" aria-hidden="true"><use href="#i-wrench"/></svg><b>list tabs</b><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></div><div class="step"><svg class="icon" aria-hidden="true"><use href="#i-wrench"/></svg><b>describe table</b><span>public.order_items</span><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></div><div class="step"><svg class="icon" aria-hidden="true"><use href="#i-wrench"/></svg><b>describe table</b><span>public.categories</span><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></div></div>
@@ -137,50 +137,53 @@ WHERE order_id = 236;</pre><span class="yes">Approve &amp; run</span><span class
     <section class="atlas" aria-labelledby="atlas-heading">
       <div class="atlas-copy">
         <h2 id="atlas-heading">See your embeddings</h2>
-        <p>A LanceDB, pgvector, or FAISS table with a vector column gets an Atlas: a map of its vectors in 2D or 3D. The layout appears while it forms, and each group of similar rows gets a name.</p>
-        <p>Select an area to see its rows, or find the nearest neighbors of one row. Search the same table by meaning, by keyword, or both.</p>
+        <p>Any LanceDB, pgvector, or FAISS table with vectors gets an Atlas: a 2D or 3D map where similar rows sit together.</p>
+        <h3>Select a region</h3>
+        <p>Draw around any part of the map to open those rows in a grid, where you can copy or export them.</p>
+        <h3>Generate labels with AI</h3>
+        <p>Your model reads sample rows from each group on the map and writes a label for it.</p>
       </div>
       <figure class="atlas-figure">
         <video id="atlas-video" width="1600" height="1082" muted loop playsinline preload="none" poster="assets/shots/atlas.webp" aria-label="The Embeddings Atlas: 3,000 support tickets move from one cloud into six named groups"><source src="assets/shots/atlas.mp4" type="video/mp4"></video>
         <button class="icon-button" id="atlas-toggle" type="button" aria-label="Play the Atlas animation" title="Play"><svg class="icon"><use href="#i-play"/></svg></button>
       </figure>
-      <figure class="search-figure"><img src="assets/shots/search.webp" width="2010" height="860" loading="lazy" alt="A vector search for “the app crashes when it starts” with ten rows, sorted by distance"></figure>
+      <figure class="search-figure"><img src="assets/shots/search.webp" width="2010" height="860" loading="lazy" alt="A vector search for “the app crashes when it starts” with ten rows, sorted by distance"><figcaption><h3>Vector, keyword, and hybrid search</h3><p>Search a table by meaning, by exact words, or by both. In this example, “crashes when it starts” finds “crashes at launch”.</p></figcaption></figure>
     </section>
 
     <section class="views" aria-labelledby="views-heading">
-      <h2 id="views-heading">The work around the query</h2>
+      <h2 id="views-heading">Database design visualization</h2>
       <figure class="view-diagram">
         <img src="assets/shots/diagram.webp" width="2030" height="790" loading="lazy" alt="An ER diagram with five tables and the foreign keys between them">
         <figcaption><h3>ER diagrams</h3><p>Tables, keys, and relations of a schema in a tab of their own.</p></figcaption>
       </figure>
       <figure class="view-design">
         <img src="assets/shots/design.webp" width="2072" height="1272" loading="lazy" alt="The table designer: a new column “supplier” and the ALTER TABLE statement for it">
-        <figcaption><h3>A table designer that shows its SQL</h3><p>Edit columns, keys, indexes, and foreign keys in a form. based writes the script, and you run it.</p></figcaption>
+        <figcaption><h3>Table designer</h3><p>Edit columns, keys, indexes, and foreign keys in a form, and based generates the SQL script.</p></figcaption>
       </figure>
       <figure class="view-plan">
         <img src="assets/shots/plan.webp" width="1130" height="790" loading="lazy" alt="An execution plan with a selected hash join: 1,450 estimated rows and 683 actual rows">
-        <figcaption><h3>Execution plans</h3><p>Compare estimated and actual rows for each step. <kbd>Ctrl</kbd>+<kbd>L</kbd> shows the estimated plan and runs nothing.</p></figcaption>
+        <figcaption><h3>Execution plans</h3><p>Compare estimated and actual rows for each step. <kbd>Ctrl</kbd>+<kbd>L</kbd> shows the estimated plan without running the query.</p></figcaption>
       </figure>
     </section>
 
     <section class="details" aria-labelledby="details-heading">
-      <h2 id="details-heading">Small things you use all day</h2>
+      <h2 id="details-heading">Based is your daily driver</h2>
       <dl>
-        <div><dt>Manual commit</dt><dd>Each query tab has its own session. Commit or roll back when you are ready.</dd></div>
-        <div><dt>Copy to another connection</dt><dd>Move tables between engines, for example from SQL Server to SQLite. You see the new types first.</dd></div>
-        <div><dt>Sessions</dt><dd>See who blocks whom on a server, and which locks they hold.</dd></div>
-        <div><dt>Read-only connections</dt><dd>Mark a connection read-only, and based refuses every write to it.</dd></div>
+        <div><dt>Manual commit</dt><dd>Each query tab has its own session, so you can commit or roll back when you’re ready.</dd></div>
+        <div><dt>Copy to another connection</dt><dd>Move tables between engines, for example from SQL Server to SQLite. A preview shows the column types before anything is copied.</dd></div>
+        <div><dt>Sessions</dt><dd>See which sessions are running, which are blocked, and what locks they hold.</dd></div>
+        <div><dt>Read-only connections</dt><dd>Mark a connection as read-only to block all writes to it.</dd></div>
         <div><dt>Full export</dt><dd>Send all rows of a query or table to CSV, Excel, JSON, JSON Lines, or SQL.</dd></div>
-        <div><dt>Foreign keys you can follow</dt><dd>Go from a value to its row, or to the rows that point at it.</dd></div>
+        <div><dt>Foreign key navigation</dt><dd>Jump from a foreign key value to the row it references, or to the rows that reference it.</dd></div>
         <div><dt>Go to an object <span><kbd>Ctrl</kbd>+<kbd>P</kbd></span></dt><dd>Type part of a name to open a table, view, procedure, or function.</dd></div>
-        <div><dt>Format <span><kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd></span></dt><dd>Clean up a selection or the whole tab. Keep good queries in Saved.</dd></div>
+        <div><dt>Format <span><kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd></span></dt><dd>Format a selection or the whole tab.</dd></div>
         <div><dt>Tunnels</dt><dd>Reach SQL Server, PostgreSQL, and MySQL through SSH or a SOCKS5 proxy.</dd></div>
-        <div><dt>CSV import</dt><dd>Map columns, see a preview, and load a file into a table.</dd></div>
+        <div><dt>CSV import</dt><dd>Map the columns, preview the data, and load a file into a table.</dd></div>
       </dl>
     </section>
 
     <section class="engines" id="engines" aria-labelledby="engines-heading">
-      <h2 id="engines-heading">Seven engines, one workbench</h2>
+      <h2 id="engines-heading">Supported databases</h2>
       <div class="grid-scroll" tabindex="0" role="region" aria-label="Features for each engine">
         <table class="grid">
           <thead><tr><th scope="col">engine</th><th scope="col">sql</th><th scope="col">edit_rows</th><th scope="col">manual_commit</th><th scope="col">table_designer</th><th scope="col">er_diagram</th><th scope="col">sessions</th><th scope="col">vector_search</th></tr></thead>

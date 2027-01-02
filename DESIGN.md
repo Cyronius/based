@@ -131,7 +131,7 @@ Labels are never uppercase. Use a heavier weight for emphasis.
 
 ## Layout
 
-The content is at most 1360px wide, with a gutter of 16 to 48px. The headline is on the left. The Atlas figure goes past the right margin, and the search figure overlaps it.
+The content is at most 1360px wide, with a gutter of 16 to 48px. The headline is on the left. The Atlas figure goes past the right margin. Figures never overlap.
 
 | Viewport | Change |
 | --- | --- |
@@ -144,7 +144,7 @@ The engine table, editor, results, and tab strips scroll in their own boxes. The
 
 ## Elevation & Depth
 
-Borders separate surfaces. Only the app window and the search figure have a shadow. It is soft, large, and below the object.
+Borders separate surfaces. Only the app window and the example slideshow have a shadow. It is soft, large, and below the object.
 
 ## Shapes
 
