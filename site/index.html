@@ -1,128 +1,243 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="ledger">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#daf7e7">
-  <meta name="description" content="An open-source local database workbench for SQL Server, PostgreSQL, MySQL, SQLite, Snowflake, LanceDB and FAISS, with an AI agent that works in your tabs. Your model. Your machine. Your approval.">
-  <meta property="og:title" content="based — Make room for better queries.">
-  <meta property="og:description" content="SQL Server, PostgreSQL, MySQL, SQLite, Snowflake, LanceDB and FAISS. One local workbench. Meet Capi, the agent that works in your tabs.">
+  <meta name="theme-color" content="#101216">
+  <meta name="description" content="An open-source local database workbench for SQL Server, PostgreSQL, MySQL, SQLite, Snowflake, LanceDB and FAISS, with an AI agent that works in your tabs and asks before it changes your data.">
+  <meta property="og:title" content="based — Put the based in database.">
+  <meta property="og:description" content="A free, open-source database client for SQL Server, PostgreSQL, MySQL, SQLite, Snowflake, LanceDB and FAISS, with a built-in AI assistant.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://cyronius.github.io/based/">
-  <title>based — Make room for better queries.</title>
+  <meta property="og:image" content="https://cyronius.github.io/based/assets/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <title>based — Put the based in database.</title>
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
-  <link rel="preload" href="assets/fonts/inter-variable.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="assets/fonts/fraunces-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/ibm-plex-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
   <script src="app.js" defer></script>
+  <noscript><style>.app, .engine-tabs { display: none; }</style></noscript>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
-  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
-    <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 10c0 4 16 4 16 0M4 15c0 4 16 4 16 0"/></symbol>
-    <symbol id="i-snow" viewBox="0 0 24 24"><path d="M12 2v20M3.34 7l17.32 10M3.34 17 20.66 7M8 4l4 4 4-4M8 20l4-4 4 4M3 11l5-1-1-5M21 13l-5 1 1 5M3 13l5 1-1 5M21 11l-5-1 1-5"/></symbol>
-    <symbol id="i-lance" viewBox="0 0 24 24"><path d="m12 3 9 17H3Z"/><path d="m12 10 5 10H7Z"/></symbol>
-    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 9h18M3 14h18M9 4v16M15 4v16"/></symbol>
-    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h7l2 3h9v11H3Z"/></symbol>
-    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></symbol>
+  <svg class="icon-library" aria-hidden="true"><defs>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2v.2a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.9H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-table" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 9.3h18M3 14.6h18M9 4v16M15 4v16"/></symbol>
+    <symbol id="i-view" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M12 4v16"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
-    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
-    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
-    <symbol id="i-document" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6ZM14 3v5h5M9 12h7M9 16h7"/></symbol>
-    <symbol id="i-play" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8Z"/></symbol>
-    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v6h16v-6"/></symbol>
-    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="m12 2 2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6Z"/></symbol>
-    <symbol id="i-windows" viewBox="0 0 24 24"><path d="m2 4 9-1v8H2Zm11-1 9-1v9h-9ZM2 13h9v8l-9-1Zm11 0h9v9l-9-1Z"/></symbol>
-    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8.5 8.5 0 0 1-12.5 7.5L3 21l1.6-5A8.5 8.5 0 1 1 21 12ZM12 8.5v7M8.5 12h7"/></symbol>
+    <symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14.5 6.5a4.5 4.5 0 0 1 5.8-1.2l-3 3 .4 2 2 .4 3-3a4.500 4.500 0 0 1-6.200 5.600L8 21.500a2.100 2.100 0 0 1-3-3l8.300-8.300a4.500 4.500 0 0 1 1.200-3.700Z"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M21 3 3 10.500l7 3.500 3.500 7L21 3ZM10 14 21 3"/></symbol>
+    <symbol id="i-tree" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.500"/><circle cx="5" cy="19" r="2.500"/><circle cx="19" cy="19" r="2.500"/><path d="M12 7.500V12M12 12l-5.500 5M12 12l5.500 5"/></symbol>
+    <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="14" r="7.500"/><path d="M12 14V9.500M9.500 2.500h5M12 2.500v4"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7Z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.500 4.500 4.500L19 7"/></symbol>
+    <symbol id="i-capi" viewBox="0 0 16 16"><g stroke="none" fill="currentColor"><circle cx="5" cy="4" r="1.600"/><path d="M2.500 7.200C2.500 5.200 4.100 4 6.200 4h4.600c2.600 0 4.200 1.700 4.200 3.800v2c0 1.800-1.300 3.200-3.200 3.200H5.600c-1.800 0-3.100-1.300-3.100-3Z"/></g></symbol>
   </defs></svg>
 
   <header class="site-header">
     <a class="wordmark" href="./" aria-label="based home">based</a>
-    <nav class="main-nav" aria-label="Main navigation">
-      <a class="current" href="#workbench">Workbench</a>
+    <nav aria-label="Main navigation">
+      <a href="#workbench">Workbench</a>
+      <a href="#engines">Engines</a>
+      <a href="#themes">Themes</a>
       <a href="https://github.com/Cyronius/based#guide">Guide</a>
       <a href="https://github.com/Cyronius/based">GitHub</a>
     </nav>
-    <div class="download-actions">
-      <a class="button button-primary download-windows" href="https://github.com/Cyronius/based/releases/latest"><svg class="icon windows"><use href="#i-windows"/></svg>Download for Windows</a>
-      <a class="button button-secondary download-linux" href="https://github.com/Cyronius/based/releases/download/v0.1.7/based-0.1.7-fedora-x86_64.rpm" aria-label="Download for Linux: Fedora 43 and later, x86_64">Linux · Fedora RPM</a>
-      <a class="button button-secondary download-macos" href="https://github.com/Cyronius/based/releases/latest">macOS preview</a>
+    <div class="theme-dots" role="group" aria-label="Theme">
+      <button type="button" data-theme="ledger" data-set="ledger" aria-pressed="true" title="Ledger" aria-label="Ledger theme"></button>
+      <button type="button" data-theme="chillwave" data-set="chillwave" aria-pressed="false" title="Chillwave" aria-label="Chillwave theme"></button>
+      <button type="button" data-theme="ultramarine" data-set="ultramarine" aria-pressed="false" title="Ultramarine" aria-label="Ultramarine theme"></button>
+      <button type="button" data-theme="sandstone-teal" data-set="sandstone-teal" aria-pressed="false" title="Sandstone Teal" aria-label="Sandstone Teal theme"></button>
+      <button type="button" data-theme="cozy" data-set="cozy" aria-pressed="false" title="Cozy Reading Room" aria-label="Cozy Reading Room theme"></button>
+      <button type="button" data-theme="tater" data-set="tater" aria-pressed="false" title="Tater Dog" aria-label="Tater Dog theme"></button>
     </div>
+    <a class="button button-primary button-small" href="#install">Download</a>
   </header>
 
   <main id="main">
     <section class="hero" aria-labelledby="headline">
-      <div class="intro">
-        <h1 id="headline">Make room for better queries.</h1>
-        <p>An open-source local desktop workbench for SQL Server, PostgreSQL, MySQL, SQLite,<br class="desktop-break"> Snowflake, LanceDB and FAISS, with an AI agent that reads your open tabs, opens query tabs,<br class="desktop-break"> and puts results in real grids. You stay in control — database changes always need your approval.</p>
-        <p class="platform-note">Linux install guides (x86_64): <a href="https://github.com/Cyronius/based#fedora-linux-43-x86_64">Fedora 43+</a> · <a href="https://github.com/Cyronius/based#arch-linux-and-omarchy-x86_64">Arch and Omarchy</a></p>
+      <div class="hero-copy">
+        <h1 id="headline">Put the based<br> in database.</h1>
+        <p>Most database clients bury your query under toolbars. based strips all of that away and gets down to the base: tables, SQL, and results. Capi, the built-in AI assistant, works in your tabs and asks before changing your data. based is free, open source, and supports seven database engines.</p>
+        <div class="hero-actions">
+          <a class="button button-primary download-windows" href="https://github.com/Cyronius/based/releases/latest" aria-label="Download for Windows"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Windows</a>
+          <a class="button download-macos" href="https://github.com/Cyronius/based/releases/latest" aria-label="Download for macOS"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>macOS</a>
+          <a class="button " href="#install" aria-label="Download for Linux"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Linux</a>
+        </div>
       </div>
 
       <div class="workbench-wrap" id="workbench">
+        <div class="hero-capi" id="hero-capi"><div class="capy capy-mood-idle capy-variant-full" style="aspect-ratio:400 / 520;--gx:0;--gy:0;--lid:0" data-mood="idle"><svg viewBox="0 0 400 520" aria-hidden="true"><defs><radialGradient id="ca-fur" cx="42%" cy="28%" r="80%"><stop offset="0" stop-color="#EDB978"/><stop offset="0.55" stop-color="#DDA05F"/><stop offset="1" stop-color="#B87E43"/></radialGradient><radialGradient id="ca-muzzle" cx="50%" cy="25%" r="75%"><stop offset="0" stop-color="#CB935B"/><stop offset="1" stop-color="#A26F40"/></radialGradient><radialGradient id="ca-orange" cx="38%" cy="32%" r="70%"><stop offset="0" stop-color="#FFB640"/><stop offset="0.7" stop-color="#F28C1B"/><stop offset="1" stop-color="#C96A0C"/></radialGradient></defs><g class="capy-part capy-root"><ellipse cx="200" cy="500" rx="150" ry="13" fill="#000" opacity="0.22"/><g class="capy-part capy-body"><ellipse cx="120" cy="486" rx="27" ry="15" fill="#7A4B2A" stroke="#3B2A1E" stroke-width="3"/><ellipse cx="280" cy="486" rx="27" ry="15" fill="#7A4B2A" stroke="#3B2A1E" stroke-width="3"/><path d="M118,300 C80,340 66,410 80,455 C92,486 140,500 200,500 C260,500 308,486 320,455 C334,410 320,340 282,300 Z" fill="url(#ca-fur)" stroke="#3B2A1E" stroke-width="3" stroke-linejoin="round"/><ellipse cx="200" cy="432" rx="66" ry="46" fill="#EDBE86" opacity="0.45"/><ellipse cx="166" cy="493" rx="25" ry="14" fill="#7A4B2A" stroke="#3B2A1E" stroke-width="3"/><ellipse cx="234" cy="493" rx="25" ry="14" fill="#7A4B2A" stroke="#3B2A1E" stroke-width="3"/><g stroke="#3B2A1E" stroke-width="2" stroke-linecap="round" opacity="0.7"><path d="M158,499 v6 M166,500 v6 M174,499 v6"/><path d="M226,499 v6 M234,500 v6 M242,499 v6"/></g></g><g class="capy-part capy-head"><g class="capy-part capy-ear capy-ear-l"><g transform="rotate(-20 112 96)"><ellipse cx="112" cy="72" rx="29" ry="36" fill="#CB8F52" stroke="#3B2A1E" stroke-width="3"/><ellipse cx="113" cy="76" rx="17" ry="24" fill="#6E4A2C"/><ellipse cx="116" cy="72" rx="9" ry="14" fill="#8A5E3A" opacity="0.6"/></g></g><g class="capy-part capy-ear capy-ear-r"><g transform="rotate(20 288 96)"><ellipse cx="288" cy="72" rx="29" ry="36" fill="#CB8F52" stroke="#3B2A1E" stroke-width="3"/><ellipse cx="287" cy="76" rx="17" ry="24" fill="#6E4A2C"/><ellipse cx="284" cy="72" rx="9" ry="14" fill="#8A5E3A" opacity="0.6"/></g></g><path d="M200,58 C130,58 78,100 66,165 C58,215 68,272 104,306 C132,332 268,332 296,306 C332,272 342,215 334,165 C322,100 270,58 200,58 Z" fill="url(#ca-fur)" stroke="#3B2A1E" stroke-width="3" stroke-linejoin="round"/><g stroke="#3B2A1E" stroke-width="3" stroke-linecap="round" fill="none" opacity="0.85"><path d="M186,60 Q180,48 184,38"/><path d="M202,57 Q204,44 200,34"/><path d="M218,60 Q224,48 222,38"/><path d="M70,232 Q56,236 50,246"/><path d="M72,252 Q58,258 54,268"/><path d="M330,232 Q344,236 350,246"/><path d="M328,252 Q342,258 346,268"/></g><g class="capy-orange"><circle cx="158" cy="50" r="21" fill="url(#ca-orange)" stroke="#3B2A1E" stroke-width="3"/><circle cx="150" cy="42" r="5" fill="#FFF" opacity="0.35"/><circle cx="158" cy="50" r="1.6" fill="#3B2A1E" opacity="0.5"/><path d="M158,30 q1,-6 4,-9" stroke="#4E7A2E" stroke-width="3" stroke-linecap="round" fill="none"/><path d="M162,25 q10,-6 16,2 q-9,6 -16,-2 Z" fill="#6AA542" stroke="#3F6B25" stroke-width="2" stroke-linejoin="round"/></g><g opacity="0.45"><ellipse cx="98" cy="242" rx="21" ry="11" fill="#F0A98A"/><ellipse cx="302" cy="242" rx="21" ry="11" fill="#F0A98A"/></g><g stroke="#3B2A1E" stroke-width="6" fill="none" stroke-linecap="round"><g class="capy-pose active"><path d="M112,142 Q138,131 164,142"/><path d="M236,142 Q262,131 288,142"/></g><g class="capy-pose"><path d="M112,132 Q138,116 164,130"/><path d="M236,130 Q262,116 288,132"/></g><g class="capy-pose"><path d="M112,138 Q138,136 166,148"/><path d="M234,148 Q262,136 288,138"/></g><g class="capy-pose"><path d="M112,144 Q138,135 164,144"/><path d="M236,128 Q262,112 288,128"/></g></g><g class="capy-pose active"><g><circle cx="138" cy="178" r="20" fill="#4A3323"/><g class="capy-part capy-pupil"><circle cx="138" cy="178" r="13" fill="#1C1410"/><circle cx="133" cy="172" r="5.5" fill="#FFF"/><circle cx="144" cy="185" r="2.6" fill="#FFF" opacity="0.75"/></g><ellipse class="capy-part capy-lid" cx="138" cy="178" rx="22" ry="22" fill="#D99A5A"/></g><g><circle cx="262" cy="178" r="20" fill="#4A3323"/><g class="capy-part capy-pupil"><circle cx="262" cy="178" r="13" fill="#1C1410"/><circle cx="257" cy="172" r="5.5" fill="#FFF"/><circle cx="268" cy="185" r="2.6" fill="#FFF" opacity="0.75"/></g><ellipse class="capy-part capy-lid" cx="262" cy="178" rx="22" ry="22" fill="#D99A5A"/></g></g><g class="capy-pose"><g stroke="#3B2A1E" stroke-width="6" fill="none" stroke-linecap="round"><path d="M118,182 Q138,158 158,182"/><path d="M242,182 Q262,158 282,182"/></g></g><path d="M170,212 H230 C246,212 252,222 252,236 V280 C252,294 240,300 200,300 C160,300 148,294 148,280 V236 C148,222 154,212 170,212 Z" fill="url(#ca-muzzle)" stroke="#3B2A1E" stroke-width="3" stroke-linejoin="round"/><ellipse cx="200" cy="228" rx="24" ry="8" fill="#FFF" opacity="0.12"/><g stroke="#3B2A1E" stroke-width="5" stroke-linecap="round" fill="none"><path d="M184,238 q-7,8 1,15"/><path d="M216,238 q7,8 -1,15"/></g><g fill="#3B2A1E" opacity="0.55"><circle cx="128" cy="256" r="2.6"/><circle cx="122" cy="268" r="2.6"/><circle cx="130" cy="280" r="2.6"/><circle cx="272" cy="256" r="2.6"/><circle cx="278" cy="268" r="2.6"/><circle cx="270" cy="280" r="2.6"/></g><g stroke="#3B2A1E" stroke-width="4" fill="none" stroke-linecap="round"><g class="capy-pose active"><path d="M176,274 Q188,286 200,276 Q212,286 224,274"/></g><g class="capy-pose"><path d="M172,270 Q200,298 228,270"/></g><g class="capy-pose"><path d="M176,284 Q200,268 224,284"/></g><g class="capy-pose"><ellipse cx="200" cy="280" rx="6" ry="7.5" fill="#3B2A1E" stroke="none"/></g><g class="capy-pose capy-mouth-open"><path d="M178,270 Q200,272 222,270 Q220,296 200,298 Q180,296 178,270 Z" fill="#5A2C28" stroke="#3B2A1E"/><ellipse cx="200" cy="291" rx="9" ry="5" fill="#D9736E" stroke="none"/></g></g></g><g class="capy-dots" fill="url(#ca-fur)" stroke="#3B2A1E" stroke-width="2.5"><circle cx="300" cy="60" r="5"/><circle cx="318" cy="42" r="7"/><circle cx="341" cy="22" r="9.5"/></g><g class="capy-zzz" fill="#3B2A1E" font-family="ui-sans-serif, system-ui, sans-serif" font-weight="800"><text x="296" y="70" font-size="22">z</text><text x="314" y="46" font-size="28">z</text><text x="338" y="20" font-size="34">z</text></g></g></svg></div><p class="bubble">Hi, I’m Capi, your database assistant. Pleased to meet you!</p></div>
         <div class="engine-tabs" role="tablist" aria-label="Database engine">
-          <button class="engine-tab selected" id="engine-mssql" role="tab" aria-selected="true" aria-controls="workspace-panel" data-engine="mssql"><svg class="icon"><use href="#i-database"/></svg><span>SQL Server</span><svg class="icon tab-mark"><use href="#i-close"/></svg></button>
-          <button class="engine-tab" id="engine-snowflake" role="tab" aria-selected="false" aria-controls="workspace-panel" tabindex="-1" data-engine="snowflake"><svg class="icon"><use href="#i-snow"/></svg><span>Snowflake</span><svg class="icon tab-mark"><use href="#i-close"/></svg></button>
-          <button class="engine-tab" id="engine-lance" role="tab" aria-selected="false" aria-controls="workspace-panel" tabindex="-1" data-engine="lance"><svg class="icon"><use href="#i-lance"/></svg><span>LanceDB</span><svg class="icon tab-mark"><use href="#i-close"/></svg></button>
-          <a class="engine-more" href="https://github.com/Cyronius/based#getting-started" aria-label="Read about database connections"><svg class="icon"><use href="#i-plus"/></svg></a>
+          <button role="tab" id="engine-postgres" aria-controls="workspace" aria-selected="true" data-engine="postgres">PostgreSQL</button>
+          <button role="tab" id="engine-mssql" aria-controls="workspace" aria-selected="false" tabindex="-1" data-engine="mssql">SQL Server</button>
+          <button role="tab" id="engine-mysql" aria-controls="workspace" aria-selected="false" tabindex="-1" data-engine="mysql">MySQL</button>
+          <button role="tab" id="engine-sqlite" aria-controls="workspace" aria-selected="false" tabindex="-1" data-engine="sqlite">SQLite</button>
+          <button role="tab" id="engine-snowflake" aria-controls="workspace" aria-selected="false" tabindex="-1" data-engine="snowflake">Snowflake</button>
+          <button role="tab" id="engine-lance" aria-controls="workspace" aria-selected="false" tabindex="-1" data-engine="lance">LanceDB</button>
+          <button role="tab" id="engine-faiss" aria-controls="workspace" aria-selected="false" tabindex="-1" data-engine="faiss">FAISS</button>
         </div>
 
-        <div class="workbench" id="workspace-panel" role="tabpanel" aria-labelledby="engine-mssql">
-          <div class="workbench-toolbar">
-            <span class="app-wordmark">based</span>
-            <span class="connection-name"><svg class="icon"><use href="#i-database"/></svg><span id="connection-label">SQL Server</span><svg class="icon tiny down"><use href="#i-chevron"/></svg></span>
-            <div class="breadcrumbs"><span id="connection-host">localhost</span><svg class="icon tiny"><use href="#i-chevron"/></svg><span id="connection-db">AdventureWorks</span><svg class="icon tiny"><use href="#i-chevron"/></svg><span id="connection-schema">dbo</span></div>
-            <button class="small-button new-query" id="new-query"><svg class="icon"><use href="#i-plus"/></svg>New Query</button>
-            <button class="icon-button run-query" id="run-query" aria-label="Run illustrative query" title="Run illustrative query"><svg class="icon"><use href="#i-play"/></svg></button>
+        <div class="app" id="workspace" role="tabpanel" aria-labelledby="engine-postgres">
+          <aside class="rail" aria-label="Sample database objects">
+            <div class="rail-top"><span class="wordmark">based</span><span class="rail-icons" aria-hidden="true"><b>?</b><svg class="icon"><use href="#i-gear"/></svg><svg class="icon"><use href="#i-left"/></svg></span></div>
+            <div class="connection"><strong id="connection-name">Demo Retail</strong><span id="connection-auth">Password</span><i class="dot" aria-hidden="true"></i></div>
+            <div class="select" id="db-select"><span>postgres</span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></div>
+            <div class="rail-tabs" aria-hidden="true"><span class="on">Objects</span><span>Saved</span><span>History</span></div>
+            <input id="object-filter" type="search" placeholder="Filter objects…" aria-label="Filter the sample objects" autocomplete="off">
+            <div class="tree" id="tree"></div>
+          </aside>
+
+          <div class="main-pane">
+            <div class="tabs"><div class="tablist" role="tablist" aria-label="Open tabs" id="query-tabs"></div><span class="tab-tools" aria-hidden="true"><svg class="icon"><use href="#i-tree"/></svg><svg class="icon"><use href="#i-timer"/></svg></span></div>
+            <div id="tab-panel" role="tabpanel" aria-label="Open tab"></div>
           </div>
 
-          <div class="workbench-body">
-            <aside class="explorer" aria-label="Illustrative database objects">
-              <div class="explorer-heading"><span>Explorer</span><label class="search-label"><svg class="icon"><use href="#i-search"/></svg><input id="object-search" type="search" placeholder="Search" aria-label="Search illustrative tables"></label></div>
-              <div class="object-tree">
-                <div class="tree-row"><svg class="icon tiny down"><use href="#i-chevron"/></svg><svg class="icon"><use href="#i-database"/></svg><span id="tree-host">localhost</span></div>
-                <div class="tree-row indent-1"><svg class="icon tiny down"><use href="#i-chevron"/></svg><svg class="icon"><use href="#i-database"/></svg><span id="tree-db">AdventureWorks</span></div>
-                <div class="tree-row indent-2"><svg class="icon tiny down"><use href="#i-chevron"/></svg><svg class="icon"><use href="#i-folder"/></svg><span id="tree-schema">dbo</span></div>
-                <div id="table-objects"></div>
-                <p id="empty-search" class="empty-search" hidden>No matching tables.</p>
-                <div class="tree-row indent-2"><svg class="icon tiny"><use href="#i-chevron"/></svg><svg class="icon"><use href="#i-folder"/></svg>Views</div>
-                <div class="tree-row indent-2"><svg class="icon tiny"><use href="#i-chevron"/></svg><svg class="icon"><use href="#i-folder"/></svg><span id="extra-folder">Stored Procedures</span></div>
-                <div class="tree-row indent-2"><svg class="icon tiny"><use href="#i-chevron"/></svg><svg class="icon"><use href="#i-folder"/></svg>Functions</div>
-                <div class="tree-row tree-secondary"><svg class="icon tiny"><use href="#i-chevron"/></svg><svg class="icon"><use href="#i-database"/></svg><span id="secondary-db">master</span></div>
-              </div>
-            </aside>
+          <aside class="capi-rail" aria-label="Capi sample conversation">
+            <div class="capi-head"><svg class="icon" aria-hidden="true"><use href="#i-right"/></svg><strong>Ask Capi</strong><span aria-hidden="true"><svg class="icon"><use href="#i-clock"/></svg><svg class="icon"><use href="#i-download"/></svg><svg class="icon"><use href="#i-chat"/></svg></span></div>
+            <div class="chat" id="chat" tabindex="0" aria-label="Messages" role="log"></div>
+            <form class="composer" id="composer">
+              <div class="rail-capi" id="rail-capi" aria-hidden="true"><div class="capy capy-mood-idle capy-variant-full" style="aspect-ratio:400 / 520;--gx:0;--gy:0;--lid:0" data-mood="idle"><svg viewBox="0 0 400 520" aria-hidden="true"><defs><radialGradient id="cb-fur" cx="42%" cy="28%" r="80%"><stop offset="0" stop-color="#EDB978"/><stop offset="0.55" stop-color="#DDA05F"/><stop offset="1" stop-color="#B87E43"/></radialGradient><radialGradient id="cb-muzzle" cx="50%" cy="25%" r="75%"><stop offset="0" stop-color="#CB935B"/><stop offset="1" stop-color="#A26F40"/></radialGradient><radialGradient id="cb-orange" cx="38%" cy="32%" r="70%"><stop offset="0" stop-color="#FFB640"/><stop offset="0.7" stop-color="#F28C1B"/><stop offset="1" stop-color="#C96A0C"/></radialGradient></defs><g class="capy-part capy-root"><ellipse cx="200" cy="500" rx="150" ry="13" fill="#000" opacity="0.22"/><g class="capy-part capy-body"><ellipse cx="120" cy="486" rx="27" ry="15" fill="#7A4B2A" stroke="#3B2A1E" stroke-width="3"/><ellipse cx="280" cy="486" rx="27" ry="15" fill="#7A4B2A" stroke="#3B2A1E" stroke-width="3"/><path d="M118,300 C80,340 66,410 80,455 C92,486 140,500 200,500 C260,500 308,486 320,455 C334,410 320,340 282,300 Z" fill="url(#cb-fur)" stroke="#3B2A1E" stroke-width="3" stroke-linejoin="round"/><ellipse cx="200" cy="432" rx="66" ry="46" fill="#EDBE86" opacity="0.45"/><ellipse cx="166" cy="493" rx="25" ry="14" fill="#7A4B2A" stroke="#3B2A1E" stroke-width="3"/><ellipse cx="234" cy="493" rx="25" ry="14" fill="#7A4B2A" stroke="#3B2A1E" stroke-width="3"/><g stroke="#3B2A1E" stroke-width="2" stroke-linecap="round" opacity="0.7"><path d="M158,499 v6 M166,500 v6 M174,499 v6"/><path d="M226,499 v6 M234,500 v6 M242,499 v6"/></g></g><g class="capy-part capy-head"><g class="capy-part capy-ear capy-ear-l"><g transform="rotate(-20 112 96)"><ellipse cx="112" cy="72" rx="29" ry="36" fill="#CB8F52" stroke="#3B2A1E" stroke-width="3"/><ellipse cx="113" cy="76" rx="17" ry="24" fill="#6E4A2C"/><ellipse cx="116" cy="72" rx="9" ry="14" fill="#8A5E3A" opacity="0.6"/></g></g><g class="capy-part capy-ear capy-ear-r"><g transform="rotate(20 288 96)"><ellipse cx="288" cy="72" rx="29" ry="36" fill="#CB8F52" stroke="#3B2A1E" stroke-width="3"/><ellipse cx="287" cy="76" rx="17" ry="24" fill="#6E4A2C"/><ellipse cx="284" cy="72" rx="9" ry="14" fill="#8A5E3A" opacity="0.6"/></g></g><path d="M200,58 C130,58 78,100 66,165 C58,215 68,272 104,306 C132,332 268,332 296,306 C332,272 342,215 334,165 C322,100 270,58 200,58 Z" fill="url(#cb-fur)" stroke="#3B2A1E" stroke-width="3" stroke-linejoin="round"/><g stroke="#3B2A1E" stroke-width="3" stroke-linecap="round" fill="none" opacity="0.85"><path d="M186,60 Q180,48 184,38"/><path d="M202,57 Q204,44 200,34"/><path d="M218,60 Q224,48 222,38"/><path d="M70,232 Q56,236 50,246"/><path d="M72,252 Q58,258 54,268"/><path d="M330,232 Q344,236 350,246"/><path d="M328,252 Q342,258 346,268"/></g><g class="capy-orange"><circle cx="158" cy="50" r="21" fill="url(#cb-orange)" stroke="#3B2A1E" stroke-width="3"/><circle cx="150" cy="42" r="5" fill="#FFF" opacity="0.35"/><circle cx="158" cy="50" r="1.6" fill="#3B2A1E" opacity="0.5"/><path d="M158,30 q1,-6 4,-9" stroke="#4E7A2E" stroke-width="3" stroke-linecap="round" fill="none"/><path d="M162,25 q10,-6 16,2 q-9,6 -16,-2 Z" fill="#6AA542" stroke="#3F6B25" stroke-width="2" stroke-linejoin="round"/></g><g opacity="0.45"><ellipse cx="98" cy="242" rx="21" ry="11" fill="#F0A98A"/><ellipse cx="302" cy="242" rx="21" ry="11" fill="#F0A98A"/></g><g stroke="#3B2A1E" stroke-width="6" fill="none" stroke-linecap="round"><g class="capy-pose active"><path d="M112,142 Q138,131 164,142"/><path d="M236,142 Q262,131 288,142"/></g><g class="capy-pose"><path d="M112,132 Q138,116 164,130"/><path d="M236,130 Q262,116 288,132"/></g><g class="capy-pose"><path d="M112,138 Q138,136 166,148"/><path d="M234,148 Q262,136 288,138"/></g><g class="capy-pose"><path d="M112,144 Q138,135 164,144"/><path d="M236,128 Q262,112 288,128"/></g></g><g class="capy-pose active"><g><circle cx="138" cy="178" r="20" fill="#4A3323"/><g class="capy-part capy-pupil"><circle cx="138" cy="178" r="13" fill="#1C1410"/><circle cx="133" cy="172" r="5.5" fill="#FFF"/><circle cx="144" cy="185" r="2.6" fill="#FFF" opacity="0.75"/></g><ellipse class="capy-part capy-lid" cx="138" cy="178" rx="22" ry="22" fill="#D99A5A"/></g><g><circle cx="262" cy="178" r="20" fill="#4A3323"/><g class="capy-part capy-pupil"><circle cx="262" cy="178" r="13" fill="#1C1410"/><circle cx="257" cy="172" r="5.5" fill="#FFF"/><circle cx="268" cy="185" r="2.6" fill="#FFF" opacity="0.75"/></g><ellipse class="capy-part capy-lid" cx="262" cy="178" rx="22" ry="22" fill="#D99A5A"/></g></g><g class="capy-pose"><g stroke="#3B2A1E" stroke-width="6" fill="none" stroke-linecap="round"><path d="M118,182 Q138,158 158,182"/><path d="M242,182 Q262,158 282,182"/></g></g><path d="M170,212 H230 C246,212 252,222 252,236 V280 C252,294 240,300 200,300 C160,300 148,294 148,280 V236 C148,222 154,212 170,212 Z" fill="url(#cb-muzzle)" stroke="#3B2A1E" stroke-width="3" stroke-linejoin="round"/><ellipse cx="200" cy="228" rx="24" ry="8" fill="#FFF" opacity="0.12"/><g stroke="#3B2A1E" stroke-width="5" stroke-linecap="round" fill="none"><path d="M184,238 q-7,8 1,15"/><path d="M216,238 q7,8 -1,15"/></g><g fill="#3B2A1E" opacity="0.55"><circle cx="128" cy="256" r="2.6"/><circle cx="122" cy="268" r="2.6"/><circle cx="130" cy="280" r="2.6"/><circle cx="272" cy="256" r="2.6"/><circle cx="278" cy="268" r="2.6"/><circle cx="270" cy="280" r="2.6"/></g><g stroke="#3B2A1E" stroke-width="4" fill="none" stroke-linecap="round"><g class="capy-pose active"><path d="M176,274 Q188,286 200,276 Q212,286 224,274"/></g><g class="capy-pose"><path d="M172,270 Q200,298 228,270"/></g><g class="capy-pose"><path d="M176,284 Q200,268 224,284"/></g><g class="capy-pose"><ellipse cx="200" cy="280" rx="6" ry="7.5" fill="#3B2A1E" stroke="none"/></g><g class="capy-pose capy-mouth-open"><path d="M178,270 Q200,272 222,270 Q220,296 200,298 Q180,296 178,270 Z" fill="#5A2C28" stroke="#3B2A1E"/><ellipse cx="200" cy="291" rx="9" ry="5" fill="#D9736E" stroke="none"/></g></g></g><g class="capy-dots" fill="url(#cb-fur)" stroke="#3B2A1E" stroke-width="2.5"><circle cx="300" cy="60" r="5"/><circle cx="318" cy="42" r="7"/><circle cx="341" cy="22" r="9.5"/></g><g class="capy-zzz" fill="#3B2A1E" font-family="ui-sans-serif, system-ui, sans-serif" font-weight="800"><text x="296" y="70" font-size="22">z</text><text x="314" y="46" font-size="28">z</text><text x="338" y="20" font-size="34">z</text></g></g></svg></div></div>
+              <button id="send" type="submit"><span id="next-prompt">Which categories bring in the most revenue?</span><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg></button>
+            </form>
+          </aside>
 
-            <div class="query-area">
-              <div class="query-tabs" role="tablist" aria-label="Illustrative query tabs" id="query-tabs"></div>
-              <div class="sql-editor" role="tabpanel" id="query-panel" aria-label="Illustrative SQL query"><pre id="sql-query"></pre></div>
-              <div class="results-toolbar"><span class="results-label">Results</span><span class="result-count" id="result-count">6 rows</span><button class="icon-button" id="export-results" aria-label="Export illustrative results as CSV" title="Export illustrative results as CSV"><svg class="icon"><use href="#i-download"/></svg></button><svg class="icon"><use href="#i-grid"/></svg></div>
-              <div class="results-scroll" tabindex="0" aria-label="Illustrative query results, scroll to see all columns"><table id="results-table"><thead></thead><tbody></tbody></table></div>
-            </div>
-
-            <aside class="agent-panel" aria-label="Capi workspace demonstration">
-              <div class="agent-heading"><span>Agent</span><span class="agent-name">Capi</span></div>
-              <div class="agent-response"><div class="capi-wrap"><img class="capi" src="assets/capi.webp" width="80" height="112" alt="Capi, Based's capybara agent"><svg class="icon sparkle"><use href="#i-sparkle"/></svg></div><p id="agent-message">I found high value products from your open tabs and added a new query with the results.</p></div>
-              <ul class="agent-checklist"><li><svg class="icon check"><use href="#i-check"/></svg>Read your open tabs</li><li><svg class="icon check"><use href="#i-check"/></svg>Wrote and opened a new query tab</li><li><svg class="icon check"><use href="#i-check"/></svg>Ran the query and loaded results</li></ul>
-              <button class="agent-query" id="ask-capi"><svg class="icon"><use href="#i-document"/></svg><span><strong id="agent-query-label">High value products (agent)</strong><code>SELECT …</code></span><svg class="icon tiny"><use href="#i-arrow"/></svg></button>
-              <p class="approval-note">This query only reads data.<br> Database changes run only with your approval.</p>
-            </aside>
-          </div>
+          <div class="statusbar"><span class="ok"><i class="dot" aria-hidden="true"></i>connected</span><span class="chip" id="status-engine">PostgreSQL</span><b id="status-name">Demo Retail</b><span id="status-host">127.0.0.1 · postgres</span><span class="push" id="status-run">last run: ok in 15 ms</span></div>
         </div>
-        <svg class="workspace-wave" viewBox="0 0 1536 70" preserveAspectRatio="none" aria-hidden="true"><path d="M0 4 Q768 94 1536 4 V70 H0Z" fill="#daf7e7" stroke="#edf9f2" stroke-width="8"/></svg>
-        <p class="demo-caption">Illustrative workspace <span>· try the engine tabs or ask Capi</span></p>
-        <p class="sr-only" id="demo-status" role="status" aria-live="polite"></p>
+        <noscript><img src="assets/shots/app.webp" width="2000" height="1125" alt="The based window: the object explorer, a query with its results, and a conversation with Capi"></noscript>
+        <p class="sr-only" id="demo-status" role="status"></p>
       </div>
     </section>
 
-    <section class="workspace-proof" aria-labelledby="proof-heading">
-      <div class="proof-demo">
-        <div class="proof-message"><img src="assets/capi.webp" width="82" height="112" alt="" class="proof-capi"><button id="proof-action">I’m opening a new query tab<br>based on your current work.</button><svg class="proof-arrow" viewBox="0 0 100 44" aria-hidden="true"><path d="M2 15Q55-12 94 36m-13-5 13 5-2-13"/></svg></div>
-        <div class="proof-tab-peek" aria-hidden="true">3 <span>Customers by region (agent)</span><svg class="icon tiny"><use href="#i-close"/></svg></div>
-        <div class="proof-tab-row" aria-hidden="true"><span>1 <span>Orders by month</span><svg class="icon tiny"><use href="#i-close"/></svg></span><span>2 <span>Top customers</span><svg class="icon tiny"><use href="#i-close"/></svg></span><span>3 <span>High value products</span><svg class="icon tiny"><use href="#i-close"/></svg></span><span class="active">4 <strong>Customers by region (agent)</strong><svg class="icon tiny"><use href="#i-close"/></svg></span></div>
+    <section class="proof" aria-labelledby="proof-heading">
+      <h2 id="proof-heading">Capi works right in your tabs</h2>
+      <div class="scenes" id="scenes">
+        <div class="stage" aria-hidden="true">
+          <div class="scene chat on"><div class="me">Which categories bring in the most revenue?</div><div class="step"><svg class="icon" aria-hidden="true"><use href="#i-wrench"/></svg><b>list tabs</b><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></div><div class="step"><svg class="icon" aria-hidden="true"><use href="#i-wrench"/></svg><b>describe table</b><span>public.order_items</span><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></div><div class="step"><svg class="icon" aria-hidden="true"><use href="#i-wrench"/></svg><b>describe table</b><span>public.categories</span><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></div></div>
+          <div class="scene"><div class="tabs"><div class="tab"><span>top customers</span></div><div class="tab on"><span><svg class="icon" aria-hidden="true"><use href="#i-capi"/></svg>Revenue by category</span></div></div><div class="rows"><table><thead><tr><th class="i"></th><th>category</th><th>orders</th><th>units</th><th>revenue</th></tr></thead><tbody><tr><td class="i">1</td><td>Seafood</td><td class="num">137</td><td class="num">1065</td><td class="num">25708.70</td></tr><tr><td class="i">2</td><td>Beverages</td><td class="num">138</td><td class="num">1042</td><td class="num">11229.75</td></tr><tr><td class="i">3</td><td>Dairy</td><td class="num">86</td><td class="num">527</td><td class="num">7550.60</td></tr><tr><td class="i">4</td><td>Confections</td><td class="num">80</td><td class="num">525</td><td class="num">5497.50</td></tr><tr><td class="i">5</td><td>Grains</td><td class="num">89</td><td class="num">663</td><td class="num">5142.60</td></tr><tr><td class="i">6</td><td>Condiments</td><td class="num">79</td><td class="num">560</td><td class="num">4586.40</td></tr></tbody></table></div></div>
+          <div class="scene chat"><div class="me">Mark order 236 as shipped.</div><div class="card"><small>Mutation approval <code>UPDATE</code></small><pre>UPDATE public.orders
+SET status = 'shipped'
+WHERE order_id = 236;</pre><span class="yes">Approve &amp; run</span><span class="no">Reject</span></div><p>Done. Order 236 is now <b>shipped</b>.</p></div>
+        </div>
+        <div class="scene-buttons" role="group" aria-label="Examples"><button type="button" aria-pressed="true">Look up</button><button type="button" aria-pressed="false">Open a tab</button><button type="button" aria-pressed="false">Ask first</button><button class="scene-toggle" type="button"></button></div>
       </div>
-      <div class="proof-copy"><h2 id="proof-heading">Real tabs. Real grids. Your approval.</h2><p>The AI agent reads your open tabs, opens new query tabs, and puts results in real grids. When a query changes your database, you’ll see the plan and approve it before anything runs.</p></div>
+      <p><span class="line on">Capi looks things up in your database <span class="ui-step"><svg class="icon" aria-hidden="true"><use href="#i-wrench"/></svg><b>describe table</b> order_items</span> and reads your open tabs.</span> <span class="line">An answer with rows arrives as a new tab, <span class="ui-chip">Opened <b>Revenue by category</b></span> in a grid that you can sort and export.</span> <span class="line">A change to your data waits as SQL until you click <span class="ui-approve">Approve &amp; run</span> or <span class="ui-reject">Reject</span>.</span></p>
+    </section>
+
+    <section class="atlas" aria-labelledby="atlas-heading">
+      <div class="atlas-copy">
+        <h2 id="atlas-heading">See your embeddings</h2>
+        <p>Any LanceDB, pgvector, or FAISS table with vectors gets an Atlas: a 2D or 3D map where similar rows sit together.</p>
+        <h3>Select a region</h3>
+        <p>Draw around any part of the map to open those rows in a grid, where you can copy or export them.</p>
+        <h3>Generate labels with AI</h3>
+        <p>Your model reads sample rows from each group on the map and writes a label for it.</p>
+      </div>
+      <figure class="atlas-figure">
+        <video id="atlas-video" width="1600" height="1082" muted loop playsinline preload="none" poster="assets/shots/atlas.webp" aria-label="The Embeddings Atlas: 3,000 support tickets move from one cloud into six named groups"><source src="assets/shots/atlas.mp4" type="video/mp4"></video>
+        <button class="icon-button" id="atlas-toggle" type="button" aria-label="Play the Atlas animation" title="Play"><svg class="icon"><use href="#i-play"/></svg></button>
+      </figure>
+      <figure class="search-figure"><img src="assets/shots/search.webp" width="2010" height="860" loading="lazy" alt="A vector search for “the app crashes when it starts” with ten rows, sorted by distance"><figcaption><h3>Vector, keyword, and hybrid search</h3><p>Search a table by meaning, by exact words, or by both. In this example, “crashes when it starts” finds “crashes at launch”.</p></figcaption></figure>
+    </section>
+
+    <section class="views" aria-labelledby="views-heading">
+      <h2 id="views-heading">Database design visualization</h2>
+      <figure class="view-diagram">
+        <img src="assets/shots/diagram.webp" width="2030" height="790" loading="lazy" alt="An ER diagram with five tables and the foreign keys between them">
+        <figcaption><h3>ER diagrams</h3><p>Tables, keys, and relations of a schema in a tab of their own.</p></figcaption>
+      </figure>
+      <figure class="view-design">
+        <img src="assets/shots/design.webp" width="2072" height="1272" loading="lazy" alt="The table designer: a new column “supplier” and the ALTER TABLE statement for it">
+        <figcaption><h3>Table designer</h3><p>Edit columns, keys, indexes, and foreign keys in a form, and based generates the SQL script.</p></figcaption>
+      </figure>
+      <figure class="view-plan">
+        <img src="assets/shots/plan.webp" width="1130" height="790" loading="lazy" alt="An execution plan with a selected hash join: 1,450 estimated rows and 683 actual rows">
+        <figcaption><h3>Execution plans</h3><p>Compare estimated and actual rows for each step. <kbd>Ctrl</kbd>+<kbd>L</kbd> shows the estimated plan without running the query.</p></figcaption>
+      </figure>
+    </section>
+
+    <section class="details" aria-labelledby="details-heading">
+      <div class="details-side">
+        <h2 id="details-heading">Based is your daily driver</h2>
+        <div class="go-to">
+          <label for="go-to-input">Go to object <span><kbd>Ctrl</kbd>+<kbd>P</kbd></span></label>
+          <input id="go-to-input" type="search" role="combobox" aria-expanded="true" aria-controls="go-to-list" placeholder="Name, schema.name, or first letters" autocomplete="off" spellcheck="false">
+          <ul id="go-to-list" role="listbox" aria-label="Sample objects"></ul>
+        </div>
+      </div>
+      <dl>
+        <div><dt>Manual commit</dt><dd>Each query tab has its own session, so you can commit or roll back when you’re ready.</dd></div>
+        <div><dt>Copy to another connection</dt><dd>Move tables between engines, for example from SQL Server to SQLite. A preview shows the column types before anything is copied.</dd></div>
+        <div><dt>Sessions</dt><dd>See which sessions are running, which are blocked, and what locks they hold.</dd></div>
+        <div><dt>Read-only connections</dt><dd>Mark a connection as read-only to block all writes to it.</dd></div>
+        <div><dt>Full export</dt><dd>Send all rows of a query or table to CSV, Excel, JSON, JSON Lines, or SQL.</dd></div>
+        <div><dt>Foreign key navigation</dt><dd>Jump from a foreign key value to the row it references, or to the rows that reference it.</dd></div>
+        <div><dt>Go to an object <span><kbd>Ctrl</kbd>+<kbd>P</kbd></span></dt><dd>Type part of a name to open a table, view, procedure, or function.</dd></div>
+        <div><dt>Format <span><kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd></span></dt><dd>Format a selection or the whole tab.</dd></div>
+        <div><dt>Tunnels</dt><dd>Reach SQL Server, PostgreSQL, and MySQL through SSH or a SOCKS5 proxy.</dd></div>
+        <div><dt>CSV import</dt><dd>Map the columns, preview the data, and load a file into a table.</dd></div>
+      </dl>
+    </section>
+
+    <section class="engines" id="engines" aria-labelledby="engines-heading">
+      <h2 id="engines-heading">Supported databases</h2>
+      <div class="grid-scroll" tabindex="0" role="region" aria-label="Features for each engine">
+        <table class="grid">
+          <thead><tr><th scope="col">engine</th><th scope="col">sql</th><th scope="col">edit_rows</th><th scope="col">manual_commit</th><th scope="col">table_designer</th><th scope="col">er_diagram</th><th scope="col">sessions</th><th scope="col">vector_search</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">SQL Server, Azure SQL</th><td>yes</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td><td class="null">no</td></tr>
+            <tr><th scope="row">PostgreSQL</th><td>yes</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td><td>with pgvector</td></tr>
+            <tr><th scope="row">MySQL, MariaDB</th><td>yes</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td><td class="null">no</td></tr>
+            <tr><th scope="row">SQLite</th><td>yes</td><td>yes</td><td>yes</td><td>yes</td><td>yes</td><td class="null">no</td><td class="null">no</td></tr>
+            <tr><th scope="row">Snowflake</th><td>yes</td><td>yes</td><td class="null">no</td><td class="null">no</td><td>yes</td><td class="null">no</td><td class="null">no</td></tr>
+            <tr><th scope="row">LanceDB</th><td>local folders</td><td class="null">no</td><td class="null">no</td><td class="null">no</td><td class="null">no</td><td class="null">no</td><td>yes</td></tr>
+            <tr><th scope="row">FAISS</th><td>yes</td><td class="null">no</td><td class="null">no</td><td class="null">no</td><td class="null">no</td><td class="null">no</td><td>yes</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="themes" id="themes" aria-labelledby="themes-heading">
+      <div class="themes-copy"><h2 id="themes-heading">Themes for days</h2><p>There are 57 dark, light, and midtone themes, each with its own typefaces. Try six of them on this page.</p></div>
+      <div class="theme-list" role="group" aria-label="Theme of this page">
+        <button type="button" data-theme="ledger" data-set="ledger" aria-pressed="true"><span class="wordmark">based</span><code><b>SELECT</b> * <b>FROM</b> ledger;</code><span class="name">Ledger</span></button>
+        <button type="button" data-theme="chillwave" data-set="chillwave" aria-pressed="false"><span class="wordmark">based</span><code><b>SELECT</b> * <b>FROM</b> chillwave;</code><span class="name">Chillwave</span></button>
+        <button type="button" data-theme="ultramarine" data-set="ultramarine" aria-pressed="false"><span class="wordmark">based</span><code><b>SELECT</b> * <b>FROM</b> ultramarine;</code><span class="name">Ultramarine</span></button>
+        <button type="button" data-theme="sandstone-teal" data-set="sandstone-teal" aria-pressed="false"><span class="wordmark">based</span><code><b>SELECT</b> * <b>FROM</b> sandstone;</code><span class="name">Sandstone Teal</span></button>
+        <button type="button" data-theme="cozy" data-set="cozy" aria-pressed="false"><span class="wordmark">based</span><code><b>SELECT</b> * <b>FROM</b> cozy;</code><span class="name">Cozy Reading Room</span></button>
+        <button type="button" data-theme="tater" data-set="tater" aria-pressed="false"><span class="wordmark">based</span><code><b>SELECT</b> * <b>FROM</b> tater;</code><span class="name">Tater Dog</span></button>
+      </div>
+    </section>
+
+    <section class="install" id="install" aria-labelledby="install-heading">
+      <div class="install-copy">
+        <h2 id="install-heading">Get based.</h2>
+        <h3>Local-first</h3>
+        <p>based runs on your computer and connects straight to your databases. There is no account to create and no telemetry.</p>
+        <h3>Use basically any provider</h3>
+        <p>Connect Capi to OpenAI, Azure OpenAI, Anthropic, or any server with an OpenAI-compatible API, including LM Studio, llama.cpp, Ollama, and vLLM.</p>
+        <h3>Secure AF</h3>
+        <p>Passwords and API keys are stored in your operating system’s credential store, never in a config file. Capi asks before changing your data.</p>
+      </div>
+      <ul class="platforms">
+        <li><a class="download-windows" href="https://github.com/Cyronius/based/releases/latest"><b>Windows</b><span>Installer, x64</span><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg></a></li>
+        <li><a class="download-linux" href="https://github.com/Cyronius/based/releases/latest"><b>Fedora 43+</b><span>RPM, x86_64</span><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg></a></li>
+        <li><a class="download-arch" href="https://github.com/Cyronius/based/releases/latest"><b>Arch and Omarchy</b><span>pacman package, x86_64</span><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg></a></li>
+        <li><a class="download-macos" href="https://github.com/Cyronius/based/releases/latest"><b>macOS</b><span>Disk image, Apple Silicon</span><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg></a></li>
+      </ul>
     </section>
   </main>
 
-  <footer class="site-footer"><a class="wordmark" href="./">based</a><p>Your model. Your machine. Your approval.</p><div><a href="https://github.com/Cyronius/based/blob/main/LICENSE">MIT license</a><a href="https://github.com/Cyronius/based">GitHub<svg class="icon tiny"><use href="#i-arrow"/></svg></a></div></footer>
+  <footer class="site-footer"><a class="wordmark" href="./" aria-label="based home">based</a><div><a href="https://github.com/Cyronius/based/blob/main/LICENSE">MIT license</a><a href="https://github.com/Cyronius/based/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/Cyronius/based">GitHub</a></div></footer>
 </body>
 </html>

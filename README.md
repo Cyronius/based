@@ -223,7 +223,7 @@ Service and data directory as the Fedora build. For releases that list only an R
    rows?"* It will introspect the schema, run an aggregate rather than guessing, and show you.
 4. **Run its SQL.** Every SQL block in the chat has **Insert into editor** and **Run**. Press F5 in
    the editor. Results stream into the grid below.
-5. **Try a theme.** Gear → **Theme** — 33 of them, applied live with no reload. Dark, light, and
+5. **Try a theme.** Gear → **Theme** — 57 of them, applied live with no reload. Dark, light, and
    **midtone**: mid-luminance backgrounds for when near-black and near-white both feel like too much.
    Almost nothing else ships a middle tier.
 

@@ -1,285 +1,187 @@
 ---
-name: Based — Mint Tabscape
-description: A mint and forest workspace world with layered engine tabs and screenshot-sourced Capi.
+name: Based — the app as the page
+description: The marketing page wears the design tokens of the desktop app, and changes theme as the app does.
 colors:
-  mint: "#daf7e7"
-  mint-deep: "#c6e8d9"
-  forest: "#153f32"
-  ink: "#071612"
-  muted: "#3d685f"
-  paper: "#f5f9f8"
-  line: "#dce9e5"
-  yellow: "#fbf7aa"
-  active: "#f7f5c2"
-  white: "#fff"
-  action: "#0a3327"
-  action-hover: "#174d39"
-  focus: "#2a7556"
-  tab-mint: "#c7ead9"
-  fold: "#245741"
-  landscape: "#81b59f"
-  sql-keyword: "#1655f3"
-  sql-string: "#a4431e"
-  sql-function: "#ab6400"
-  sql-comment: "#58786d"
+  bg0: "#101216"
+  bg1: "#15181d"
+  bg2: "#1a1e24"
+  bg3: "#20252c"
+  line: "#272d36"
+  line-soft: "#1f242c"
+  text: "#e9e6de"
+  dim: "#c9c6bd"
+  muted: "#8e939d"
+  faint: "#828791"
+  accent: "#d2a24c"
+  ok: "#6fb47c"
+  err: "#e0705f"
+  info: "#7fa8c9"
 typography:
   display:
-    fontFamily: "Inter, sans-serif"
-    fontSize: "74px"
-    fontWeight: 900
+    fontFamily: "Fraunces, Georgia, serif"
+    fontSize: "96px"
+    fontWeight: 500
     lineHeight: 1
-    letterSpacing: "-0.04em"
+    letterSpacing: "-0.035em"
   headline:
-    fontFamily: "Inter, sans-serif"
-    fontSize: "39px"
-    fontWeight: 900
-    lineHeight: 1.18
-    letterSpacing: "-0.04em"
+    fontFamily: "Fraunces, Georgia, serif"
+    fontSize: "56px"
+    fontWeight: 500
+    lineHeight: 1.08
+    letterSpacing: "-0.022em"
   body:
-    fontFamily: "Inter, sans-serif"
-    fontSize: "20px"
+    fontFamily: "IBM Plex Sans, system-ui, sans-serif"
+    fontSize: "17px"
     fontWeight: 400
-    lineHeight: "26px"
-    letterSpacing: "normal"
-  navigation:
-    fontFamily: "Inter, sans-serif"
-    fontSize: "14px"
-    fontWeight: 550
-    lineHeight: "normal"
+    lineHeight: 1.6
     letterSpacing: "normal"
   button:
-    fontFamily: "Inter, sans-serif"
-    fontSize: "13px"
+    fontFamily: "IBM Plex Sans, system-ui, sans-serif"
+    fontSize: "16px"
     fontWeight: 600
-    lineHeight: "normal"
+    lineHeight: 1.6
     letterSpacing: "normal"
   ui:
-    fontFamily: "Inter, sans-serif"
-    fontSize: "12px"
+    fontFamily: "IBM Plex Sans, system-ui, sans-serif"
+    fontSize: "13px"
     fontWeight: 400
-    lineHeight: "normal"
+    lineHeight: 1.45
     letterSpacing: "normal"
   code:
-    fontFamily: "Consolas, Liberation Mono, monospace"
-    fontSize: "14px"
+    fontFamily: "IBM Plex Mono, ui-monospace, monospace"
+    fontSize: "12.5px"
     fontWeight: 400
-    lineHeight: "20px"
+    lineHeight: "21px"
     letterSpacing: "normal"
 rounded:
-  object: "3px"
-  editor: "4px"
-  control: "5px"
-  query: "7px"
-  message: "8px"
-  action: "10px"
+  control: "4px"
+  action: "6px"
+  window: "8px"
 spacing:
-  micro: "4px"
-  tight: "6px"
   compact: "8px"
-  label: "10px"
   control: "12px"
-  group: "16px"
-  action: "20px"
-  section: "24px"
-  inset: "32px"
-  workbench: "36px"
-  page: "48px"
+  group: "18px"
+  column: "36px"
+  gutter: "48px"
+  section: "176px"
 components:
   button-primary:
-    backgroundColor: "{colors.action}"
-    textColor: "{colors.white}"
+    backgroundColor: "{colors.accent}"
+    textColor: "{colors.bg0}"
     typography: "{typography.button}"
     rounded: "{rounded.action}"
-    padding: "0 20px"
-    height: "46px"
-  button-primary-hover:
-    backgroundColor: "{colors.action-hover}"
+    padding: "0 22px"
+    height: "48px"
   button-secondary:
-    backgroundColor: "transparent"
-    textColor: "{colors.ink}"
+    backgroundColor: "{colors.bg1}"
+    textColor: "{colors.text}"
     typography: "{typography.button}"
     rounded: "{rounded.action}"
-    padding: "0 20px"
-    height: "46px"
-  small-button:
-    backgroundColor: "#fbfdfc"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.control}"
-    padding: "7px 11px"
-  engine-tab:
-    backgroundColor: "{colors.tab-mint}"
-    textColor: "{colors.ink}"
-    padding: "0 24px"
-    width: "278px"
-    height: "52px"
+    padding: "0 22px"
+    height: "48px"
+  button-secondary-hover:
+    backgroundColor: "{colors.bg3}"
   engine-tab-selected:
-    backgroundColor: "{colors.yellow}"
-    height: "58px"
-  query-tab-selected:
-    backgroundColor: "{colors.active}"
-    textColor: "#17251a"
-    padding: "0 11px"
-  agent-query:
-    backgroundColor: "#eff7f3"
-    textColor: "#243e34"
-    rounded: "{rounded.query}"
-    padding: "12px"
+    backgroundColor: "{colors.bg1}"
+    textColor: "{colors.text}"
+    padding: "0 20px"
+    height: "48px"
+  icon-button:
+    backgroundColor: "{colors.bg2}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.action}"
+    size: "44px"
 ---
 
 # Design System: Based
 
 ## Overview
 
-**Creative North Star: "Mint Tabscape"**
+**Creative North Star: "The app as the page"**
 
-The implemented marketing world combines a spacious mint field, heavy forest and ink typography, pale yellow active tabs, and cool white working surfaces. Oversized engine tabs make the shared database workspace tangible; fine labels, SQL, and real HTML tables retain the density of a desktop database client.
+The page has no look of its own. It uses the color, type, and shape tokens of the desktop app, so a visitor sees the product before they download it. The default is Ledger, the default theme of the app. Six real themes are on the page, and a click on one changes the full page, as it does in the app.
 
-Capi supplies the warm tan illustration within this green world. Preserve the existing lowercase `based` identity and Capi's screenshot-derived character. This record describes the static marketing surface under `site/`; it does not redefine the separate desktop application's theme.
+This record describes the static page in `site/`. The source of the tokens is `ui/src/theme.ts`. If a theme changes there, change it in `site/styles.css` too. The frontmatter lists the Ledger values.
 
-**Key Characteristics:**
+**Key characteristics:**
 
-- Oversized layered tabs with dark rear folds.
-- Heavy Inter headlines beside compact functional UI.
-- Mint surroundings, forest structure, yellow selection, cool white content.
-- One shared transparent Capi asset in the workbench and proof illustration.
-- Local, semantic demonstration controls that expose the workspace mechanism.
-
-The source of truth is `site/styles.css`, `site/index.html`, and `site/app.js`. Direction comes from `.impeccable/surfaces/site-index-html.md` and the selected `.impeccable/mocks/decision/10-mint-tabscape-capi-v2.png`. Review captures are `.impeccable/review/desktop.png`, `tablet.png`, and `mobile.png`. These are implementation evidence, not a claim that automated lifecycle gates passed; the recorded workflow remains at supplemental component-review approval.
+- Near-black ink surfaces, warm off-white text, and one brass accent.
+- A large Fraunces headline next to dense 13px app controls.
+- A working copy of the app window as the hero, with Capi on its top edge.
+- Real screenshots of the app on demo data.
 
 ## Colors
 
-The palette pairs a cool, light mint environment with nearly black green lettering and a restrained warm yellow selection signal. Frontmatter records the actual CSS values.
+- **bg0 to bg3:** page, raised surface, header or hover, and active control.
+- **line, line-soft:** borders of controls, and the lines between rows and panes.
+- **text, dim, muted:** headings and data, prose, and labels.
+- **faint:** line numbers, empty values, and decoration only.
+- **accent:** the primary action, the selected tab line, SQL keywords, and links (as the underline).
+- **ok, err, info:** run and approve, errors, and SQL functions.
 
-### Primary
-
-- **Forest:** structural workbench outline, icon accents, and the dark visual anchors.
-- **Ink:** primary copy and the headline.
-- **Action / Action Hover:** download button fill and its hover state.
-- **Mint / Mint Deep:** page field and supporting green family.
-- **Tab Mint / Fold / Landscape:** inactive engine surfaces, dark rear folds, and the clipped backdrop.
-
-### Secondary
-
-- **Yellow:** selected engine tab, proof tab, and text selection.
-- **Active:** quieter selected query tab inside the native workbench.
-
-### Neutral
-
-- **Paper:** the overall workbench surface.
-- **White:** editor, message bubbles, and bright working content.
-- **Line:** thin divisions between panes and controls.
-- **Muted:** explanatory prose.
-- **Focus:** the visible keyboard outline.
-
-SQL has its own functional syntax colors: blue keywords, rust strings, ochre functions, and muted green comments. These colors belong to code content, rather than marketing accents.
-
-**The Selection Rule.** Use yellow to identify the active tab; keep the surrounding workspace cool and quiet.
+**The ink rule.** In some light and midtone themes the accent is too weak for small text. Small accent text uses `--accent-ink`, `--ok-ink`, and `--info-ink`, which mix the color with the text color. All text has a contrast of 4.5:1 or more in all six themes.
 
 ## Typography
 
-**Display and Body Font:** Inter, with a sans-serif fallback. The variable TrueType file is self-hosted at `site/assets/fonts/inter-variable.ttf`, preloaded by the page, and declared for normal weights (100–900) with `font-display: swap`. Font synthesis is disabled.
+Each theme has its own display, sans, and mono face. Ledger uses Fraunces, IBM Plex Sans, and IBM Plex Mono. All fonts are self-hosted Latin subsets in `site/assets/fonts/`, and `OFL.txt` has their licenses.
 
-**Code Font:** Consolas, Liberation Mono, monospace. No separate display face or icon font is used.
+`--headline` scales headings for each theme, because some display faces are much wider (Audiowide uses 0.68). The wordmark is the display face in semibold italic.
 
-### Hierarchy
-
-- **Display:** the wide-screen hero uses the frontmatter display style. At successive viewport thresholds it becomes (70px), (60px), (53px), (52px), and (43px). Weight stays (900); mobile tracking becomes (-0.035em).
-- **Headline:** the wide-screen proof heading uses the headline style. Responsive variants range from (30px) to (35px); the smallest layout uses (31px / 1.12).
-- **Wordmark:** heavy lowercase Inter (43px / 1), weight (900), tracking (-0.04em); smaller layouts use (36px) and (33px). The embedded app wordmark is (25px), then (21px) on phones.
-- **Body:** centered introductory prose uses the body style with a maximum width of (1050px). It reduces to (18px / 25px), (16px / 24–25px), and (14px / 22px). Proof prose ranges from (18px / 27px) to (14px / 23px).
-- **Navigation and actions:** midweight navigation and semibold download labels stay compact. The responsive action style is (11px).
-- **Workbench UI:** labels generally use (11–12px). Query labels are (12px) on desktop and (11px) on phones. Wide-screen tables use (12px), then (11px), then (10px) on phones. Table numbers use tabular figures and numeric values align right.
-- **SQL:** wide-screen code uses the code style, standard desktop uses (13px / 20px), and compact layouts use (11px / 20px), then (11px / 18px).
-
-**The Scale Rule.** Keep expressive headlines and dense functional labels distinct; preserve readable code and horizontal scrolling instead of shrinking whole workbench artwork.
+Labels are never uppercase. Use a heavier weight for emphasis.
 
 ## Layout
 
-The main header, workbench wrapper, and proof section share a maximum width of (1536px). The header has (48px) wide-screen side insets; the workbench wrapper uses (36px). The introductory text is centered; the native workbench fills almost the entire available width.
+The content is at most 1360px wide, with a gutter of 16 to 48px. The headline is on the left. The Atlas figure goes past the right margin. Figures never overlap.
 
-Spacing is a set of observed practical increments, listed in frontmatter, rather than a claimed mathematical scale. Small internal gaps use (4–12px), grouped controls use (16–24px), and page insets use (32–48px). The desktop workbench is (510px) tall, growing to (550px) at the largest breakpoint. Its top toolbar is (49px); the body uses three columns: explorer (275px), flexible query area, and agent (347px). At (1400px) and below the side panes become (225px) and (300px).
-
-Responsive reflow follows the implemented media queries:
-
-| Viewport condition | Behavior |
+| Viewport | Change |
 | --- | --- |
-| At least 1600px | Taller workbench and editor; more introductory space. |
-| At most 1400px | Smaller headline, narrower insets and side panes. |
-| At most 1120px | Explorer hides; query area and a (290px) agent pane remain. Engine tabs narrow. |
-| At most 820px | Header wraps, with downloads retained in a centered second row. Engine tabs flex to fit; decorative close marks and engine-plus link hide. Breadcrumbs hide. Query and (245px) agent panes remain side by side. Proof illustration and copy stack. |
-| At most 600px | Workbench body becomes one column: query/results first, then the agent. Query area is (355px) tall. Agent response, checklist, action, and approval note follow vertically. Header and workbench use narrow insets; download links remain visible. |
+| At most 1240px | The object explorer hides. |
+| At most 980px | Sections become one column. The engine tabs fill the top edge of the window. |
+| At most 760px | The agent goes below the query. Screenshots show a readable crop. |
+| At most 520px | The actions stack. Theme samples use two columns. |
 
-The body supports a minimum width of (320px). Query tabs, the SQL editor, and results each contain their own overflow. Tables preserve a minimum width of (600px), or (530px) on phones, so full columns remain available by scrolling. The footer wraps on narrow layouts.
+The engine table, editor, results, and tab strips scroll in their own boxes. The page never scrolls sideways.
 
 ## Elevation & Depth
 
-Depth comes primarily from outlined and overlapping tab silhouettes. The engine strip sits above a dark continuous base; each engine tab has a skewed front extension and a darker rear fold. A heavy forest frame anchors the cool white workbench. A clipped green landscape and a mint SVG wave connect it to the proof scene. The wave is decorative and does not receive pointer events.
-
-### Shadow Vocabulary
-
-- **Workbench ambient:** `0 12px 32px #133f3214`.
-- **Primary action:** `0 4px 10px #113b3212`.
-- **Proof speech bubble:** `0 5px 12px #173d3112`.
-- **Rear proof tab:** `0 8px 15px #113b3010`.
-- **Tab structure:** inset dark strokes define inactive tabs and the selected tab; these are structural edges.
-
-**The Layer Rule.** Establish the silhouette and dark outline first; use shadows as a subtle supporting cue.
+Borders separate surfaces. Only the app window and the example slideshow have a shadow. It is soft, large, and below the object.
 
 ## Shapes
 
-Actions are softly rounded; compact workbench controls use smaller corners. The frontmatter lists the recurring control radii. The workbench has compound corners (20px top, 12px bottom) with a (6px) forest border and (10px) top edge. Phones use (13px top, 9px bottom), a (4px) border, and a (7px) top edge.
-
-Engine tabs have rounded upper corners (18px / 20px), a skewed extension (20deg), and a dark rear fold (23deg). Mobile upper corners tighten to (12px). At (820px) and below, tab gutters are (10px), the face extension reduces to (12px) wide with a (12deg) skew, and the rear fold reduces to (17px) wide with a (15deg) skew. Preserve the distinction between the selectable tab face and its rear fold; folds must leave adjacent engine labels visible.
-
-Interior separators are generally (1px). Proof tabs use (1.5px) outlines; the raised rear proof tab uses (2px). Query tabs round only their upper selected corners. No generic pill or floating card grid replaces these workspace forms.
+Controls use 4px corners, actions 6px, and windows or figures 8px. A selected tab has a 2px accent line on its top edge. A selected sub-tab has the line on its bottom edge.
 
 ## Components
 
-### Download actions and navigation
+### App window
 
-The primary download link is a dark filled action; the macOS preview is a transparent outlined action. Desktop actions have a minimum height of (46px), reducing to (42px) in the wrapped header. Primary hover deepens the green; secondary hover adds mint. Both move upward (1px) over (180ms ease-out). The current navigation link has a narrow yellow underline.
+The window is live HTML with sample rows in the browser. It connects to no database and no model. Engine tabs change the connection, the SQL dialect, and the objects. Columns sort, tables open in tabs, tabs close, and the export makes a CSV file.
 
-Navigation uses actual links. Buttons perform local actions. Keep the platform labels and destinations meaningful; the release page provides the fallback while the public release API can resolve a platform asset.
+Capi answers one question when the window comes into view. The next prompt asks for a change, and the change waits for Approve or Reject. LanceDB and FAISS show a vector search and no change.
 
-### Engine and query tabs
+### Capi
 
-Engine controls are native buttons with tab semantics. The selected engine exposes yellow, a taller front face, and the highest layer. Selecting an engine updates its connection context, objects, example SQL, and rows.
+The artwork and its CSS are the same as in `ui/src/components/CapiAvatar.tsx`. Capi blinks, looks at the pointer, and shows the same moods as in the app. Do not redraw or recolor Capi.
 
-Query tabs use a quieter active yellow. They retain numeric labels, horizontal overflow, an add control, and a visible close mark. Arrow keys, Home, and End navigate both tab sets through a roving tab stop. Delete closes a query tab, while preserving at least one tab. Selected tabs are linked to their panels with ARIA state and IDs.
+### Theme samples
 
-### Native workbench
+Each sample is a button in its own theme, with a wordmark, a line of SQL, and a name. `aria-pressed` and a thick accent line show the current theme.
 
-The workbench is live HTML, including toolbar buttons, object search, table-object buttons, syntax-highlighted preformatted SQL, a sortable results table, and CSV export. Search is a compact transparent field with a search icon; an empty-state message appears when no table matches. Small action buttons use thin borders and a pale surface; icon buttons are quiet until hover.
+### Motion
 
-Rows and headers stay in a real table. Column headers contain sorting buttons, with `aria-sort` on the selected header. Results overflow is keyboard-focusable and labeled. All illustrative interactions operate on browser-local sample data; the page does not connect a database or invoke a remote model.
-
-### Capi response and proof
-
-The agent response places Capi beside a bordered white message, followed by a green-check checklist, a pale query action, and an approval note. At phone widths these form a single column. The proof scene reuses Capi next to a white speech action and an angled strip of illustrative query tabs; its tab artwork is hidden from assistive technology.
-
-Capi's identity source is the tan capybara in `docs/screenshots/hero.png`, cropped at `96x112+2185+1295`. The production image was cleaned and upscaled using the prompt in `.impeccable/capi-asset-prompt.txt`; its provenance is `site/assets/capi.webp.json`. This is a screenshot-referenced generated cleanup, not an unmodified screenshot crop. The two specification plates (`assets/plates/capi-agent.png` and `capi-proof.png`) share the same image. Both shipping placements load `site/assets/capi.webp`, a lossless WebP conversion resized to a maximum of (320×480) while preserving alpha, as recorded in `.impeccable/review/asset-mapping.json`.
-
-Keep Capi tan with its flat illustration, dark outline, round ears, broad muzzle, small eyes, seated body, and gentle expression. Its on-page dimensions vary by context; maintain containment and aspect ratio. The in-workbench image has descriptive alt text, while the repeated proof image is decorative.
-
-### Focus, feedback, and motion
-
-Interactive controls use a (3px) green `:focus-visible` outline with a (4px) offset. A skip link appears on focus. Landmark labels, native links and buttons, tab relationships, and a polite live status message make interaction state available beyond color and motion. Inline SVG symbols supply icons.
-
-A newly opened query arrives over (500ms) with `cubic-bezier(.16,1,.3,1)`; Capi nods over (600ms ease-out); the rear proof tab lifts over (450ms) with the same arrival easing. Asking Capi briefly disables its action and announces the local result. With reduced motion, CSS disables all animations and transitions, smooth scrolling is removed, and the simulated Capi wait becomes zero. Retain these state and accessibility conventions when extending components.
+A new theme opens as a circle from the button (700ms). New tabs wipe in, and new messages rise 6px. All use `cubic-bezier(.16, 1, .3, 1)`. With reduced motion, there is no animation, no wait, and the Atlas video does not start.
 
 ## Do's and Don'ts
 
 ### Do:
 
-- **Do** preserve the mint field, forest structure, yellow selected tabs, and cool white working surfaces.
-- **Do** use self-hosted Inter with heavy headlines and compact functional labels.
-- **Do** preserve native semantic controls, visible focus, local feedback, and reduced-motion behavior.
-- **Do** reflow the agent below the query area on phones and contain code, tabs, and result overflow.
-- **Do** reuse the shared transparent Capi asset and retain its provenance.
+- **Do** take each color, font, and radius from the app.
+- **Do** capture new screenshots when the app changes, with demo data only.
+- **Do** check all six themes after a color change.
+- **Do** keep the demo honest: its connection has the name "Demo Retail", and it uses sample data only.
 
 ### Don't:
 
-- **Don't** replace Capi with a robot, recolor it mint, or add new character props.
-- **Don't** flatten the engine tabs into generic pills or let rear folds obscure their labels.
-- **Don't** substitute a screenshot for the functional workbench demonstration.
-- **Don't** present browser-local sample interactions as a live database or remote AI connection.
+- **Don't** add a color that the app theme does not have.
+- **Don't** use the plain accent for small text.
+- **Don't** put a label in uppercase, or a small label above a heading.
+- **Don't** claim engines, numbers, or features that README.md does not have.
