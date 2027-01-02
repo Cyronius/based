@@ -357,7 +357,7 @@ function setTheme(id) {
   $('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue('--bg0').trim();
   try { localStorage.setItem('based-theme', id); } catch { /* storage can be off */ }
 }
-$('.theme-list').addEventListener('click', event => {
+document.addEventListener('click', event => {
   const button = event.target.closest('[data-set]');
   if (!button) return;
   const box = button.getBoundingClientRect();
